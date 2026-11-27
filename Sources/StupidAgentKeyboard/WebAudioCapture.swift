@@ -178,14 +178,19 @@ final class WebAudioCapture: NSObject {
 }
 
 extension WebAudioCapture: WKUIDelegate, WKNavigationDelegate {
-    // The async form, so the witness matches the SDK's @MainActor @Sendable decision handler under Swift 6.
+    // Grants the microphone without WebKit's own prompt, which is a UIAlertController that aborts in an extension.
+    // The completion-handler form with the SDK's exact handler type: an async form compiled as a Swift-only near miss,
+    // so WebKit saw no delegate method, prompted, and the keyboard crashed on Ask. The explicit selector makes a
+    // mismatch a compile error instead.
+    @objc(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:)
     func webView(
         _ webView: WKWebView,
         requestMediaCapturePermissionFor origin: WKSecurityOrigin,
         initiatedByFrame frame: WKFrameInfo,
-        type: WKMediaCaptureType
-    ) async -> WKPermissionDecision {
-        type == .microphone ? .grant : .deny
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void
+    ) {
+        decisionHandler(type == .microphone ? .grant : .deny)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
