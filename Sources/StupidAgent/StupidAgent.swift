@@ -8,11 +8,25 @@ import SwiftUI
 @main
 struct StupidAgentApp: App {
     @State private var model = AppModel()
+    @State private var alarms = AlarmScheduler()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             ConversationsView()
                 .environment(model)
+                // The keyboard opens the app to schedule alarms; activation also catches a request queued earlier.
+                .onOpenURL { url in
+                    if url == AlarmHandoff.url { Task { await alarms.runPending() } }
+                }
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    if phase == .active { Task { await alarms.runPending() } }
+                }
+                .alert("Alarms", isPresented: Binding(get: { alarms.outcome != nil }, set: { if !$0 { alarms.outcome = nil } })) {
+                    Button("OK") {}
+                } message: {
+                    Text(alarms.outcome ?? "")
+                }
         }
     }
 }

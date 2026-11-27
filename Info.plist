@@ -8,6 +8,17 @@
 	<string>net.stupidtech.StupidAgent</string>
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>net.stupidtech.StupidAgent</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>stupidagent</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
@@ -16,23 +27,23 @@
 	<true/>
 	<key>MinimumOSVersion</key>
 	<string>18.0</string>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>The stupid agent keyboard sets alarms and timers you ask for.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
-	<key>NSAlarmKitUsageDescription</key>
-	<string>The stupid agent keyboard sets alarms and timers you ask for.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>The stupid agent keyboard adds events you ask for and reads your schedule when you ask about it.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connect to a model running on a computer on your network, such as Ollama or LM Studio.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>The stupid agent keyboard listens when you tap Ask.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>The stupid agent keyboard adds reminders you ask for and reads them when you ask about them.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>The stupid agent keyboard turns what you say into text for the assistant.</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect to a model running on a computer on your network, such as Ollama or LM Studio.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

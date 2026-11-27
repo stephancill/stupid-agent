@@ -511,3 +511,31 @@ private func assistantStream() -> StreamFunction {
         return stream
     }
 }
+
+@Suite struct AlarmHandoffTests {
+    private func handoff() -> AlarmHandoff {
+        let suite = "AlarmHandoffTests-\(UUID().uuidString)"
+        return AlarmHandoff(defaults: UserDefaults(suiteName: suite)!)
+    }
+
+    @Test func queuesAndRemovesRequestsInOrder() throws {
+        let handoff = handoff()
+        let first = AlarmHandoff.Request.set(id: UUID(), date: Date(timeIntervalSince1970: 1000), title: "Wake")
+        let second = AlarmHandoff.Request.cancel(id: UUID())
+        try handoff.enqueue(first)
+        try handoff.enqueue(second)
+        #expect(try handoff.pending() == [first, second])
+        try handoff.remove(first)
+        #expect(try handoff.pending() == [second])
+    }
+
+    @Test func listsOnlyAlarmsStillToRingSoonestFirst() throws {
+        let handoff = handoff()
+        let now = Date(timeIntervalSince1970: 10000)
+        let later = AlarmHandoff.Alarm(id: UUID(), date: now.addingTimeInterval(600), title: "Later")
+        let sooner = AlarmHandoff.Alarm(id: UUID(), date: now.addingTimeInterval(60), title: "Sooner")
+        let rang = AlarmHandoff.Alarm(id: UUID(), date: now.addingTimeInterval(-60), title: "Rang")
+        try handoff.setAlarms([later, rang, sooner])
+        #expect(try handoff.alarms(now: now) == [sooner, later])
+    }
+}

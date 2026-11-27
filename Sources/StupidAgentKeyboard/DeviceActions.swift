@@ -1,20 +1,21 @@
 #if os(iOS)
-import AlarmKit
 import EventKit
 import StupidAgentCore
 import SwiftUI
 
-/// The keyboard assistant's tools on the device: Reminders and Calendar through EventKit, alarms and timers through
-/// AlarmKit, and typing through the keyboard's text proxy. Permissions are granted in the app, which can prompt.
+/// The keyboard assistant's tools on the device: Reminders and Calendar through EventKit, alarms and timers handed to
+/// the app (`AlarmHandoff`), and typing through the keyboard's text proxy. Permissions are granted in the app, which can prompt.
 @MainActor
 final class DeviceActions: AssistantActions {
     private let store = EKEventStore()
     private let insert: @MainActor (String) -> Void
+    private let openApp: @MainActor (URL) async -> Bool
     private let calendar: Calendar
 
-    init(calendar: Calendar = .current, insert: @escaping @MainActor (String) -> Void) {
+    init(calendar: Calendar = .current, insert: @escaping @MainActor (String) -> Void, openApp: @escaping @MainActor (URL) async -> Bool) {
         self.calendar = calendar
         self.insert = insert
+        self.openApp = openApp
     }
 
     // MARK: Reminders
@@ -106,56 +107,44 @@ final class DeviceActions: AssistantActions {
 
     // MARK: Alarms and timers
 
+    // AlarmKit won't authorize the keyboard, so the app schedules: see `AlarmHandoff`.
+
     func setAlarm(at date: Date, label: String?) async throws -> String {
-        let id = try await scheduleAlarm(at: date, title: label ?? "Alarm")
-        return "Set an alarm for \(LocalTime.format(date, calendar: calendar)) (id \(id))."
+        let id = try await handOff(.set(id: UUID(), date: date, title: label ?? "Alarm"))
+        return "Opened stupid agent to set an alarm for \(LocalTime.format(date, calendar: calendar)) (id \(id)). The user returns with the back link at the top left."
     }
 
     func setTimer(seconds: Int, label: String?) async throws -> String {
         // A fixed alarm at the end time: AlarmKit's countdown presentation needs a Live Activity widget.
         let date = Date().addingTimeInterval(TimeInterval(seconds))
-        let id = try await scheduleAlarm(at: date, title: label ?? "Timer")
-        return "Started a \(Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))) timer, ringing at \(LocalTime.format(date, calendar: calendar)) (id \(id))."
+        let id = try await handOff(.set(id: UUID(), date: date, title: label ?? "Timer"))
+        return "Opened stupid agent to start a \(Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))) timer, ringing at \(LocalTime.format(date, calendar: calendar)) (id \(id)). The user returns with the back link at the top left."
     }
 
     func listAlarms() async throws -> String {
-        guard #available(iOS 26.0, *) else { throw AssistantError("Alarms need iOS 26 or later.") }
-        let alarms = try AlarmManager.shared.alarms
+        let alarms = try AlarmHandoff.shared().alarms()
         guard !alarms.isEmpty else { return "No alarms or timers." }
-        let labels = AlarmLabels.load()
-        return alarms.map { alarm in
-            let title = labels[alarm.id.uuidString] ?? "Alarm"
-            let when: String = switch alarm.schedule {
-            case let .fixed(date)?: LocalTime.format(date, calendar: calendar)
-            case let .relative(relative)?: String(format: "%02d:%02d", relative.time.hour, relative.time.minute)
-            default: "unscheduled"
-            }
-            return "- \(title) at \(when) (id \(alarm.id.uuidString))"
-        }.joined(separator: "\n")
+        return alarms.map { "- \($0.title) at \(LocalTime.format($0.date, calendar: calendar)) (id \($0.id.uuidString))" }
+            .joined(separator: "\n")
     }
 
     func cancelAlarm(id: String) async throws -> String {
-        guard #available(iOS 26.0, *) else { throw AssistantError("Alarms need iOS 26 or later.") }
         guard let uuid = UUID(uuidString: id) else { throw AssistantError("\(id) isn't an alarm id; get ids from list_alarms.") }
-        try AlarmManager.shared.cancel(id: uuid)
-        AlarmLabels.remove(id: uuid)
-        return "Cancelled."
+        _ = try await handOff(.cancel(id: uuid))
+        return "Opened stupid agent to cancel it."
     }
 
-    private func scheduleAlarm(at date: Date, title: String) async throws -> String {
-        guard #available(iOS 26.0, *) else { throw AssistantError("Alarms need iOS 26 or later.") }
-        guard AlarmManager.shared.authorizationState == .authorized else {
-            throw AssistantError("No access to alarms. Ask the user to allow them in stupid agent → Settings → Keyboard.")
+    /// Queues the request for the app and opens it; a request the app can't be opened for is taken back.
+    private func handOff(_ request: AlarmHandoff.Request) async throws -> UUID {
+        let handoff = try AlarmHandoff.shared()
+        try handoff.enqueue(request)
+        guard await openApp(AlarmHandoff.url) else {
+            try handoff.remove(request)
+            throw AssistantError("The keyboard couldn't open stupid agent to schedule it.")
         }
-        let alert = AlarmPresentation.Alert(
-            title: LocalizedStringResource("\(title)"),
-            stopButton: AlarmButton(text: "Stop", textColor: .white, systemImageName: "stop.circle")
-        )
-        let attributes = AlarmAttributes(presentation: AlarmPresentation(alert: alert), metadata: AssistantAlarm(), tintColor: .orange)
-        let id = UUID()
-        _ = try await AlarmManager.shared.schedule(id: id, configuration: .alarm(schedule: .fixed(date), attributes: attributes))
-        AlarmLabels.set(title, id: id)
-        return id.uuidString
+        return switch request {
+        case let .set(id, _, _), let .cancel(id): id
+        }
     }
 
     // MARK: Text
@@ -163,32 +152,6 @@ final class DeviceActions: AssistantActions {
     func insertText(_ text: String) async throws -> String {
         insert(text)
         return "Typed it."
-    }
-}
-
-/// AlarmKit's metadata for the assistant's alarms; it carries nothing.
-@available(iOS 26.0, *)
-struct AssistantAlarm: AlarmMetadata {}
-
-/// AlarmKit doesn't return an alarm's title, so the assistant keeps them by id for list_alarms.
-enum AlarmLabels {
-    private static let key = "assistantAlarmLabels"
-    private static var defaults: UserDefaults? { UserDefaults(suiteName: appGroupIdentifier) }
-
-    static func load() -> [String: String] {
-        defaults?.dictionary(forKey: key) as? [String: String] ?? [:]
-    }
-
-    static func set(_ label: String, id: UUID) {
-        var labels = load()
-        labels[id.uuidString] = label
-        defaults?.set(labels, forKey: key)
-    }
-
-    static func remove(id: UUID) {
-        var labels = load()
-        labels[id.uuidString] = nil
-        defaults?.set(labels, forKey: key)
     }
 }
 

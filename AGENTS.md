@@ -22,16 +22,18 @@ Sources/
     AgentChatAdapter.swift # ChatAdapter: session entries → chat kit messages, sends through the session
     SettingsView.swift    # Bring-your-own-model settings
     KeyboardSetupView.swift # Keyboard assistant permissions and setup steps
+    AlarmScheduler.swift  # Runs the keyboard's alarm requests with AlarmKit (stupidagent://alarms)
     SandboxBridge.swift   # Sandbox extensions for other apps' containers (worse_query technique)
     SandboxContainers.swift # Container discovery and grants, as AppContainerAccess; background inode-scan index
     ContainerIndex.swift  # @Observable over the background index, for the Settings progress UI
   StupidAgentKeyboard/    # Keyboard extension (iOS only): the voice assistant
     KeyboardViewController.swift # Listen, auto-stop on silence, run the assistant, show the reply
     WebAudioCapture.swift # Microphone through a hidden WKWebView (from ios-keyboard-dictation)
-    DeviceActions.swift   # AssistantActions with EventKit, AlarmKit and the text proxy
+    DeviceActions.swift   # AssistantActions with EventKit, alarms handed to the app, and the text proxy
   StupidAgentCore/        # No UI; tested with `swift test` on macOS
     ModelSettings.swift   # Provider presets, ModelSettings, SettingsStore (shared with the keyboard), model listing
     KeyboardAssistant.swift # The keyboard assistant's prompt, tools and run; LocalTime
+    AlarmHandoff.swift    # Alarm requests and the alarm list shared by the keyboard and the app
     Keychain.swift
     ConversationStore.swift
     ChatEntries.swift     # Transcript → chat entries (user, agent response with thinking and tools, notices)

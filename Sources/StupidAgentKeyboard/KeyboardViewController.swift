@@ -205,7 +205,10 @@ final class KeyboardViewController: UIInputViewController {
         render()
         let fieldText = [textDocumentProxy.documentContextBeforeInput, textDocumentProxy.selectedText, textDocumentProxy.documentContextAfterInput]
             .compactMap { $0 }.joined()
-        let actions = DeviceActions { [weak self] text in self?.textDocumentProxy.insertText(text) }
+        let actions = DeviceActions(
+            insert: { [weak self] text in self?.textDocumentProxy.insertText(text) },
+            openApp: { [weak self] url in await self?.openApp(url) ?? false }
+        )
         let options = StreamOptions(apiKey: apiKey, headers: settings.requestHeaders, timeout: 30)
         let started = Date()
         runTask = Task { [weak self] in
@@ -257,6 +260,26 @@ final class KeyboardViewController: UIInputViewController {
         recognition?.cancel()
         recognition = nil
         request = nil
+    }
+
+    /// Opens a URL from the keyboard. `extensionContext.open` only works for Today widgets, and `UIApplication.open` is
+    /// unavailable to extensions at compile time, so this finds the application in the responder chain and sends
+    /// `openURL:options:completionHandler:` to it by selector. Returns whether iOS opened it.
+    private func openApp(_ url: URL) async -> Bool {
+        let selector = NSSelectorFromString("openURL:options:completionHandler:")
+        var responder: UIResponder? = self
+        while let current = responder {
+            if current.isKind(of: NSClassFromString("UIApplication")!), current.responds(to: selector) {
+                typealias Open = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, (@convention(block) (Bool) -> Void)?) -> Void
+                let open = unsafeBitCast(current.method(for: selector), to: Open.self)
+                return await withCheckedContinuation { continuation in
+                    open(current, selector, url as NSURL, NSDictionary()) { opened in continuation.resume(returning: opened) }
+                }
+            }
+            responder = current.next
+        }
+        log.error("no UIApplication in the keyboard's responder chain")
+        return false
     }
 
     // MARK: - Keys
