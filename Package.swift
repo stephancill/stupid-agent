@@ -15,12 +15,16 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/stephancill/stupid-chatkit", from: "0.5.0"),
-        .package(url: "https://github.com/stephancill/swift-pi", from: "0.2.0"),
+        .package(url: "https://github.com/stephancill/swift-pi", from: "0.3.0"),
+        // NativeScript's iOS runtime (V8 with metadata for the whole iOS SDK), for the ios tool. Three dynamic
+        // frameworks, about 49 MB; only the app links them (stupid-app embeds dynamic frameworks in the app only).
+        .package(url: "https://github.com/NativeScript/ios-spm", exact: "9.1.1"),
     ],
     targets: [
         // SwiftUI screens.
         .target(name: "StupidAgent", dependencies: [
             "StupidAgentCore",
+            "StupidAgentNative",
             .product(name: "PiAI", package: "swift-pi"),
             .product(name: "PiTools", package: "swift-pi"),
             // iOS-only: the kit is UIKit, and `swift test` builds the package on macOS for the core tests.
@@ -30,6 +34,15 @@ let package = Package(
         .target(name: "StupidAgentKeyboard", dependencies: [
             "StupidAgentCore",
             .product(name: "PiAI", package: "swift-pi"),
+        ]),
+        // The NativeScript runtime behind the ios tool. iOS-only: on macOS (`swift test`) it compiles empty.
+        .target(name: "StupidAgentNative", dependencies: [
+            "StupidAgentCore",
+            "NativeScriptShim",
+        ]),
+        // NativeScript's Objective-C API for Swift: its framework ships no module map.
+        .target(name: "NativeScriptShim", dependencies: [
+            .product(name: "NativeScriptSDK", package: "ios-spm", condition: .when(platforms: [.iOS])),
         ]),
         // Settings, storage and the agent session, without UI.
         .target(name: "StupidAgentCore", dependencies: [

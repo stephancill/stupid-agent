@@ -4,14 +4,14 @@
 
 - **Source:** swift pi, a package dependency pinned in `Package.resolved`. It was vendored while stupid-app built only local sources; stupid-app 0.0.27 resolves package dependencies.
 - **Session:** `AgentSession` owns one swift pi `Agent`:
-  - its system prompt is `systemPrompt(workspaceName:)`
-  - its tools are `fileTools(workspace:)`
+  - its system prompt is `systemPrompt(workspaceName:containerAccess:scripts:)` plus the workspace sections (below)
+  - its tools are `AgentSession.tools`: file, web, javascript and sqlite tools, plus `ios`, `ios_api` and saved script tools when the app passes a `ScriptRuntime`
   - its transcript is the conversation's
 - **Messages:** the agent's event stream is the only source of `AgentSession.messages`. The run finishes, and the conversation is saved, when the `agentEnd` event is handled. An earlier version replaced `messages` with the agent's state after `prompt()` returned. Events still queued then were appended again, which duplicated replies.
 - **Title:** a new conversation takes its title from the first message as soon as it is sent. Beside the run, `TitleGenerator` asks the same model for a title of at most six words (thinking off, 100 tokens). The answer's first line, without quotes, markdown or a closing period, replaces the first-message title unless the title changed meanwhile, and is saved. A failed or empty answer keeps the first-message title, since a title isn't worth an error.
 - **Sending while running:** a message sent while the agent runs goes to `Agent.steer`. It is read after the current tool calls, before the next request.
 - **Retry:** drops the failed responses at the end of the agent's transcript (keeping its leading system message), then calls `continueRun()`.
-- **Stop:** `Agent.abort()`. It also declines a pending file-change request.
+- **Stop:** `Agent.abort()`. It also declines a pending approval.
 
 ## Web and JavaScript tools
 
@@ -21,11 +21,31 @@
 - **Cards:** "Search the web for <query>", "Fetch <host/path>" and "Run JavaScript", with the result as the card's text.
 - **Verified:** with OpenRouter (`openai/gpt-4o-mini`) on the simulator, web_search found the latest Swift release and javascript worked out the days since it.
 
-## File changes
+## Approvals
 
-- When "Ask Before Changing Files" is on, `beforeToolCall` blocks `write` and `edit` calls until the user answers a centered alert (`FileChangeRequest`).
-- Requests from parallel calls queue one at a time.
-- A declined change returns an error result telling the model the user declined.
+- `beforeToolCall` holds a call until the user answers a centered alert (`ApprovalRequest`, answered with `resolveApproval`). Which calls ask:
+  - `write`/`edit`, by path (`WritePolicy`, decided on the path resolved inside the workspace): `memory/…` never asks (its card reads "Save memory …"); `AGENTS.md` and `tools/…` always ask, whatever the setting, and the alert says the file changes the agent for every conversation; anything else asks when "Ask Before Changing Files" is on. A container path into the app's own container always asks, so `tools/` can't be reached around the rule.
+  - `ios` asks only when "Ask Before Running Code" is on (`ModelSettings.confirmScriptRuns`, off by default). The alert shows the model's `purpose` and the first 800 characters of the code, with "Allow for This Chat".
+- Requests from parallel calls queue one at a time. swift pi prepares (approves) every call of a batch before executing any, so the queue matters. After an answer, the next request waits 700 ms for the alert to finish dismissing: presented sooner, SwiftUI didn't show it and the run hung.
+- A declined call returns an error result telling the model the user declined.
+
+## Instructions, memory and saved tools
+
+- **Files:** `AGENTS.md` (instructions), `memory/MEMORY.md` (index, one line per memory) plus `memory/<name>.md` (one fact each), and `tools/<name>.js` (saved scripts), all in the workspace, so they show in Files. `AgentFiles` names them. The app creates `AGENTS.md` (a short starter text) and `memory/` once per install, never overwriting.
+- **Prompt:** `AGENTS.md` and `memory/MEMORY.md` become the system prompt sections `instructions` and `memory` through swift pi's `contextSections` (16KB each, cut with a note). Memory files themselves are read on demand. The prompt says what to remember and what not to (no secrets, nothing the workspace holds, absolute dates).
+- **Refresh:** before each run `send` reads the files, sets the tools and sends `systemSectionUpdate`'s message (only changed sections) ahead of the user's message; between turns `prepareNextTurn` returns the same update and the new tool list, and swift pi announces tool changes. So a memory saved mid-run is in the next request's prompt, and a tool saved mid-run is callable from the next step. Changes made in Files or another conversation apply at the next request.
+- **Saved tools:** `tools/<name>.js` with a first line `// tool: {"description": ..., "parameters": {schema}}` and a body reading `args`. Each becomes a tool named after the file that runs through the script runtime without asking (its code was approved when saved). Scripts that don't parse, or whose name is a built-in's, are listed in a `saved-tool-problems` section so the model can fix them.
+
+## Running code on the device
+
+- **Runtime:** `NativeScriptRuntime` (`StupidAgentNative`, app only) embeds NativeScript 9.1.1 (V8, with default metadata for the whole iOS SDK), ported from the ScriptShell spike. It runs on the main thread; `runMainApplication()` loads a main module that defines `host` and evaluates scripts posted as `NSNotification`s (NativeScript's `runScriptString` crashes in 9.1). Results come back the same way. Runs are serialized and each has its own log.
+- **host API:** `log`, `retain`/`release` (keep managers alive across awaits), `delegate(Protocol, methods)` (a retained instance of a JS class implementing the protocol), `workspace` (the workspace path), `describeError`.
+- **Timeouts:** the tool waits up to 120 s (30 by default; saved tools 60). A timed-out script keeps running; a synchronous endless loop would freeze the app, since V8 can't be interrupted from here.
+- **ios tool description:** naming rules, the helpers and a complete location example. Without the example gpt-4o-mini assigned delegate classes instead of instances and never got a location fix; with it, the first run worked.
+- **ios_api:** reads the device's Objective-C runtime for a class (superclass, protocols, class and instance properties and methods, accessors folded into properties) or a protocol (required and optional methods), named the NativeScript way (`requestAuthorizationWithOptions:completionHandler:` → `requestAuthorizationWithOptionsCompletionHandler`). Part of a name searches class names per loaded image (`objc_copyClassNamesForImage`; reading some classes from `objc_copyClassList` as Swift classes traps) and protocols. `framework` loads a system framework first. Names with underscores (private API, other frameworks' category additions) are hidden. C functions and constants aren't covered.
+- **Permissions:** a script can only trigger prompts the app declares, so `Info.plist` has the usage strings for location, camera, contacts, photos, motion, Bluetooth, Face ID and HomeKit besides the keyboard's.
+- **Size:** the frameworks add about 49 MB to the app.
+- **Risk:** with "Ask Before Running Code" off, a model that read a malicious web page could run code with the app's access without asking. Memory saves don't ask either, so such a page could also plant a memory; instructions and saved tools always ask.
 
 ## Workspace
 
@@ -104,6 +124,8 @@
 - **Kit settings:** the kit's `ChatKit` launch settings (network icon, events) are left at their defaults.
 
 ## Verified
+
+- On an iOS 27 simulator with OpenRouter (`openai/gpt-4o-mini`), built with stupid-app 0.0.34 (2026-11-28): `ios` runs (device name, iOS version, screen size, locale; approvals one after another for parallel calls before the setting defaulted off, then no prompts); the current location through the location permission prompt; a memory saved without approval and recalled in a new conversation; a tool saved to `tools/` after approval and called as its own tool in the same run; `ios_api` looking up `UIDevice`.
 
 - `swift test`: core tests, including end-to-end sessions with a scripted provider and real file tools (write, and approval denial).
 - On an iOS 27 simulator against a local mock OpenAI-compatible server:

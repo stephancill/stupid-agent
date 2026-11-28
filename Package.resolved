@@ -1,6 +1,15 @@
 {
-  "originHash" : "bd2dd7d8c7b6745096dfb2199ef37d6eeeeecf7bba49437357113d0f04ed8f69",
+  "originHash" : "de26127099b5dbc1951a6aa6c07847c305c55818099629d91547a04fa2854330",
   "pins" : [
+    {
+      "identity" : "ios-spm",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/NativeScript/ios-spm",
+      "state" : {
+        "revision" : "33605a91197dc86bd9f15fecaad6e897223caa8a",
+        "version" : "9.1.1"
+      }
+    },
     {
       "identity" : "stupid-chatkit",
       "kind" : "remoteSourceControl",
@@ -15,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/stephancill/swift-pi",
       "state" : {
-        "revision" : "5a7366f65fe4e0a8dfc8012c793c27c08b574f3a",
-        "version" : "0.2.0"
+        "revision" : "1627b71a776765cfe7c046cfa26b8ca79fe57de0",
+        "version" : "0.3.0"
       }
     }
   ],

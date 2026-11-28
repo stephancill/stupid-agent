@@ -19,6 +19,9 @@ device. The tool set grows over time.
 - The agent asks before it creates or changes a file (setting, on by default).
 - Web search, web fetch and JavaScript (read-only workspace access) on the device.
 - Conversations: list, new, delete, persisted on the device. Messages sent while the agent works steer it. Stop and retry.
+- Instructions (`AGENTS.md`) and memory (`memory/`) the agent reads every request and keeps up to date.
+- Running code on the iPhone with the whole iOS SDK (`ios`, through NativeScript), looking up APIs (`ios_api`), and
+  saving working scripts as new tools (`tools/`).
 - A keyboard assistant, a Siri replacement in any app: speak a request in the stupid agent keyboard and a fast, cheap
   model adds reminders and events, sets alarms and timers, answers questions or types text into the field.
 

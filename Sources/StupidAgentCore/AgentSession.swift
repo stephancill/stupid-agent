@@ -5,36 +5,55 @@ import PiJavaScript
 import PiAI
 import PiTools
 
-/// A file change the agent wants to make, waiting for the user.
-public struct FileChangeRequest: Identifiable, Sendable {
+/// Something the agent wants to do that waits for the user: a file change or a script run.
+public struct ApprovalRequest: Identifiable, Sendable {
     public let id = UUID()
-    public let toolName: String
-    public let path: String
-    /// Whether the file exists, so the change overwrites or edits it rather than creating it.
-    public let exists: Bool
-    /// Whether the file is in the app's workspace, rather than another app's container.
-    public let inWorkspace: Bool
+    public let title: String
+    public let message: String
+    /// Script runs can be allowed for the rest of the conversation.
+    public let offersAllowForChat: Bool
 
-    public var title: String {
-        switch (toolName, exists) {
+    /// A `write` or `edit`. `steersAgent` marks the instructions file and saved tools, which change later conversations.
+    public static func fileChange(toolName: String, path: String, exists: Bool, inWorkspace: Bool, steersAgent: Bool = false) -> ApprovalRequest {
+        let place = inWorkspace ? "your workspace" : "another app's container"
+        let title = switch (toolName, exists) {
         case ("edit", _): "Edit \(path)?"
         case (_, true): "Overwrite \(path)?"
         default: "Create \(path)?"
         }
-    }
-
-    public var message: String {
-        let place = inWorkspace ? "your workspace" : "another app's container"
-        return switch (toolName, exists) {
+        var message = switch (toolName, exists) {
         case ("edit", _): "The agent wants to change this file in \(place)."
         case (_, true): "The agent wants to replace this file's contents in \(place)."
         default: "The agent wants to create this file in \(place)."
         }
+        if steersAgent {
+            message += " It changes the agent's instructions or tools for every conversation."
+        }
+        return ApprovalRequest(title: title, message: message, offersAllowForChat: false)
+    }
+
+    /// An `ios` run: the model's stated purpose, then the start of the code.
+    public static func scriptRun(purpose: String, code: String) -> ApprovalRequest {
+        let limit = 800
+        let shown = code.count > limit ? String(code.prefix(limit)) + "\n…" : code
+        let reason = purpose.isEmpty ? "The agent wants to run code on your iPhone." : purpose
+        return ApprovalRequest(
+            title: "Run Code on Your iPhone?",
+            message: "\(reason)\n\nIt can use anything the app can, including data you've allowed it to access.\n\n\(shown)",
+            offersAllowForChat: true)
     }
 }
 
+/// The user's answer to an `ApprovalRequest`.
+public enum ApprovalAnswer: Sendable {
+    case deny
+    case allow
+    /// Allow, and don't ask again for script runs in this conversation.
+    case allowForChat
+}
+
 /// The instructions every conversation starts with.
-public func systemPrompt(workspaceName: String, date: Date = Date(), containerAccess: Bool = false) -> String {
+public func systemPrompt(workspaceName: String, date: Date = Date(), containerAccess: Bool = false, scripts: Bool = false) -> String {
     let day = date.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
     let appsTool = containerAccess ? "\n- apps: list other apps' containers you can read and write" : ""
     let containers = containerAccess
@@ -60,13 +79,32 @@ public func systemPrompt(workspaceName: String, date: Date = Date(), containerAc
     - sqlite: query a SQLite database read-only\(appsTool)
     - web_search: search the web for current information
     - web_fetch: read a web page or other URL
-    - javascript: run JavaScript for calculations and data processing; it can read workspace files but not change them
+    - javascript: run JavaScript for calculations and data processing; it can read workspace files but not change them\(scripts ? "\n- ios: run JavaScript with the iOS SDK (location, calendars, notifications, device settings and more)\n- ios_api: look up an iOS class or protocol's members by their JavaScript names; check names here before an ios run" : "")
 
     Paths are relative to the workspace root. There is no shell: you can't run programs, but javascript covers \
     calculations, parsing and transforming data. Search the web for anything recent or that you're unsure of. Read a \
     file before you edit it, and prefer edit over rewriting a whole file. Keep answers short; the user reads them on a phone. Today is \(day).\(containers)
+
+    Instructions and memory:
+    - AGENTS.md holds the user's instructions; it is in this prompt. Change it only when the user asks, and the user \
+    approves the change.
+    - memory/ is your memory across conversations: one fact per file (memory/<short-name>.md) and one line per memory \
+    in memory/MEMORY.md (- [Title](file.md): what it's about). The index is in this prompt; read a memory file when \
+    it's relevant. Save what will help later: who the user is, their preferences and corrections, ongoing plans, with \
+    absolute dates. Don't save secrets, what the workspace already holds, or details of this conversation only. \
+    Update a memory rather than adding a duplicate, and delete one that turned out wrong. Memory saves need no \
+    approval, so keep them accurate.\(scripts ? scriptsPrompt : "")
     """
 }
+
+/// The system prompt's part about saved script tools.
+private let scriptsPrompt = """
+
+    - tools/ holds scripts you saved as tools. When an ios script works and the user will want it again, save it as \
+    tools/<name>.js (lowercase, digits, underscores): the first line is // tool: {"description": "...", "parameters": \
+    {JSON schema}}, the rest is the script's body, which reads its arguments from args. It becomes a tool named \
+    <name> from your next step and runs without asking, so saving one always asks the user.
+    """
 
 /// A conversation with the agent: its transcript, the run in progress, and approvals for file changes.
 @MainActor @Observable
@@ -78,8 +116,8 @@ public final class AgentSession {
     public private(set) var isRunning = false
     /// Why the last send failed before the agent started, such as missing settings.
     public var notice: String?
-    /// A file change waiting for `resolveFileChange`.
-    public private(set) var pendingFileChange: FileChangeRequest?
+    /// A file change or script run waiting for `resolveApproval`.
+    public private(set) var pendingApproval: ApprovalRequest?
 
     @ObservationIgnored private let agent: Agent
     @ObservationIgnored private let store: ConversationStore
@@ -88,7 +126,15 @@ public final class AgentSession {
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var setupTask: Task<Void, Never>?
     @ObservationIgnored private var runTask: Task<Void, Never>?
-    @ObservationIgnored private var fileChangeContinuation: CheckedContinuation<Bool, Never>?
+    @ObservationIgnored private var approvalContinuation: CheckedContinuation<ApprovalAnswer, Never>?
+    @ObservationIgnored private let scriptRuntime: (any ScriptRuntime)?
+    /// Set by "Allow for This Chat": script runs in this conversation stop asking.
+    @ObservationIgnored private var scriptsAllowedForChat = false
+    /// When the last request was answered: the next waits for its alert to finish dismissing.
+    @ObservationIgnored private var lastAnswer: ContinuousClock.Instant?
+    /// How long an alert takes to go away. A request presented sooner isn't shown by SwiftUI, and the dismissal's
+    /// binding update would deny it.
+    nonisolated static let alertDismissal: Duration = .milliseconds(700)
     @ObservationIgnored private var settings: ModelSettings
     @ObservationIgnored private var apiKey: String?
     @ObservationIgnored private let streamFunction: StreamFunction
@@ -112,6 +158,7 @@ public final class AgentSession {
         store: ConversationStore,
         workspaceName: String = "stupid agent",
         containers: (any AppContainerAccess)? = nil,
+        scriptRuntime: (any ScriptRuntime)? = nil,
         streamFunction: @escaping StreamFunction = defaultStreamFunction
     ) {
         self.conversation = conversation
@@ -121,12 +168,13 @@ public final class AgentSession {
         self.store = store
         self.workspace = workspace
         self.containers = containers
+        self.scriptRuntime = scriptRuntime
         messages = conversation.messages
         let containerAccess = settings.allowOtherApps && (containers?.isAvailable ?? false)
         agent = Agent(
             model: settings.model,
-            systemPrompt: systemPrompt(workspaceName: workspaceName, containerAccess: containerAccess),
-            tools: Self.tools(workspace: workspace, settings: settings, containers: containers),
+            systemPrompt: systemPrompt(workspaceName: workspaceName, containerAccess: containerAccess, scripts: scriptRuntime != nil),
+            tools: Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime).tools,
             messages: conversation.messages,
             thinkingLevel: settings.reasoning ? settings.thinkingLevel : .off,
             streamOptions: StreamOptions(apiKey: apiKey, headers: Self.headers(for: settings)),
@@ -136,11 +184,15 @@ public final class AgentSession {
         let beforeToolCall: @Sendable (BeforeToolCallContext) async -> BeforeToolCallResult? = { [weak self] context in
             await self?.approve(context)
         }
-        // Subscribe and install the approval hook before the first run.
+        let prepareNextTurn: @Sendable (AgentTurnContext) async -> AgentLoopTurnUpdate? = { [weak self] turn in
+            await self?.refreshedTurn(turn)
+        }
+        // Subscribe and install the hooks before the first run.
         setupTask = Task { [weak self] in
             let events = await agent.events()
             await agent.configure { agent in
                 agent.beforeToolCall = beforeToolCall
+                agent.prepareNextTurn = prepareNextTurn
             }
             self?.eventsTask = Task { [weak self] in
                 for await event in events {
@@ -161,20 +213,55 @@ public final class AgentSession {
     public func update(settings: ModelSettings, apiKey: String?) {
         self.settings = settings
         self.apiKey = apiKey
-        let containers = containers
-        let workspace = workspace
+        let tools = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime).tools
         Task {
             await agent.setModel(settings.model)
             await agent.setThinkingLevel(settings.reasoning ? settings.thinkingLevel : .off)
             await agent.setStreamOptions(StreamOptions(apiKey: apiKey, headers: Self.headers(for: settings)))
-            await agent.setTools(Self.tools(workspace: workspace, settings: settings, containers: containers))
+            await agent.setTools(tools)
         }
     }
 
-    private static func tools(workspace: Workspace, settings: ModelSettings, containers: (any AppContainerAccess)?) -> [AgentTool] {
-        agentFileTools(workspace: workspace, containers: settings.allowOtherApps ? containers : nil)
+    /// The built-in tools, plus `ios` and the saved script tools when the app has a script runtime. `problems` says
+    /// which saved scripts couldn't be loaded.
+    static func tools(
+        workspace: Workspace, settings: ModelSettings, containers: (any AppContainerAccess)?, scriptRuntime: (any ScriptRuntime)?
+    ) -> (tools: [AgentTool], problems: [String]) {
+        var tools = agentFileTools(workspace: workspace, containers: settings.allowOtherApps ? containers : nil)
             + webTools(searchProvider: settings.webSearchProvider)
             + [javaScriptTool(workspace: workspace)]
+        guard let scriptRuntime else { return (tools, []) }
+        tools += [iosTool(runtime: scriptRuntime), iosAPITool()]
+        let saved = savedScriptTools(workspace: workspace, runtime: scriptRuntime, reservedNames: Set(tools.map(\.name)))
+        return (tools + saved.tools, saved.problems)
+    }
+
+    /// The prompt sections the workspace files give now: instructions, the memory index, and saved tools that didn't load.
+    private func workspaceSections(problems: [String]) -> [SystemSection] {
+        let problemsText = problems.isEmpty
+            ? nil
+            : "# Saved tools that didn't load\n\n" + problems.map { "- \($0)" }.joined(separator: "\n")
+        return contextSections(workspace: workspace, files: AgentFiles.contextFiles)
+            + [SystemSection(name: Self.toolProblemsSection, text: problemsText)]
+    }
+
+    private static let toolProblemsSection = "saved-tool-problems"
+    private static var managedSections: Set<String> { AgentFiles.sectionNames.union([toolProblemsSection]) }
+
+    /// The tools and the system message that bring a transcript up to date with the workspace files.
+    private func workspaceState(transcript: [AgentMessage]) -> (tools: [AgentTool], update: AgentMessage?) {
+        let (tools, problems) = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime)
+        let update = systemSectionUpdate(
+            messages: transcript.compactMap(\.message), desired: workspaceSections(problems: problems), managed: Self.managedSections)
+        return (tools, update.map { .llm(.system($0)) })
+    }
+
+    /// Between turns: picks up the agent's own changes to its instructions, memory and saved tools.
+    private func refreshedTurn(_ turn: AgentTurnContext) -> AgentLoopTurnUpdate? {
+        var context = turn.context
+        let (tools, update) = workspaceState(transcript: context.messages)
+        context.tools = tools
+        return AgentLoopTurnUpdate(context: context, messages: update.map { [$0] })
     }
 
     /// Sends a message. While the agent works, the message steers it: it's read after the current tool calls.
@@ -198,7 +285,10 @@ public final class AgentSession {
             // The previous run reports its end before the agent is idle.
             await agent.waitForIdle()
             do {
-                try await agent.prompt(text)
+                // The workspace files may have changed since the last run, in the Files app or another conversation.
+                let (tools, update) = workspaceState(transcript: await agent.state.messages)
+                await agent.setTools(tools)
+                try await agent.prompt((update.map { [$0] } ?? []) + [.user(text)])
             } catch {
                 queued.removeAll { $0.text == text }
                 notice = error.localizedDescription
@@ -237,6 +327,7 @@ public final class AgentSession {
             await agent.waitForIdle()
             do {
                 try await agent.setMessages(retryTranscript(await agent.state.messages))
+                await agent.setTools(workspaceState(transcript: []).tools)
                 try await agent.continueRun()
             } catch {
                 notice = error.localizedDescription
@@ -252,32 +343,64 @@ public final class AgentSession {
     }
 
     public func stop() {
-        resolveFileChange(allowed: false)
+        resolveApproval(.deny)
         Task { await agent.abort() }
     }
 
-    /// Answers the pending file change.
-    public func resolveFileChange(allowed: Bool) {
-        pendingFileChange = nil
-        fileChangeContinuation?.resume(returning: allowed)
-        fileChangeContinuation = nil
+    /// Answers the pending approval.
+    public func resolveApproval(_ answer: ApprovalAnswer) {
+        if approvalContinuation != nil { lastAnswer = .now }
+        pendingApproval = nil
+        approvalContinuation?.resume(returning: answer)
+        approvalContinuation = nil
     }
 
     private func approve(_ context: BeforeToolCallContext) async -> BeforeToolCallResult? {
-        guard settings.confirmFileChanges, context.toolCall.name == "write" || context.toolCall.name == "edit" else { return nil }
-        let path = context.arguments["path"]?.stringValue ?? ""
-        let isContainer = ContainerPath.parse(path) != nil
-        let exists = await fileExists(at: path)
-        // One request at a time: parallel calls queue behind the open one.
-        while fileChangeContinuation != nil {
+        let name = context.toolCall.name
+        let request: ApprovalRequest
+        if name == iosToolName {
+            guard settings.confirmScriptRuns, !scriptsAllowedForChat else { return nil }
+            request = .scriptRun(
+                purpose: context.arguments["purpose"]?.stringValue ?? "", code: context.arguments["code"]?.stringValue ?? "")
+        } else if name == "write" || name == "edit" {
+            let path = context.arguments["path"]?.stringValue ?? ""
+            let container = ContainerPath.parse(path)
+            let policy: WritePolicy
+            if let container {
+                // The app's own container holds the workspace: reaching AGENTS.md or tools/ through it still asks.
+                policy = container.identifier == Bundle.main.bundleIdentifier ? .alwaysAsk : .setting
+            } else {
+                policy = WritePolicy(path: (try? workspace.resolve(path)).map(workspace.relativePath) ?? path)
+            }
+            switch policy {
+            case .memory: return nil
+            case .setting: guard settings.confirmFileChanges else { return nil }
+            case .alwaysAsk: break
+            }
+            request = .fileChange(
+                toolName: name, path: path, exists: await fileExists(at: path), inWorkspace: container == nil,
+                steersAgent: policy == .alwaysAsk)
+        } else {
+            return nil
+        }
+        // One request at a time: parallel calls queue behind the open one, and behind its alert's dismissal.
+        while approvalContinuation != nil || lastAnswer.map({ ContinuousClock.now - $0 < Self.alertDismissal }) == true {
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return BeforeToolCallResult(block: true, reason: "Operation aborted") }
         }
-        let allowed = await withCheckedContinuation { continuation in
-            fileChangeContinuation = continuation
-            pendingFileChange = FileChangeRequest(toolName: context.toolCall.name, path: path, exists: exists, inWorkspace: !isContainer)
+        let answer = await withCheckedContinuation { continuation in
+            approvalContinuation = continuation
+            pendingApproval = request
         }
-        return allowed ? nil : BeforeToolCallResult(block: true, reason: "The user declined this change to \(path).")
+        switch answer {
+        case .allow: return nil
+        case .allowForChat:
+            scriptsAllowedForChat = true
+            return nil
+        case .deny:
+            let what = name == iosToolName ? "running this code" : "this change to \(context.arguments["path"]?.stringValue ?? "")"
+            return BeforeToolCallResult(block: true, reason: "The user declined \(what).")
+        }
     }
 
     /// Whether a path the agent named exists, in the workspace or in another app's container.

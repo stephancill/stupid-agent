@@ -1,0 +1,209 @@
+import Foundation
+import PiAgent
+import PiAI
+import PiTools
+@testable import StupidAgentCore
+import Testing
+
+@Suite struct WritePolicyTests {
+    @Test func classifiesPaths() {
+        #expect(WritePolicy(path: "memory/user.md") == .memory)
+        #expect(WritePolicy(path: "./memory/MEMORY.md") == .memory)
+        #expect(WritePolicy(path: "AGENTS.md") == .alwaysAsk)
+        #expect(WritePolicy(path: "/agents.md") == .alwaysAsk)
+        #expect(WritePolicy(path: "tools/log_location.js") == .alwaysAsk)
+        #expect(WritePolicy(path: "notes/memory/x.md") == .setting)
+        #expect(WritePolicy(path: "memory.md") == .setting)
+    }
+}
+
+/// Records each run, returning a canned result.
+fileprivate actor FakeRuntime: ScriptRuntime {
+    private(set) var sources: [String] = []
+
+    func run(source: String, timeout: Duration) async throws -> ScriptRun {
+        sources.append(source)
+        return ScriptRun(ok: true, json: #"{"ran":true}"#, logs: ["hello"])
+    }
+}
+
+@Suite struct SavedScriptTests {
+    @Test func parsesAHeaderAndPassesArguments() throws {
+        let script = try SavedScript.parse(name: "greet", source: """
+        // tool: {"description": "Greets someone", "parameters": {"type": "object", "properties": {"name": {"type": "string"}}}}
+        return "hi " + args.name;
+        """)
+        #expect(script.description == "Greets someone")
+        #expect(script.body == #"return "hi " + args.name;"#)
+        #expect(try script.source(arguments: ["name": "Ada"]).hasPrefix(#"const args = {"name":"Ada"};"#))
+    }
+
+    @Test func reportsBrokenAndReservedScripts() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("tools-\(UUID().uuidString)")
+        let tools = root.appendingPathComponent("tools")
+        try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+        try #"// tool: {"description": "Works"}\#nreturn 1;"#.write(to: tools.appendingPathComponent("good.js"), atomically: true, encoding: .utf8)
+        try "return 2;".write(to: tools.appendingPathComponent("nohead.js"), atomically: true, encoding: .utf8)
+        try #"// tool: {"description": "Clash"}"#.write(to: tools.appendingPathComponent("read.js"), atomically: true, encoding: .utf8)
+        try #"// tool: {"description": "Bad name"}"#.write(to: tools.appendingPathComponent("Bad-Name.js"), atomically: true, encoding: .utf8)
+        let runtime = FakeRuntime()
+
+        let loaded = savedScriptTools(workspace: Workspace(root: root), runtime: runtime, reservedNames: ["read"])
+        #expect(loaded.tools.map(\.name) == ["good"])
+        #expect(loaded.problems.count == 3)
+        #expect(loaded.problems.contains { $0.contains("read is a built-in tool's name") })
+
+        let result = try await loaded.tools[0].execute("t", [:]) { _ in }
+        #expect(contentText(result.content) == "Log:\nhello\n\nResult: {\"ran\":true}")
+        #expect(await runtime.sources == ["const args = {};\nreturn 1;"])
+    }
+}
+
+/// A provider that makes the given tool calls, one turn each, then answers "Done". It records the system prompt and
+/// the declared tools of every request.
+fileprivate final class TurnScript: @unchecked Sendable {
+    private let lock = NSLock()
+    private var turns: [[ToolCall]]
+    private(set) var prompts: [String] = []
+    private(set) var toolNames: [[String]] = []
+
+    init(_ turns: [[ToolCall]]) {
+        self.turns = turns
+    }
+
+    var stream: StreamFunction {
+        { [self] model, context, _ in
+            let stream = AssistantMessageEventStream()
+            let calls: [ToolCall]? = lock.withLock {
+                if getCurrentSystemPrompt(context.messages) == TitleGenerator.instructions { return nil }
+                prompts.append(getCurrentSystemPrompt(context.messages))
+                toolNames.append(getCurrentTools(context.messages).map(\.name))
+                return turns.isEmpty ? [] : turns.removeFirst()
+            }
+            let message = switch calls {
+            case nil:
+                AssistantMessage(content: [.text(TextContent(text: "Title"))], api: model.api, provider: model.provider, model: model.id, stopReason: .stop)
+            case let calls? where calls.isEmpty:
+                AssistantMessage(content: [.text(TextContent(text: "Done"))], api: model.api, provider: model.provider, model: model.id, stopReason: .stop)
+            case let calls?:
+                AssistantMessage(content: calls.map { .toolCall($0) }, api: model.api, provider: model.provider, model: model.id, stopReason: .toolUse)
+            }
+            stream.push(.start(partial: AssistantMessage(api: model.api, provider: model.provider, model: model.id, stopReason: .pending)))
+            stream.push(.done(reason: message.stopReason, message: message))
+            stream.end()
+            return stream
+        }
+    }
+}
+
+@Suite(.serialized) @MainActor struct AgentFilesSessionTests {
+    fileprivate func makeSession(confirm: Bool, confirmScripts: Bool = false, script: TurnScript, runtime: FakeRuntime? = FakeRuntime()) throws -> (AgentSession, Workspace) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("workspace-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let workspace = Workspace(root: root)
+        let store = ConversationStore(directory: root.appendingPathComponent(".conversations"))
+        let settings = ModelSettings(preset: .custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm, confirmScriptRuns: confirmScripts)
+        let session = AgentSession(
+            conversation: Conversation(), settings: settings, apiKey: nil, workspace: workspace, store: store,
+            scriptRuntime: runtime, streamFunction: script.stream)
+        return (session, workspace)
+    }
+
+    func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+        for _ in 0 ..< 300 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    func write(_ path: String, _ content: String) -> ToolCall {
+        ToolCall(id: UUID().uuidString, name: "write", arguments: ["path": .string(path), "content": .string(content)])
+    }
+
+    @Test func loadsInstructionsAndPicksUpMemoryAndToolsMidRun() async throws {
+        let script = TurnScript([
+            [write("memory/MEMORY.md", "- [Name](name.md): the user is Ada")],
+            [write("tools/greet.js", "// tool: {\"description\": \"Greets\"}\nreturn 'hi';")],
+        ])
+        let (session, workspace) = try makeSession(confirm: true, script: script)
+        try "Call me Ada.".write(to: workspace.root.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+
+        session.send("remember my name")
+        // The memory save needs no approval even with "Ask Before Changing Files" on; the saved tool does.
+        try await waitUntil { session.pendingApproval != nil }
+        #expect(session.pendingApproval?.title == "Create tools/greet.js?")
+        #expect(session.pendingApproval?.message.contains("instructions or tools for every conversation") == true)
+        session.resolveApproval(.allow)
+        try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Done" } }
+
+        #expect(script.prompts.count == 3)
+        #expect(script.prompts[0].contains("# Instructions (AGENTS.md)\n\nCall me Ada."))
+        #expect(!script.prompts[0].contains("Memory index"))
+        // The memory written in the first turn is in the second request's prompt.
+        #expect(script.prompts[1].contains("# Memory index (memory/MEMORY.md)\n\n- [Name](name.md): the user is Ada"))
+        // The tool saved in the second turn is declared for the third request.
+        #expect(!script.toolNames[1].contains("greet"))
+        #expect(script.toolNames[2].contains("greet"))
+        #expect(script.toolNames[0].contains(iosToolName))
+    }
+
+    @Test func runsScriptsWithoutAskingByDefault() async throws {
+        let script = TurnScript([[ToolCall(id: "r", name: iosToolName, arguments: ["purpose": "Battery", "code": "return 1;"])]])
+        let runtime = FakeRuntime()
+        let (session, _) = try makeSession(confirm: true, script: script, runtime: runtime)
+        session.send("battery?")
+        try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Done" } }
+        #expect(session.pendingApproval == nil)
+        #expect(await runtime.sources == ["return 1;"])
+    }
+
+    @Test func asksBeforeEveryScriptRunWhenSetUnlessAllowedForTheChat() async throws {
+        let run = ToolCall(id: "r", name: iosToolName, arguments: ["purpose": "Read the battery level", "code": "return 1;"])
+        let script = TurnScript([[run], [ToolCall(id: "r2", name: iosToolName, arguments: ["purpose": "Again", "code": "return 2;"])]])
+        let runtime = FakeRuntime()
+        let (session, _) = try makeSession(confirm: false, confirmScripts: true, script: script, runtime: runtime)
+
+        session.send("battery?")
+        try await waitUntil { session.pendingApproval != nil }
+        #expect(session.pendingApproval?.title == "Run Code on Your iPhone?")
+        #expect(session.pendingApproval?.message.hasPrefix("Read the battery level") == true)
+        #expect(session.pendingApproval?.offersAllowForChat == true)
+        session.resolveApproval(.allowForChat)
+        // The second run doesn't ask.
+        try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Done" } }
+        #expect(session.pendingApproval == nil)
+        #expect(await runtime.sources == ["return 1;", "return 2;"])
+    }
+
+    @Test func withoutARuntimeThereIsNoIosTool() async throws {
+        let script = TurnScript([])
+        let (session, _) = try makeSession(confirm: false, script: script, runtime: nil)
+        session.send("hi")
+        try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Done" } }
+        #expect(!(script.toolNames.first ?? []).contains(iosToolName))
+        #expect(!(script.prompts.first ?? "").contains("tools/ holds scripts"))
+    }
+}
+
+@Suite struct IOSAPITests {
+    @Test func namesSelectorsTheNativeScriptWay() {
+        #expect(nativeScriptName(selector: "requestAuthorizationWithOptions:completionHandler:") == "requestAuthorizationWithOptionsCompletionHandler")
+        #expect(nativeScriptName(selector: "init") == "init")
+        #expect(nativeScriptName(selector: "setObject:forKey:") == "setObjectForKey")
+    }
+
+    @Test func describesAClassAndAProtocol() {
+        let manager = describeObjCAPI("NSFileManager")
+        #expect(manager.hasPrefix("class NSFileManager : NSObject"))
+        #expect(manager.contains("Class properties (NSFileManager.x):\n  defaultManager (readonly)"))
+        #expect(manager.contains("  contentsOfDirectoryAtPathError"))
+        // Accessors read as their property, not as methods.
+        #expect(!manager.contains("  setDelegate\n"))
+
+        let delegate = describeObjCAPI("NSFileManagerDelegate")
+        #expect(delegate.contains("protocols: [NSFileManagerDelegate]"))
+        #expect(delegate.contains("  fileManagerShouldRemoveItemAtPath"))
+
+        #expect(describeObjCAPI("FileManag").contains("NSFileManager"))
+        #expect(describeObjCAPI("NoSuchThingAnywhere123").hasPrefix("No class or protocol matches"))
+    }
+}

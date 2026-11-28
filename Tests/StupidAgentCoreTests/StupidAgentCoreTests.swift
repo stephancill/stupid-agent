@@ -211,9 +211,9 @@ private actor Counter {
     @Test func asksBeforeWritingAndHonorsDenial() async throws {
         let (session, workspace, _) = try makeSession(confirm: true)
         session.send("write a file")
-        try await waitUntil { session.pendingFileChange != nil }
-        #expect(session.pendingFileChange?.title == "Create out.txt?")
-        session.resolveFileChange(allowed: false)
+        try await waitUntil { session.pendingApproval != nil }
+        #expect(session.pendingApproval?.title == "Create out.txt?")
+        session.resolveApproval(.deny)
         try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Wrote it" } }
         #expect(!FileManager.default.fileExists(atPath: workspace.root.appendingPathComponent("out.txt").path))
         let result = session.messages.compactMap { if case let .llm(.toolResult(result)) = $0 { result } else { nil } }.first

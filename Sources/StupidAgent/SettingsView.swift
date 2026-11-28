@@ -76,11 +76,12 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Ask Before Changing Files", isOn: $settings.confirmFileChanges)
+                    Toggle("Ask Before Running Code", isOn: $settings.confirmScriptRuns)
                     Toggle("Access Other Apps", isOn: $settings.allowOtherApps)
                 } header: {
                     Text("Workspace")
                 } footer: {
-                    Text("The agent works in this app's folder, which you can open in the Files app under On My iPhone → stupid agent.")
+                    Text("The agent works in this app's folder, which you can open in the Files app under On My iPhone → stupid agent. Code it runs on your iPhone can use anything the app can, including data you've allowed it to access.")
                     if settings.allowOtherApps {
                         Text("The agent can also read and write files in other apps' containers. Requires iOS 26 or later on a real device.")
                     }

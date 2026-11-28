@@ -73,6 +73,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     public var acceptsImages: Bool
     /// Whether the agent asks before it creates or changes a file.
     public var confirmFileChanges: Bool
+    /// Whether the agent asks before each run of code on the device (the `ios` tool). Off: runs go ahead.
+    public var confirmScriptRuns: Bool
     /// Whether the agent can read and write files in other apps' containers.
     public var allowOtherApps: Bool
     /// Models chosen before, most recent first, for the composer's model menu.
@@ -93,6 +95,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         thinkingLevel: ThinkingLevel = .medium,
         acceptsImages: Bool = false,
         confirmFileChanges: Bool = true,
+        confirmScriptRuns: Bool = false,
         allowOtherApps: Bool = false,
         recentModelIds: [String] = [],
         webSearchProvider: WebSearchProvider = .exa,
@@ -105,6 +108,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         self.thinkingLevel = thinkingLevel
         self.acceptsImages = acceptsImages
         self.confirmFileChanges = confirmFileChanges
+        self.confirmScriptRuns = confirmScriptRuns
         self.allowOtherApps = allowOtherApps
         self.recentModelIds = recentModelIds
         self.webSearchProvider = webSearchProvider
@@ -112,7 +116,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case preset, baseURL, modelId, reasoning, thinkingLevel, acceptsImages, confirmFileChanges, allowOtherApps, recentModelIds, webSearchProvider, assistantModelId
+        case preset, baseURL, modelId, reasoning, thinkingLevel, acceptsImages, confirmFileChanges, confirmScriptRuns, allowOtherApps, recentModelIds, webSearchProvider, assistantModelId
     }
 
     // Settings saved before a field existed decode with its default, so an update keeps them.
@@ -127,6 +131,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
             thinkingLevel: try container.decodeIfPresent(ThinkingLevel.self, forKey: .thinkingLevel) ?? .medium,
             acceptsImages: try container.decodeIfPresent(Bool.self, forKey: .acceptsImages) ?? false,
             confirmFileChanges: try container.decodeIfPresent(Bool.self, forKey: .confirmFileChanges) ?? true,
+            confirmScriptRuns: try container.decodeIfPresent(Bool.self, forKey: .confirmScriptRuns) ?? false,
             allowOtherApps: try container.decodeIfPresent(Bool.self, forKey: .allowOtherApps) ?? false,
             recentModelIds: try container.decodeIfPresent([String].self, forKey: .recentModelIds) ?? [],
             webSearchProvider: try container.decodeIfPresent(WebSearchProvider.self, forKey: .webSearchProvider) ?? .exa,

@@ -7,7 +7,8 @@ and model, and the agent executes tool calls on the phone against the app's work
 ## Before changing anything
 
 - Read `docs/PLAN.md` for product direction and `docs/IMPLEMENTATION.md` for the current state and decisions.
-- Agent behavior (loop, providers, tools) belongs in swift pi, not here: change it in `../swift-pi`, tag a release
+- Agent behavior (loop, providers, tools) belongs in swift pi, not here, except tools that need dependencies (swift pi
+  has none): the NativeScript-backed `ios` tool lives here. change it in `../swift-pi`, tag a release
   (`vX.Y.Z`), then `swift package update swift-pi` here (raise `from:` when the app needs the new version) and commit
   `Package.resolved`. Chat screen behavior belongs in stupid chatkit (`../stupid-chatkit`), released the same way.
 
@@ -30,6 +31,8 @@ Sources/
     KeyboardViewController.swift # Listen, auto-stop on silence, run the assistant, show the reply
     WebAudioCapture.swift # Microphone through a hidden WKWebView (from ios-keyboard-dictation)
     DeviceActions.swift   # AssistantActions with EventKit, alarms handed to the app, and the text proxy
+  StupidAgentNative/      # iOS only, app only: NativeScriptRuntime (the ios tool's runtime); empty on macOS
+  NativeScriptShim/       # Objective-C shim exposing NativeScript's header to Swift (no module map upstream)
   StupidAgentCore/        # No UI; tested with `swift test` on macOS
     ModelSettings.swift   # Provider presets, ModelSettings, SettingsStore (shared with the keyboard), model listing
     KeyboardAssistant.swift # The keyboard assistant's prompt, tools and run; LocalTime
@@ -39,7 +42,10 @@ Sources/
     ChatEntries.swift     # Transcript → chat entries (user, agent response with thinking and tools, notices)
     AppContainers.swift   # AppContainer, AppContainerAccess, container paths and tools
     SQLiteTool.swift      # Read-only SQLite query tool
-    AgentSession.swift    # One conversation: the swift pi Agent, file-change approvals, saving
+    AgentSession.swift    # One conversation: the swift pi Agent, approvals, workspace refresh, saving
+    AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, tools/) and WritePolicy
+    ScriptTools.swift     # ScriptRuntime, the ios tool and saved script tools (tools/*.js)
+    IOSAPITool.swift      # ios_api: Objective-C runtime lookup with NativeScript's JavaScript names
     TitleGenerator.swift  # Short conversation titles from the first message
 Tests/StupidAgentCoreTests/
 ```
@@ -54,6 +60,9 @@ Keep this section in sync when files are added, moved or renamed.
   - swift pi (`https://github.com/stephancill/swift-pi`)
   - stupid chatkit (`https://github.com/stephancill/stupid-chatkit`), iOS-only through a platform condition so
     `swift test` builds on macOS
+  - NativeScript's iOS runtime (`https://github.com/NativeScript/ios-spm`, exact version): three dynamic frameworks,
+    linked by the app only. stupid-app 0.0.34 or later embeds them; extensions can't embed dynamic frameworks yet, so
+    the keyboard must never depend on `StupidAgentNative`
 - The chat screen is chatkit's: extend it through the adapter, and change chatkit itself in `../stupid-chatkit` (see its
   AGENTS.md). While working on a dependency, point at a local checkout with `.package(path:)`, but never commit that.
 - Follow the stupid iOS design rules: native components, no monospaced fonts, at most two font sizes per group,

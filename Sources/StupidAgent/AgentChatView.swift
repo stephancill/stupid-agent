@@ -5,7 +5,7 @@ import StupidChatKit
 import SwiftUI
 
 /// A conversation with the agent: stupid chatkit's chat screen, with Stop while the agent works and the alert that
-/// asks before a file changes.
+/// asks before a file changes or a script runs.
 struct AgentChatView: View {
     @Bindable var session: AgentSession
     @Environment(AppModel.self) private var app
@@ -19,13 +19,16 @@ struct AgentChatView: View {
                 ModelPickerView()
             }
             .alert(
-                session.pendingFileChange?.title ?? "",
-                isPresented: Binding(get: { session.pendingFileChange != nil }, set: { if !$0 { session.resolveFileChange(allowed: false) } })
+                session.pendingApproval?.title ?? "",
+                isPresented: Binding(get: { session.pendingApproval != nil }, set: { if !$0 { session.resolveApproval(.deny) } })
             ) {
-                Button("Don't Allow", role: .cancel) { session.resolveFileChange(allowed: false) }
-                Button("Allow") { session.resolveFileChange(allowed: true) }
+                Button("Don't Allow", role: .cancel) { session.resolveApproval(.deny) }
+                Button("Allow") { session.resolveApproval(.allow) }
+                if session.pendingApproval?.offersAllowForChat == true {
+                    Button("Allow for This Chat") { session.resolveApproval(.allowForChat) }
+                }
             } message: {
-                Text(session.pendingFileChange?.message ?? "")
+                Text(session.pendingApproval?.message ?? "")
             }
             .alert("Couldn't Send", isPresented: Binding(get: { session.notice != nil }, set: { if !$0 { session.notice = nil } })) {
                 Button("OK", role: .cancel) {}

@@ -3,6 +3,7 @@
 import Observation
 import PiTools
 import StupidAgentCore
+import StupidAgentNative
 import SwiftUI
 
 @main
@@ -48,10 +49,13 @@ final class AppModel {
     private(set) var settingsStorageError: String?
     /// Open sessions, so a running conversation keeps going while the user looks elsewhere.
     private var sessions: [UUID: AgentSession] = [:]
+    /// The NativeScript runtime behind the ios tool and saved script tools, shared by every conversation.
+    private let scriptRuntime: NativeScriptRuntime
 
     init() {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         workspace = Workspace(root: documents)
+        scriptRuntime = NativeScriptRuntime(workspace: documents)
         store = ConversationStore.appDefault()
         do {
             settingsStore = try SettingsStore.shared()
@@ -67,6 +71,7 @@ final class AppModel {
         apiKey = settingsStore.apiKey()
         conversations = store.list()
         seedWorkspace(documents)
+        seedAgentFiles(documents)
         // Index other apps' containers in the background so the list is ready (and up to date) when the agent asks.
         if settings.allowOtherApps { containerIndex.start() }
     }
@@ -121,7 +126,9 @@ final class AppModel {
     }
 
     private func makeSession(_ conversation: Conversation) -> AgentSession {
-        AgentSession(conversation: conversation, settings: settings, apiKey: apiKey, workspace: workspace, store: store, containers: containers)
+        AgentSession(
+            conversation: conversation, settings: settings, apiKey: apiKey, workspace: workspace, store: store,
+            containers: containers, scriptRuntime: scriptRuntime)
     }
 
     /// A first file, so the workspace folder shows in the Files app and the agent has something to read.
@@ -136,6 +143,18 @@ final class AppModel {
         them in the Files app under On My iPhone → stupid agent.
         """
         try? Data(text.utf8).write(to: welcome, options: .withoutOverwriting)
+        UserDefaults.standard.set(true, forKey: marker)
+    }
+
+    /// The instructions file and memory folder, once per install (including installs from before they existed), so
+    /// the user finds AGENTS.md in Files. Never overwrites: the user or the agent may have changed them.
+    private func seedAgentFiles(_ documents: URL) {
+        let marker = "agentFilesSeeded"
+        guard !UserDefaults.standard.bool(forKey: marker) else { return }
+        try? FileManager.default.createDirectory(
+            at: documents.appendingPathComponent(AgentFiles.memoryDirectory), withIntermediateDirectories: true)
+        try? Data(AgentFiles.starterInstructions.utf8)
+            .write(to: documents.appendingPathComponent(AgentFiles.instructions), options: .withoutOverwriting)
         UserDefaults.standard.set(true, forKey: marker)
     }
 }

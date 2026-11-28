@@ -46,6 +46,10 @@ public struct ToolCallItem: Hashable, Sendable {
 
     /// "Read notes.md"
     public var title: String {
+        // Memory saves aren't approved, so their cards say plainly what was remembered.
+        if name == "write" || name == "edit", WritePolicy(path: summary) == .memory {
+            return "\(name == "write" ? "Save memory" : "Update memory") \(summary.dropFirst(AgentFiles.memoryDirectory.count + 1))"
+        }
         let verb = switch name {
         case "read": "Read"
         case "write": "Write"
@@ -56,6 +60,7 @@ public struct ToolCallItem: Hashable, Sendable {
         case "web_search": "Search the web for"
         case "web_fetch": "Fetch"
         case "javascript": "Run JavaScript"
+        case iosToolName: "Run on iPhone:"
         default: name
         }
         return summary.isEmpty ? verb : "\(verb) \(summary)"
@@ -177,6 +182,8 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
         } ?? ""
     // The code is the call's content, not its name; the result shows below.
     case "javascript": ""
+    // The purpose the user approved reads better than the code.
+    case iosToolName: arguments["purpose"]?.stringValue ?? ""
     default: arguments.keys.sorted().first.flatMap { arguments[$0]?.stringValue } ?? ""
     }
 }
