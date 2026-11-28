@@ -100,10 +100,11 @@ import Testing
     }
 
     @Test func cleansGeneratedTitles() {
-        #expect(TitleGenerator.clean("\"Plan My Week.\"\n\nmore") == "Plan My Week")
-        #expect(TitleGenerator.clean("Title: **Swift Release Dates**") == "Swift Release Dates")
+        // opencode's cleanup: thinking dropped, the first non-empty line as it is, long titles cut at 97 + "...".
+        #expect(TitleGenerator.clean("<think>hmm\nok</think>\n\n  Weekly meal prep  \nmore") == "Weekly meal prep")
         #expect(TitleGenerator.clean("  \n ") == nil)
-        #expect(TitleGenerator.clean(String(repeating: "a", count: 80))?.count == 61)
+        #expect(TitleGenerator.clean(String(repeating: "a", count: 100)) == String(repeating: "a", count: 100))
+        #expect(TitleGenerator.clean(String(repeating: "a", count: 101)) == String(repeating: "a", count: 97) + "...")
     }
 
     @Test func previewsTheLastMessage() {
@@ -149,7 +150,7 @@ private func scriptedStream(path: String, title: String = "Writing Out A File") 
     return { model, context, _ in
         let stream = AssistantMessageEventStream()
         if getCurrentSystemPrompt(context.messages) == TitleGenerator.instructions {
-            stream.push(.done(reason: .stop, message: AssistantMessage(content: [.text(TextContent(text: "\"\(title).\""))], api: model.api, provider: model.provider, model: model.id, stopReason: .stop)))
+            stream.push(.done(reason: .stop, message: AssistantMessage(content: [.text(TextContent(text: title))], api: model.api, provider: model.provider, model: model.id, stopReason: .stop)))
             stream.end()
             return stream
         }
@@ -197,7 +198,7 @@ private actor Counter {
         #expect(session.conversation.title == "write a file")
         try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Wrote it" } && session.conversation.title != "write a file" }
         #expect(try String(contentsOf: workspace.root.appendingPathComponent("out.txt"), encoding: .utf8) == "hello")
-        // Then the model's title, cleaned of quotes and the period, replaces it and is saved.
+        // Then the model's title replaces it and is saved.
         #expect(session.conversation.title == "Writing Out A File")
         #expect(store.list().first?.title == "Writing Out A File")
         #expect(store.list().first?.preview == "Wrote it")

@@ -106,14 +106,14 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    TextField("Keyboard Model", text: $settings.assistantModelId, prompt: Text(assistantModelPlaceholder))
+                    TextField("Fast Model", text: $settings.assistantModelId, prompt: Text(assistantModelPlaceholder))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     NavigationLink("Set Up Keyboard") { KeyboardSetupView() }
                 } header: {
                     Text("Keyboard")
                 } footer: {
-                    Text("Ask for reminders, events, alarms, timers and writing from the stupid agent keyboard in any app. It uses this server and key with a fast model; leave the model empty for \(assistantModelPlaceholder).")
+                    Text("Ask for reminders, events, alarms, timers and writing from the stupid agent keyboard in any app. It uses this server and key with a fast model, which also names conversations; leave it empty for \(assistantModelPlaceholder).")
                 }
 
                 if let error = saveError ?? model.settingsStorageError {

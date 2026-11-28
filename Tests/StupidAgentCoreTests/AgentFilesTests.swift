@@ -271,3 +271,32 @@ fileprivate final class TurnScript: @unchecked Sendable {
         }
     }
 }
+
+@Suite struct TitleRequestTests {
+    @Test func asksTheFastModelWithOpencodesPrompt() async throws {
+        final class Captured: @unchecked Sendable {
+            var model: Model?
+            var context: TranscriptContext?
+            var options: StreamOptions?
+        }
+        let captured = Captured()
+        let stream: StreamFunction = { model, context, options in
+            captured.model = model
+            captured.context = context
+            captured.options = options
+            let stream = AssistantMessageEventStream()
+            stream.push(.done(reason: .stop, message: AssistantMessage(content: [.text(TextContent(text: "Greeting"))], api: model.api, provider: model.provider, model: model.id, stopReason: .stop)))
+            stream.end()
+            return stream
+        }
+        let settings = ModelSettings(preset: .openRouter, modelId: "big/model")
+        let title = await TitleGenerator.generate(firstMessage: "hey", model: settings.assistantModel, options: StreamOptions(), streamFunction: stream)
+        #expect(title == "Greeting")
+        #expect(captured.model?.id == KeyboardAssistant.defaultOpenRouterModel)
+        #expect(captured.options?.temperature == 0.5)
+        let messages = try #require(captured.context?.messages)
+        #expect(getCurrentSystemPrompt(messages).hasPrefix("You are a title generator. You output ONLY a thread title."))
+        let users = messages.compactMap { if case let .user(user) = $0 { contentText(user.content) } else { nil } }
+        #expect(users == ["Generate a title for this conversation:\n", "hey"])
+    }
+}

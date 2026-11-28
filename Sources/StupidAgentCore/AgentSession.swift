@@ -324,7 +324,8 @@ public final class AgentSession {
     /// Asks the model for a short title, beside the run, and uses it unless the title changed meanwhile. A failure
     /// keeps the title taken from the first message.
     private func generateTitle(firstMessage: String, fallback: String) {
-        let model = settings.model
+        // The fast model, as opencode uses its small model for titles.
+        let model = settings.assistantModel
         let options = StreamOptions(apiKey: apiKey, headers: Self.headers(for: settings))
         let streamFunction = streamFunction
         titleTask = Task { [weak self] in
