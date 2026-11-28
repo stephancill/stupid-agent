@@ -88,14 +88,25 @@ public func systemPrompt(workspaceName: String, date: Date = Date(), containerAc
     Instructions and memory:
     - AGENTS.md holds the user's instructions; it is in this prompt. Change it only when the user asks, and the user \
     approves the change.
-    - memory/ is your memory across conversations: one fact per file (memory/<short-name>.md) and one line per memory \
+    - Memory: see the memory section below.\(scripts ? scriptsPrompt : "")
+    """
+}
+
+/// How to use memory, as a prompt section so the Save Memories setting applies mid-conversation.
+let memoryGuidance = """
+    # Memory
+    memory/ is your memory across conversations: one fact per file (memory/<short-name>.md) and one line per memory \
     in memory/MEMORY.md (- [Title](file.md): what it's about). The index is in this prompt; read a memory file when \
     it's relevant. Save what will help later: who the user is, their preferences and corrections, ongoing plans, with \
     absolute dates. Don't save secrets, what the workspace already holds, or details of this conversation only. \
     Update a memory rather than adding a duplicate, and delete one that turned out wrong. Memory saves need no \
-    approval, so keep them accurate.\(scripts ? scriptsPrompt : "")
+    approval, so keep them accurate. The user can see, edit and delete memories in Settings → Memory.
     """
-}
+
+let memoryOffGuidance = """
+    # Memory
+    Memory is off in Settings: don't read or write memory/, and don't offer to remember things.
+    """
 
 /// The system prompt's part about saved script tools.
 private let scriptsPrompt = """
@@ -236,17 +247,30 @@ public final class AgentSession {
         return (tools + saved.tools, saved.problems)
     }
 
-    /// The prompt sections the workspace files give now: instructions, the memory index, and saved tools that didn't load.
+    /// The prompt sections the workspace files and settings give now: instructions, how to use memory and its index
+    /// (or that memory is off), and saved tools that didn't load.
     private func workspaceSections(problems: [String]) -> [SystemSection] {
         let problemsText = problems.isEmpty
             ? nil
             : "# Saved tools that didn't load\n\n" + problems.map { "- \($0)" }.joined(separator: "\n")
-        return contextSections(workspace: workspace, files: AgentFiles.contextFiles)
-            + [SystemSection(name: Self.toolProblemsSection, text: problemsText)]
+        let files = settings.saveMemories
+            ? AgentFiles.contextFiles
+            : AgentFiles.contextFiles.filter { $0.path != AgentFiles.memoryIndex }
+        var sections = contextSections(workspace: workspace, files: files)
+        if !settings.saveMemories {
+            sections.append(SystemSection(name: "memory", text: nil))
+        }
+        return sections + [
+            SystemSection(name: Self.memoryGuidanceSection, text: settings.saveMemories ? memoryGuidance : memoryOffGuidance),
+            SystemSection(name: Self.toolProblemsSection, text: problemsText),
+        ]
     }
 
     private static let toolProblemsSection = "saved-tool-problems"
-    private static var managedSections: Set<String> { AgentFiles.sectionNames.union([toolProblemsSection]) }
+    private static let memoryGuidanceSection = "memory-guidance"
+    private static var managedSections: Set<String> {
+        AgentFiles.sectionNames.union([toolProblemsSection, memoryGuidanceSection])
+    }
 
     /// The tools and the system message that bring a transcript up to date with the workspace files.
     private func workspaceState(transcript: [AgentMessage]) -> (tools: [AgentTool], update: AgentMessage?) {
@@ -373,7 +397,11 @@ public final class AgentSession {
                 policy = WritePolicy(path: (try? workspace.resolve(path)).map(workspace.relativePath) ?? path)
             }
             switch policy {
-            case .memory: return nil
+            case .memory:
+                guard settings.saveMemories else {
+                    return BeforeToolCallResult(block: true, reason: "Memory is off in Settings, so don't save memories.")
+                }
+                return nil
             case .setting: guard settings.confirmFileChanges else { return nil }
             case .alwaysAsk: break
             }

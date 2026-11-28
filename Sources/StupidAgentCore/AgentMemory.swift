@@ -63,3 +63,124 @@ public enum WritePolicy: Equatable, Sendable {
         return value
     }
 }
+
+/// One memory file, as the Memory screen lists it.
+public struct MemoryEntry: Identifiable, Sendable, Equatable {
+    /// The file name in `memory/`, such as `user.md`.
+    public var file: String
+    /// The title from its index line, else the file name without `.md`.
+    public var title: String
+    /// The index line's description, else the file's first line of text.
+    public var summary: String
+    public var content: String
+
+    public var id: String { file }
+}
+
+/// Reads and changes the agent's memory and instructions for the Memory screen, keeping `memory/MEMORY.md` in step
+/// with the memory files: deleting a memory removes its index line, so the agent stops seeing it.
+public struct MemoryStore: Sendable {
+    public let workspace: Workspace
+
+    public init(workspace: Workspace) {
+        self.workspace = workspace
+    }
+
+    private var directory: URL { workspace.root.appendingPathComponent(AgentFiles.memoryDirectory, isDirectory: true) }
+    private var indexURL: URL { workspace.root.appendingPathComponent(AgentFiles.memoryIndex) }
+    private var instructionsURL: URL { workspace.root.appendingPathComponent(AgentFiles.instructions) }
+    private static let indexFile = (AgentFiles.memoryIndex as NSString).lastPathComponent
+
+    /// Every memory file, sorted by title. The index itself isn't a memory.
+    public func entries() throws -> [MemoryEntry] {
+        let lines = indexLines()
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+            .filter { $0.hasSuffix(".md") && $0 != Self.indexFile }
+        return try files.map { file in
+            let content = try String(contentsOf: directory.appendingPathComponent(file), encoding: .utf8)
+            let link = lines.lazy.compactMap(Self.parseIndexLine).first { $0.file == file }
+            let firstLine = content.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { !$0.isEmpty && !$0.hasPrefix("---") } ?? ""
+            return MemoryEntry(
+                file: file,
+                title: link?.title ?? String(file.dropLast(3)).replacingOccurrences(of: "_", with: " "),
+                summary: link.map(\.summary).flatMap { $0.isEmpty ? nil : $0 } ?? firstLine,
+                content: content)
+        }
+        .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    public func save(_ content: String, file: String) throws {
+        try Data(content.utf8).write(to: try url(for: file), options: .atomic)
+    }
+
+    /// Deletes a memory and its index line.
+    public func delete(file: String) throws {
+        let url = try url(for: file)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        try writeIndex(indexLines().filter { Self.parseIndexLine($0)?.file != file })
+    }
+
+    /// Deletes every memory and the index.
+    public func deleteAll() throws {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        for file in try FileManager.default.contentsOfDirectory(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory.appendingPathComponent(file))
+        }
+    }
+
+    /// Drops index lines whose file is gone, such as a memory deleted in the Files app.
+    public func pruneIndex() throws {
+        let lines = indexLines()
+        let kept = lines.filter { line in
+            guard let link = Self.parseIndexLine(line) else { return true }
+            return FileManager.default.fileExists(atPath: directory.appendingPathComponent(link.file).path)
+        }
+        if kept != lines { try writeIndex(kept) }
+    }
+
+    public func instructions() -> String {
+        (try? String(contentsOf: instructionsURL, encoding: .utf8)) ?? ""
+    }
+
+    public func saveInstructions(_ text: String) throws {
+        try Data(text.utf8).write(to: instructionsURL, options: .atomic)
+    }
+
+    /// `- [Title](file.md): summary` → its parts. Other lines (headings, notes) aren't links.
+    static func parseIndexLine(_ line: String) -> (title: String, file: String, summary: String)? {
+        let pattern = #"^\s*[-*]\s*\[([^\]]+)\]\(([^)\s]+\.md)\)\s*(?:[:—–-]\s*(.*))?$"#
+        guard
+            let regex = try? NSRegularExpression(pattern: pattern),
+            let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line))
+        else { return nil }
+        func group(_ index: Int) -> String {
+            Range(match.range(at: index), in: line).map { String(line[$0]) } ?? ""
+        }
+        let file = (group(2) as NSString).lastPathComponent
+        return (group(1), file, group(3).trimmingCharacters(in: .whitespaces))
+    }
+
+    private func indexLines() -> [String] {
+        ((try? String(contentsOf: indexURL, encoding: .utf8)) ?? "")
+            .split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+
+    private func writeIndex(_ lines: [String]) throws {
+        let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty {
+            if FileManager.default.fileExists(atPath: indexURL.path) { try FileManager.default.removeItem(at: indexURL) }
+        } else {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data((text + "\n").utf8).write(to: indexURL, options: .atomic)
+        }
+    }
+
+    /// A memory file's URL; names can't leave `memory/`.
+    private func url(for file: String) throws -> URL {
+        guard !file.isEmpty, !file.contains("/"), file != Self.indexFile, file.hasSuffix(".md") else {
+            throw WorkspaceError("\(file) isn't a memory file name.")
+        }
+        return directory.appendingPathComponent(file)
+    }
+}

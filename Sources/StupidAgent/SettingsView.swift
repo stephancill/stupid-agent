@@ -77,6 +77,8 @@ struct SettingsView: View {
                 Section {
                     Toggle("Ask Before Changing Files", isOn: $settings.confirmFileChanges)
                     Toggle("Ask Before Running Code", isOn: $settings.confirmScriptRuns)
+                    Toggle("Save Memories", isOn: $settings.saveMemories)
+                    NavigationLink("Memory") { MemoryView() }
                     Toggle("Access Other Apps", isOn: $settings.allowOtherApps)
                 } header: {
                     Text("Workspace")

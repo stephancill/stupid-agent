@@ -97,12 +97,12 @@ fileprivate final class TurnScript: @unchecked Sendable {
 }
 
 @Suite(.serialized) @MainActor struct AgentFilesSessionTests {
-    fileprivate func makeSession(confirm: Bool, confirmScripts: Bool = false, script: TurnScript, runtime: FakeRuntime? = FakeRuntime()) throws -> (AgentSession, Workspace) {
+    fileprivate func makeSession(confirm: Bool, confirmScripts: Bool = false, saveMemories: Bool = true, script: TurnScript, runtime: FakeRuntime? = FakeRuntime()) throws -> (AgentSession, Workspace) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("workspace-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let workspace = Workspace(root: root)
         let store = ConversationStore(directory: root.appendingPathComponent(".conversations"))
-        let settings = ModelSettings(preset: .custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm, confirmScriptRuns: confirmScripts)
+        let settings = ModelSettings(preset: .custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm, confirmScriptRuns: confirmScripts, saveMemories: saveMemories)
         let session = AgentSession(
             conversation: Conversation(), settings: settings, apiKey: nil, workspace: workspace, store: store,
             scriptRuntime: runtime, streamFunction: script.stream)
@@ -174,6 +174,19 @@ fileprivate final class TurnScript: @unchecked Sendable {
         #expect(await runtime.sources == ["return 1;", "return 2;"])
     }
 
+    @Test func memoryOffHidesTheIndexAndRefusesSaves() async throws {
+        let script = TurnScript([[write("memory/new.md", "x")]])
+        let (session, workspace) = try makeSession(confirm: false, saveMemories: false, script: script)
+        try FileManager.default.createDirectory(at: workspace.root.appendingPathComponent("memory"), withIntermediateDirectories: true)
+        try "- [Old](old.md): something".write(to: workspace.root.appendingPathComponent("memory/MEMORY.md"), atomically: true, encoding: .utf8)
+
+        session.send("remember this")
+        try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Done" } }
+        #expect(!script.prompts[0].contains("Memory index"))
+        #expect(script.prompts[0].contains("Memory is off in Settings"))
+        #expect(!FileManager.default.fileExists(atPath: workspace.root.appendingPathComponent("memory/new.md").path))
+    }
+
     @Test func withoutARuntimeThereIsNoIosTool() async throws {
         let script = TurnScript([])
         let (session, _) = try makeSession(confirm: false, script: script, runtime: nil)
@@ -205,5 +218,56 @@ fileprivate final class TurnScript: @unchecked Sendable {
 
         #expect(describeObjCAPI("FileManag").contains("NSFileManager"))
         #expect(describeObjCAPI("NoSuchThingAnywhere123").hasPrefix("No class or protocol matches"))
+    }
+}
+
+@Suite struct MemoryStoreTests {
+    func makeStore() throws -> (MemoryStore, URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("memory-\(UUID().uuidString)")
+        let memory = root.appendingPathComponent("memory")
+        try FileManager.default.createDirectory(at: memory, withIntermediateDirectories: true)
+        try "Ada, a runner.\n".write(to: memory.appendingPathComponent("user.md"), atomically: true, encoding: .utf8)
+        try "Metric units.\n".write(to: memory.appendingPathComponent("units.md"), atomically: true, encoding: .utf8)
+        try """
+        # Memory
+        - [Who the user is](user.md): Ada, training for a marathon
+        - [Gone](gone.md): deleted in Files
+        """.write(to: memory.appendingPathComponent("MEMORY.md"), atomically: true, encoding: .utf8)
+        return (MemoryStore(workspace: Workspace(root: root)), memory)
+    }
+
+    @Test func listsMemoriesWithIndexTitles() throws {
+        let (store, _) = try makeStore()
+        let entries = try store.entries()
+        #expect(entries.map(\.file) == ["units.md", "user.md"])
+        #expect(entries[1].title == "Who the user is")
+        #expect(entries[1].summary == "Ada, training for a marathon")
+        // Without an index line: the file name and the first line.
+        #expect(entries[0].title == "units")
+        #expect(entries[0].summary == "Metric units.")
+    }
+
+    @Test func deletingKeepsTheIndexInStep() throws {
+        let (store, memory) = try makeStore()
+        try store.pruneIndex()
+        var index = try String(contentsOf: memory.appendingPathComponent("MEMORY.md"), encoding: .utf8)
+        #expect(!index.contains("gone.md"))
+        #expect(index.contains("# Memory"))
+
+        try store.delete(file: "user.md")
+        index = try String(contentsOf: memory.appendingPathComponent("MEMORY.md"), encoding: .utf8)
+        #expect(index == "# Memory\n")
+        #expect(try store.entries().map(\.file) == ["units.md"])
+
+        try store.deleteAll()
+        #expect(try store.entries().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: memory.appendingPathComponent("MEMORY.md").path))
+    }
+
+    @Test func refusesNamesOutsideMemory() throws {
+        let (store, _) = try makeStore()
+        for name in ["../AGENTS.md", "MEMORY.md", "notes.txt", ""] {
+            #expect(throws: WorkspaceError.self) { try store.save("x", file: name) }
+        }
     }
 }
