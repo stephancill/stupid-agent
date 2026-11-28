@@ -12,6 +12,8 @@ let package = Package(
         .library(name: "StupidAgent", targets: ["StupidAgent"]),
         // The keyboard extension (`extensions:` in stupid-app.yml).
         .library(name: "StupidAgentKeyboard", targets: ["StupidAgentKeyboard"]),
+        // The widget extension: the Action Button control and the voice request's Live Activity.
+        .library(name: "StupidAgentWidget", targets: ["StupidAgentWidget"]),
     ],
     dependencies: [
         .package(url: "https://github.com/stephancill/stupid-chatkit", from: "0.5.0"),
@@ -25,6 +27,7 @@ let package = Package(
         .target(name: "StupidAgent", dependencies: [
             "StupidAgentCore",
             "StupidAgentNative",
+            "StupidAgentActivity",
             .product(name: "PiAI", package: "swift-pi"),
             .product(name: "PiTools", package: "swift-pi"),
             // iOS-only: the kit is UIKit, and `swift test` builds the package on macOS for the core tests.
@@ -35,6 +38,10 @@ let package = Package(
             "StupidAgentCore",
             .product(name: "PiAI", package: "swift-pi"),
         ]),
+        // The control and Live Activity for asking by voice; the intent itself runs in the app.
+        .target(name: "StupidAgentWidget", dependencies: ["StupidAgentActivity"]),
+        // The Live Activity's attributes, shared by the app and the widget extension.
+        .target(name: "StupidAgentActivity"),
         // The NativeScript runtime behind the ios tool. iOS-only: on macOS (`swift test`) it compiles empty.
         .target(name: "StupidAgentNative", dependencies: [
             "StupidAgentCore",

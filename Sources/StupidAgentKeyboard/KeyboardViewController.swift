@@ -206,7 +206,7 @@ final class KeyboardViewController: UIInputViewController {
             .compactMap { $0 }.joined()
         let actions = DeviceActions(
             insert: { [weak self] text in self?.textDocumentProxy.insertText(text) },
-            openApp: { [weak self] url in await self?.openApp(url) ?? false }
+            alarms: { [weak self] request in try await self?.handOff(request) ?? "" }
         )
         let options = StreamOptions(headers: settings.requestHeaders, timeout: 30)
         // The key or ChatGPT token is read per request; a ChatGPT token is refreshed here when it's about to expire.
@@ -266,6 +266,18 @@ final class KeyboardViewController: UIInputViewController {
     /// Opens a URL from the keyboard. `extensionContext.open` only works for Today widgets, and `UIApplication.open` is
     /// unavailable to extensions at compile time, so this finds the application in the responder chain and sends
     /// `openURL:options:completionHandler:` to it by selector. Returns whether iOS opened it.
+    /// AlarmKit won't authorize the keyboard, so alarm requests are queued for the app, which is opened to run them
+    /// (`AlarmHandoff`). A request the app can't be opened for is taken back.
+    private func handOff(_ request: AlarmHandoff.Request) async throws -> String {
+        let handoff = try AlarmHandoff.shared()
+        try handoff.enqueue(request)
+        guard await openApp(AlarmHandoff.url) else {
+            try handoff.remove(request)
+            throw AssistantError("The keyboard couldn't open stupid agent to schedule it.")
+        }
+        return "Opened stupid agent to do it. The user returns with the back link at the top left."
+    }
+
     private func openApp(_ url: URL) async -> Bool {
         let selector = NSSelectorFromString("openURL:options:completionHandler:")
         var responder: UIResponder? = self

@@ -425,6 +425,23 @@ private func makeDatabase(in directory: URL) throws -> URL {
         #expect(prompt.contains("Thursday 2026-12-03."))
     }
 
+    @Test func leavesTypingOutOfTheActionButton() throws {
+        let now = try #require(LocalTime.parse("2026-11-26T14:05", calendar: calendar)).date
+        let keyboard = KeyboardAssistant.systemPrompt(now: now, calendar: calendar)
+        let actionButton = KeyboardAssistant.systemPrompt(surface: .actionButton, now: now, calendar: calendar)
+        #expect(keyboard.contains("insert_text"))
+        #expect(keyboard.contains("in the user's iPhone keyboard"))
+        #expect(!actionButton.contains("insert_text"))
+        #expect(actionButton.contains("Action Button"))
+        #expect(actionButton.contains("Now is Thursday 2026-11-26T14:05."))
+        let names = { (surface: AssistantSurface) in
+            KeyboardAssistant.tools(actions: RecordingActions(), surface: surface, calendar: self.calendar).map(\.name)
+        }
+        #expect(names(.keyboard).contains("insert_text"))
+        #expect(!names(.actionButton).contains("insert_text"))
+        #expect(names(.actionButton).count == names(.keyboard).count - 1)
+    }
+
     @Test func includesTheFieldOnlyWhenItHasText() {
         #expect(KeyboardAssistant.userMessage(request: "reply yes", fieldText: "  \n") == "reply yes")
         #expect(KeyboardAssistant.userMessage(request: "reply yes", fieldText: "Coming?") == "reply yes\n\n<field>\nComing?\n</field>")

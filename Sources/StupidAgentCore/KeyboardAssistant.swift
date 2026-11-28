@@ -76,11 +76,18 @@ public struct AssistantError: Error, LocalizedError, Sendable {
 }
 
 /// A voice request run against a fast model from the keyboard: the prompt, the tools and a single run.
+/// Where the assistant was asked from: the keyboard, which can type into the field, or the Action Button, whose
+/// reply shows in a Live Activity.
+public enum AssistantSurface: Sendable {
+    case keyboard
+    case actionButton
+}
+
 public enum KeyboardAssistant {
     /// The model the keyboard uses on OpenRouter unless Settings name another: fast, cheap and reliable with tools.
     public static let defaultOpenRouterModel = "openai/gpt-6-luna"
 
-    public static func systemPrompt(now: Date = Date(), calendar: Calendar = .current) -> String {
+    public static func systemPrompt(surface: AssistantSurface = .keyboard, now: Date = Date(), calendar: Calendar = .current) -> String {
         let weekday = DateFormatter()
         weekday.calendar = calendar
         weekday.timeZone = calendar.timeZone
@@ -91,15 +98,36 @@ public enum KeyboardAssistant {
             guard let day = calendar.date(byAdding: .day, value: offset, to: now) else { return nil }
             return "\(weekday.string(from: day)) \(LocalTime.format(day, hasTime: false, calendar: calendar))"
         }
+        let intro = switch surface {
+        case .keyboard:
+            """
+            You are a voice assistant in the user's iPhone keyboard. The user spoke a request; it was transcribed on the \
+            device, so it may contain recognition errors. Do what they ask with your tools, then reply with one short \
+            sentence saying what you did or answering the question. The reply is shown in the keyboard, not typed.
+            """
+        case .actionButton:
+            """
+            You are a voice assistant on the user's iPhone, started with the Action Button. The user spoke a request; it \
+            was transcribed on the device, so it may contain recognition errors. Do what they ask with your tools, then \
+            reply with one short sentence saying what you did or answering the question. The reply is shown in a Live \
+            Activity on the Lock Screen and in the Dynamic Island, so keep it short.
+            """
+        }
+        let typing = switch surface {
+        case .keyboard:
+            """
+
+            - Use insert_text only when the user wants text written into the field, such as a message, a reply or a note. \
+            Write it as the user would, without quotes or commentary. The field's current text is given when there is any.
+            """
+        case .actionButton:
+            ""
+        }
         return """
-        You are a voice assistant in the user's iPhone keyboard. The user spoke a request; it was transcribed on the \
-        device, so it may contain recognition errors. Do what they ask with your tools, then reply with one short \
-        sentence saying what you did or answering the question. The reply is shown in the keyboard, not typed.
+        \(intro)
 
         - Act at once; there is no follow-up conversation. Make each change once, with everything it needs in one call. Pick sensible defaults rather than asking (morning is 9:00, \
-        afternoon 15:00, evening 18:00, tonight 20:00; a bare hour means the next time that hour comes).
-        - Use insert_text only when the user wants text written into the field, such as a message, a reply or a note. \
-        Write it as the user would, without quotes or commentary. The field's current text is given when there is any.
+        afternoon 15:00, evening 18:00, tonight 20:00; a bare hour means the next time that hour comes).\(typing)
         - Answer questions from what you know in one or two sentences.
         - Times are the user's local time. Now is \(weekday.string(from: now)) \(LocalTime.format(now, calendar: calendar)). \
         The next days are \(nextDays.joined(separator: ", ")).
@@ -112,7 +140,13 @@ public enum KeyboardAssistant {
         return "\(request)\n\n<field>\n\(fieldText)\n</field>"
     }
 
-    public static func tools(actions: any AssistantActions, calendar: Calendar = .current) -> [AgentTool] {
+    /// The tools for `surface`: `insert_text` only in the keyboard, which has a field to type into.
+    public static func tools(actions: any AssistantActions, surface: AssistantSurface = .keyboard, calendar: Calendar = .current) -> [AgentTool] {
+        let all = allTools(actions: actions, calendar: calendar)
+        return surface == .keyboard ? all : all.filter { $0.name != "insert_text" }
+    }
+
+    private static func allTools(actions: any AssistantActions, calendar: Calendar) -> [AgentTool] {
         let time: JSONValue = ["type": "string", "description": "Local date and time, YYYY-MM-DDTHH:MM"]
         let dateOrTime: JSONValue = ["type": "string", "description": "Local date and time, YYYY-MM-DDTHH:MM, or a date YYYY-MM-DD"]
         let string: JSONValue = ["type": "string"]
@@ -232,6 +266,7 @@ public enum KeyboardAssistant {
         model: Model,
         options: StreamOptions,
         actions: any AssistantActions,
+        surface: AssistantSurface = .keyboard,
         now: Date = Date(),
         calendar: Calendar = .current,
         streamFunction: @escaping StreamFunction = defaultStreamFunction
@@ -242,8 +277,8 @@ public enum KeyboardAssistant {
         options.maxTokens = options.maxTokens ?? 1000
         let agent = Agent(
             model: model,
-            systemPrompt: systemPrompt(now: now, calendar: calendar),
-            tools: tools(actions: actions, calendar: calendar),
+            systemPrompt: systemPrompt(surface: surface, now: now, calendar: calendar),
+            tools: tools(actions: actions, surface: surface, calendar: calendar),
             thinkingLevel: .off,
             streamOptions: options,
             streamFunction: streamFunction

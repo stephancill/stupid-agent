@@ -91,6 +91,45 @@
 - **Simulator test hook:** in simulator builds only, a request stored under `keyboardTestRequest` in the App Group's defaults is sent by Ask in place of speech, and the web view isn't attached. Device builds compile it out.
 - **x86Sim workarounds used for that test, none in the app:** "Add New Keyboard" didn't list third-party keyboards although PlugInKit had the extension, so it was enabled with `defaults write -g AppleKeyboards`; there's no App Group container for an ad-hoc signed app, so the keyboard got a copy of the app's settings plist in its own container; and HTTPS from the simulator fails behind the cloud session's egress proxy, so the keyboard's copy pointed at a local plain-HTTP relay to OpenRouter.
 
+## Asking by voice from the Action Button
+
+- **What:** the keyboard assistant from the Action Button, without opening the app: press, speak, and the request and
+  then the reply show in a Live Activity. Also an App Shortcut ("Ask by Voice") and a Control Center control.
+- **Pieces:** a widget extension (`StupidAgentWidget`, bundle `net.stupidtech.StupidAgent.widget`, no entitlements)
+  with a `ControlWidgetButton` ("Ask stupid agent") and the Live Activity's UI; `VoiceAskAttributes` in
+  `StupidAgentActivity`, shared by both; `VoiceAskIntent` (`AudioRecordingIntent` and `LiveActivityIntent`) in the
+  app. The control names the intent, so the extension declares a copy of the same type; as a `LiveActivityIntent` the
+  system runs it in the app's process, and the extension's copy throws if it ever runs there. stupid-app generates
+  App Intents metadata for one module per bundle, so the declaration can't live in a shared module.
+- **Listening:** the intent starts the Live Activity first (an `AudioRecordingIntent` that doesn't is stopped), then a
+  `.record` audio session, `AVAudioEngine` and `SFSpeechRecognizer` with the keyboard's stop rules (1.4 s without new
+  words once something was heard, or 30 s). A second press while listening stops; a press while the model runs is
+  ignored; a press while a reply is shown ends it and starts a new request. The intent returns once listening has started; the `audio` background mode keeps the app running while it
+  records.
+- **Engine:** starting `AVAudioEngine` right after the session is activated in the background failed on an iPhone
+  with Core Audio error `2003329396` ('what'), unlocked too: 2 of 6 presses with one engine, 3 of 3 with a new engine
+  per press, and 4 of 7 with five retries of the same engine in the same session (when the first attempt failed,
+  all did). What works: the `.playAndRecord` category (default mode, duck others, speaker, Bluetooth HFP) instead of
+  `.record` with `.measurement`, and, before each of up to two retries, deactivating and reactivating the session and
+  building a new engine. With that, every press in a run of tests started.
+- **Answering:** a background task keeps the app running after the audio session ends. `KeyboardAssistant.run` with
+  `surface: .actionButton`: the prompt says the reply shows in a Live Activity, and `insert_text` is left out, since
+  there's no field. The tools are `DeviceActions` (now in the core, shared with the keyboard): EventKit as in the
+  keyboard, and alarms through `AlarmScheduler.shared.runNow`, which schedules with AlarmKit in the app's process
+  instead of the keyboard's handoff (it can't prompt from the background, so alarms must already be allowed). The
+  reply updates the activity with an alert, so the Dynamic Island expands to show it; after 8 s (under its own
+  background task) the activity ends and stays on the Lock Screen for a minute.
+- **Diagnostics:** every step (the app's state when the intent runs, whether Live Activities are enabled, the
+  activity, the audio session, the engine, the answer's duration, errors with domain and code) goes to
+  `voice-ask.log` in Application Support, shown in Settings → Action Button → Voice Request Log. It holds no
+  transcripts or replies.
+- **Permissions:** the microphone, speech recognition, Reminders, Calendars and alarms granted in Set Up Keyboard; the
+  intent can't prompt from the background and says where to allow them. `Info.plist` adds `NSSupportsLiveActivities`
+  and the `audio` background mode.
+- **Verified on an iPhone:** unlocked, with the app in the background, a press listens, answers (1.4–2.5 s with the
+  fast model) and shows the reply without opening the app. Starting while locked or after a force-quit is still to
+  check.
+
 ## Accounts
 
 Settings start with an account: **ChatGPT** (Sign in with ChatGPT, the user's ChatGPT plan), **OpenRouter** (OAuth,

@@ -9,6 +9,9 @@ import SwiftUI
 /// keyboard opens it with `AlarmHandoff.url`. Writes the scheduled alarms back for the keyboard's `list_alarms`.
 @MainActor @Observable
 final class AlarmScheduler {
+    /// One for the app: the scene runs the keyboard's queue and the Action Button's request schedules directly.
+    static let shared = AlarmScheduler()
+
     /// What the last run did, shown in an alert so the user knows to go back.
     var outcome: String?
     private var isRunning = false
@@ -45,6 +48,22 @@ final class AlarmScheduler {
         } catch {
             outcome = "Couldn't run the keyboard's alarm request: \(error.localizedDescription)"
         }
+    }
+
+    /// Runs one request in the app's process (the Action Button's assistant) and says what happened. It can't prompt
+    /// from the background, so alarms must already be allowed.
+    func runNow(_ request: AlarmHandoff.Request) async throws -> String {
+        guard #available(iOS 26.0, *) else { throw AssistantError("Alarms need iOS 26 or later.") }
+        guard AlarmManager.shared.authorizationState == .authorized else {
+            throw AssistantError("Alarms aren't allowed. Ask the user to allow them in stupid agent → Settings → Keyboard.")
+        }
+        let handoff = try AlarmHandoff.shared()
+        if case let .set(_, date, _) = request, date <= Date() {
+            throw AssistantError("That time has already passed.")
+        }
+        let outcome = try await run(request, handoff: handoff)
+        try handoff.setAlarms(try scheduledAlarms(titles: handoff))
+        return outcome
     }
 
     @available(iOS 26.0, *)

@@ -10,7 +10,7 @@ import SwiftUI
 @main
 struct StupidAgentApp: App {
     @State private var model = AppModel()
-    @State private var alarms = AlarmScheduler()
+    @State private var alarms = AlarmScheduler.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {

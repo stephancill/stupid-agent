@@ -71,6 +71,14 @@ struct SettingsView: View {
                     Text("Ask for reminders, events, alarms, timers and writing from the stupid agent keyboard in any app. It uses this account with a fast model, which also names conversations; leave it empty for \(assistantModelPlaceholder).")
                 }
 
+                Section {
+                    NavigationLink("Voice Request Log") { VoiceAskLogView() }
+                } header: {
+                    Text("Action Button")
+                } footer: {
+                    Text("Add the \u{201C}Ask stupid agent\u{201D} control to the Action Button in Settings → Action Button → Controls. It listens without opening the app and shows what it heard in a Live Activity. It uses the microphone and speech permissions from Set Up Keyboard.")
+                }
+
                 if let error = saveError ?? model.settingsStorageError {
                     Section {
                         Text(error).foregroundStyle(.red)

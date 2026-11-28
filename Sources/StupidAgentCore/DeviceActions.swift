@@ -1,26 +1,31 @@
 #if os(iOS)
 import EventKit
-import StupidAgentCore
-import SwiftUI
+import Foundation
 
-/// The keyboard assistant's tools on the device: Reminders and Calendar through EventKit, alarms and timers handed to
-/// the app (`AlarmHandoff`), and typing through the keyboard's text proxy. Permissions are granted in the app, which can prompt.
+/// The assistant's tools on the device: Reminders and Calendar through EventKit, alarms and timers through `alarms`,
+/// and typing through `insert`. Permissions are granted in the app, which can prompt.
+///
+/// The keyboard hands alarms to the app (AlarmKit won't authorize it, see `AlarmHandoff`) and types through its text
+/// proxy; the app's Action Button request schedules alarms itself and has no field, so `insert` is nil there.
 @MainActor
-final class DeviceActions: AssistantActions {
+public final class DeviceActions: AssistantActions {
+    /// Runs an alarm request and says what happened, for the model.
+    public typealias AlarmRunner = @MainActor (AlarmHandoff.Request) async throws -> String
+
     private let store = EKEventStore()
-    private let insert: @MainActor (String) -> Void
-    private let openApp: @MainActor (URL) async -> Bool
+    private let insert: (@MainActor (String) -> Void)?
+    private let alarms: AlarmRunner
     private let calendar: Calendar
 
-    init(calendar: Calendar = .current, insert: @escaping @MainActor (String) -> Void, openApp: @escaping @MainActor (URL) async -> Bool) {
+    public init(calendar: Calendar = .current, insert: (@MainActor (String) -> Void)?, alarms: @escaping AlarmRunner) {
         self.calendar = calendar
         self.insert = insert
-        self.openApp = openApp
+        self.alarms = alarms
     }
 
     // MARK: Reminders
 
-    func createReminder(title: String, due: LocalTime?, notes: String?) async throws -> String {
+    public func createReminder(title: String, due: LocalTime?, notes: String?) async throws -> String {
         try requireAccess(to: .reminder)
         guard let list = store.defaultCalendarForNewReminders() else { throw AssistantError("There's no default Reminders list.") }
         let reminder = EKReminder(eventStore: store)
@@ -38,7 +43,7 @@ final class DeviceActions: AssistantActions {
         return "Added the reminder \"\(title)\"\(when) to \(list.title)."
     }
 
-    func listReminders() async throws -> String {
+    public func listReminders() async throws -> String {
         try requireAccess(to: .reminder)
         let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)
         let calendar = calendar
@@ -62,7 +67,7 @@ final class DeviceActions: AssistantActions {
 
     // MARK: Calendar
 
-    func createEvent(title: String, start: LocalTime, end: LocalTime?, location: String?, notes: String?) async throws -> String {
+    public func createEvent(title: String, start: LocalTime, end: LocalTime?, location: String?, notes: String?) async throws -> String {
         try requireAccess(to: .event)
         guard let target = store.defaultCalendarForNewEvents else { throw AssistantError("There's no default calendar.") }
         let event = EKEvent(eventStore: store)
@@ -84,7 +89,7 @@ final class DeviceActions: AssistantActions {
         return "Added \"\(title)\" \(range) to \(target.title)."
     }
 
-    func listEvents(from start: Date, to end: Date) async throws -> String {
+    public func listEvents(from start: Date, to end: Date) async throws -> String {
         try requireAccess(to: .event)
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
         let events = store.events(matching: predicate).sorted { $0.startDate < $1.startDate }
@@ -107,49 +112,37 @@ final class DeviceActions: AssistantActions {
 
     // MARK: Alarms and timers
 
-    // AlarmKit won't authorize the keyboard, so the app schedules: see `AlarmHandoff`.
-
-    func setAlarm(at date: Date, label: String?) async throws -> String {
-        let id = try await handOff(.set(id: UUID(), date: date, title: label ?? "Alarm"))
-        return "Opened stupid agent to set an alarm for \(LocalTime.format(date, calendar: calendar)) (id \(id)). The user returns with the back link at the top left."
+    public func setAlarm(at date: Date, label: String?) async throws -> String {
+        let id = UUID()
+        let outcome = try await alarms(.set(id: id, date: date, title: label ?? "Alarm"))
+        return "Alarm for \(LocalTime.format(date, calendar: calendar)) (id \(id)): \(outcome)"
     }
 
-    func setTimer(seconds: Int, label: String?) async throws -> String {
+    public func setTimer(seconds: Int, label: String?) async throws -> String {
         // A fixed alarm at the end time: AlarmKit's countdown presentation needs a Live Activity widget.
         let date = Date().addingTimeInterval(TimeInterval(seconds))
-        let id = try await handOff(.set(id: UUID(), date: date, title: label ?? "Timer"))
-        return "Opened stupid agent to start a \(Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))) timer, ringing at \(LocalTime.format(date, calendar: calendar)) (id \(id)). The user returns with the back link at the top left."
+        let id = UUID()
+        let outcome = try await alarms(.set(id: id, date: date, title: label ?? "Timer"))
+        let length = Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
+        return "\(length) timer, ringing at \(LocalTime.format(date, calendar: calendar)) (id \(id)): \(outcome)"
     }
 
-    func listAlarms() async throws -> String {
+    public func listAlarms() async throws -> String {
         let alarms = try AlarmHandoff.shared().alarms()
         guard !alarms.isEmpty else { return "No alarms or timers." }
         return alarms.map { "- \($0.title) at \(LocalTime.format($0.date, calendar: calendar)) (id \($0.id.uuidString))" }
             .joined(separator: "\n")
     }
 
-    func cancelAlarm(id: String) async throws -> String {
+    public func cancelAlarm(id: String) async throws -> String {
         guard let uuid = UUID(uuidString: id) else { throw AssistantError("\(id) isn't an alarm id; get ids from list_alarms.") }
-        _ = try await handOff(.cancel(id: uuid))
-        return "Opened stupid agent to cancel it."
-    }
-
-    /// Queues the request for the app and opens it; a request the app can't be opened for is taken back.
-    private func handOff(_ request: AlarmHandoff.Request) async throws -> UUID {
-        let handoff = try AlarmHandoff.shared()
-        try handoff.enqueue(request)
-        guard await openApp(AlarmHandoff.url) else {
-            try handoff.remove(request)
-            throw AssistantError("The keyboard couldn't open stupid agent to schedule it.")
-        }
-        return switch request {
-        case let .set(id, _, _), let .cancel(id): id
-        }
+        return try await alarms(.cancel(id: uuid))
     }
 
     // MARK: Text
 
-    func insertText(_ text: String) async throws -> String {
+    public func insertText(_ text: String) async throws -> String {
+        guard let insert else { throw AssistantError("There's no text field to type into.") }
         insert(text)
         return "Typed it."
     }

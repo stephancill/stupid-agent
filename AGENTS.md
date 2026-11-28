@@ -25,19 +25,22 @@ Sources/
     BrowserSignIn.swift   # Loopback callback server and web sign-in sheet for ChatGPT and OpenRouter
     KeyboardSetupView.swift # Keyboard assistant permissions and setup steps
     AlarmScheduler.swift  # Runs the keyboard's alarm requests with AlarmKit (stupidagent://alarms)
+    VoiceAsk.swift        # Action Button voice request: the AudioRecordingIntent, recorder, Live Activity and its log
     SandboxBridge.swift   # Sandbox extensions for other apps' containers (worse_query technique)
     SandboxContainers.swift # Container discovery and grants, as AppContainerAccess; background inode-scan index
     ContainerIndex.swift  # @Observable over the background index, for the Settings progress UI
   StupidAgentKeyboard/    # Keyboard extension (iOS only): the voice assistant
     KeyboardViewController.swift # Listen, auto-stop on silence, run the assistant, show the reply
     WebAudioCapture.swift # Microphone through a hidden WKWebView (from ios-keyboard-dictation)
-    DeviceActions.swift   # AssistantActions with EventKit, alarms handed to the app, and the text proxy
+  StupidAgentWidget/      # Widget extension (iOS only): the Action Button control and the voice Live Activity
+  StupidAgentActivity/    # The voice Live Activity's attributes, shared by the app and the widget extension
   StupidAgentNative/      # iOS only, app only: NativeScriptRuntime (the ios tool's runtime); empty on macOS
   NativeScriptShim/       # Objective-C shim exposing NativeScript's header to Swift (no module map upstream)
   StupidAgentCore/        # No UI; tested with `swift test` on macOS
     ModelSettings.swift   # Accounts, provider presets, ModelSettings, SettingsStore (shared with the keyboard), Credentials, model listing
     OAuth.swift           # PKCE, Sign in with ChatGPT and OpenRouter OAuth
     KeyboardAssistant.swift # The keyboard assistant's prompt, tools and run; LocalTime
+    DeviceActions.swift   # AssistantActions with EventKit; alarms and typing supplied by the keyboard or the app
     AlarmHandoff.swift    # Alarm requests and the alarm list shared by the keyboard and the app
     Keychain.swift
     ConversationStore.swift
