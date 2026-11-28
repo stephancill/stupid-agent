@@ -97,7 +97,15 @@ Settings start with an account: **ChatGPT** (Sign in with ChatGPT, the user's Ch
 a key on the user's OpenRouter account) or **Custom** (the earlier setup: a provider preset or any OpenAI-compatible
 base URL, with a pasted key). Settings saved before accounts existed decode as Custom, so nothing changes for them.
 Claude subscription sign-in is deliberately absent: Anthropic's terms (Feb 2026) limit Free/Pro/Max OAuth tokens to
-Claude Code and Claude.ai, so Claude is reached through OpenRouter or a pasted Anthropic-compatible key.
+Claude Code and Claude.ai, so Claude is reached through OpenRouter or the Custom account's Anthropic preset with an
+API key.
+
+- **Anthropic preset:** Custom → Server → Anthropic uses swift pi's Claude Messages provider (`anthropic-messages`,
+  `https://api.anthropic.com/v1`), not Anthropic's OpenAI-compatible endpoint, which Anthropic describes as for
+  testing and which has no prompt caching or returned thinking. The key goes in `x-api-key`; `GET /models` sends
+  it there too, with `anthropic-version`, instead of a bearer token. The keyboard and titles default to
+  `claude-haiku-5-5`. Swift pi never sends `temperature` on this API (version `2026-10-21` rejects it), so the
+  title generator's temperature is dropped there.
 
 - **Sign-in transport:** both flows open the provider's page in an `ASWebAuthenticationSession` sheet (Safari's
   cookies, so a user already signed in only approves) and take the redirect on a one-shot `NWListener` on the
@@ -139,7 +147,7 @@ Claude Code and Claude.ai, so Claude is reached through OpenRouter or a pasted A
 - `ModelSettings` is stored in user defaults. Secrets go in the Keychain (`net.stupidtech.StupidAgent`, after first unlock, this device only): the custom key as `apiKey`, the OpenRouter key as `openRouterKey`, the ChatGPT tokens as JSON in `chatGPTTokens`.
 - **Simulator exception:** stupid-app ad-hoc signs simulator builds without Keychain access, so Keychain writes fail with -34018 (`errSecMissingEntitlement`). In simulator builds (and in tests, through `secretsInDefaults`) secrets are stored in user defaults. Device builds only use the Keychain.
 - **Save order:** the key is stored before the settings, so a failed key write changes nothing.
-- **Keys:** OpenAI, OpenRouter, Groq and DeepSeek need one; Ollama, LM Studio and Custom don't.
+- **Keys:** OpenAI, Anthropic, OpenRouter, Groq and DeepSeek need one; Ollama, LM Studio and Custom don't.
 - **OpenRouter:** requests carry `HTTP-Referer` and `X-Title` so OpenRouter shows the app's name.
 - **Local servers:** ATS allows local networking (`NSAllowsLocalNetworking`), with a local network usage description, for models on a computer on the same network.
 - **Form loading:** the settings form loads the saved settings once. `onAppear` runs again when the model picker pops back and used to discard edits. The provider picker sets the base URL through its binding only when the user picks; an `onChange` used to also fire while the saved settings loaded.

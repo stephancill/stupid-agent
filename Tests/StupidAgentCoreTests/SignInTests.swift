@@ -200,6 +200,23 @@ func tokenResponse(clientID: String, nonce: String?, access: String = "at1", ref
         #expect(OAuthMockProtocol.requests["api.openai.com"]?.last?.value(forHTTPHeaderField: "Authorization") == "Bearer at")
     }
 
+    @Test func anthropicUsesTheMessagesAPIAndItsKeyHeader() async throws {
+        let settings = ModelSettings(account: .custom, preset: .anthropic, modelId: "claude-opus-5-5")
+        #expect(settings.model.api == AnthropicMessages.api)
+        #expect(settings.model.baseURL == "https://api.anthropic.com/v1")
+        #expect(settings.assistantModel.id == "claude-haiku-5-5")
+        #expect(settings.requestHeaders == nil)
+        #expect(ModelSettings(account: .custom, preset: .groq, modelId: "m").model.api == OpenAICompletions.api)
+
+        OAuthMockProtocol.enqueue("api.anthropic.com", [(200, #"{"data":[{"id":"claude-opus-5-5","type":"model"},{"id":"claude-haiku-5-5","type":"model"}]}"#)])
+        let ids = try await fetchModelIds(settings: settings, bearer: "sk-ant-1", session: OAuthMockProtocol.session())
+        #expect(ids == ["claude-haiku-5-5", "claude-opus-5-5"])
+        let request = try #require(OAuthMockProtocol.requests["api.anthropic.com"]?.last)
+        #expect(request.value(forHTTPHeaderField: "x-api-key") == "sk-ant-1")
+        #expect(request.value(forHTTPHeaderField: "anthropic-version") == AnthropicMessages.apiVersion)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+    }
+
     @Test func openRouterExchangesTheCodeForAKey() async throws {
         let attempt = OpenRouterAuth.start(port: 3000)
         let items = queryItems(attempt.url)

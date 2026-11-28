@@ -206,6 +206,8 @@ struct SettingsView: View {
             case .custom:
                 if settings.preset == .ollama || settings.preset == .lmStudio {
                     Text("On a phone, replace localhost with your computer's address on the local network.")
+                } else if settings.preset == .anthropic {
+                    Text("Claude through the Anthropic API, with a key from platform.claude.com. The key is stored in the Keychain on this device.")
                 } else {
                     Text("Any server that speaks the OpenAI Chat Completions API. The key is stored in the Keychain on this device.")
                 }

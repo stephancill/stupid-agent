@@ -43,6 +43,7 @@ public struct AccountModel: Codable, Hashable, Sendable {
 /// A server people commonly bring their own key for. `custom` is any other OpenAI-compatible server.
 public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiable {
     case openAI
+    case anthropic
     case openRouter
     case groq
     case deepSeek
@@ -55,6 +56,7 @@ public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiabl
     public var name: String {
         switch self {
         case .openAI: "OpenAI"
+        case .anthropic: "Anthropic"
         case .openRouter: "OpenRouter"
         case .groq: "Groq"
         case .deepSeek: "DeepSeek"
@@ -68,6 +70,7 @@ public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiabl
     public var baseURL: String {
         switch self {
         case .openAI: "https://api.openai.com/v1"
+        case .anthropic: AnthropicMessages.defaultBaseURL
         case .openRouter: "https://openrouter.ai/api/v1"
         case .groq: "https://api.groq.com/openai/v1"
         case .deepSeek: "https://api.deepseek.com/v1"
@@ -77,10 +80,33 @@ public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiabl
         }
     }
 
+    /// The wire API: the Claude Messages API for Anthropic, Chat Completions for every other server.
+    public var api: String {
+        self == .anthropic ? AnthropicMessages.api : OpenAICompletions.api
+    }
+
+    /// The model the keyboard and titles use when none is set; nil uses the chat model.
+    public var fastModelId: String? {
+        switch self {
+        case .openRouter: KeyboardAssistant.defaultOpenRouterModel
+        case .anthropic: "claude-haiku-5-5"
+        default: nil
+        }
+    }
+
+    /// Headers that carry the key on `GET /models`, where the server doesn't take a bearer token.
+    public func modelListHeaders(apiKey: String?) -> [String: String]? {
+        guard self == .anthropic else { return nil }
+        var headers = ["anthropic-version": AnthropicMessages.apiVersion]
+        if let apiKey, !apiKey.isEmpty { headers["x-api-key"] = apiKey }
+        return headers
+    }
+
     /// The provider id swift pi uses for compatibility detection.
     public var providerId: String {
         switch self {
         case .openAI: "openai"
+        case .anthropic: "anthropic"
         case .openRouter: "openrouter"
         case .groq: "groq"
         case .deepSeek: "deepseek"
@@ -231,7 +257,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     func makeModel(id: String, reasoning: Bool, input: [InputModality]) -> Model {
         Model(
             id: id,
-            api: account == .chatGPT ? OpenAIResponses.api : OpenAICompletions.api,
+            api: account == .chatGPT ? OpenAIResponses.api : account == .custom ? preset.api : OpenAICompletions.api,
             provider: providerId,
             baseURL: resolvedBaseURL,
             reasoning: reasoning,
@@ -280,6 +306,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         let set = assistantModelId.trimmingCharacters(in: .whitespaces)
         if !set.isEmpty { return set }
         if isOpenRouter { return KeyboardAssistant.defaultOpenRouterModel }
+        if account == .custom, let fast = preset.fastModelId { return fast }
         return modelId.trimmingCharacters(in: .whitespaces)
     }
 
@@ -531,7 +558,8 @@ public func authorizing(_ base: @escaping StreamFunction = defaultStreamFunction
 /// The model ids the account offers. ChatGPT lists the models on the user's plan (`visibility == "list"`, by `slug`);
 /// other servers list `GET {baseURL}/models`.
 public func fetchModelIds(settings: ModelSettings, bearer: String?, session: URLSession = .shared) async throws -> [String] {
-    let json = try await fetchModelList(baseURL: settings.resolvedBaseURL, apiKey: bearer, session: session)
+    let headers = settings.account == .custom ? settings.preset.modelListHeaders(apiKey: bearer) : nil
+    let json = try await fetchModelList(baseURL: settings.resolvedBaseURL, apiKey: headers == nil ? bearer : nil, headers: headers, session: session)
     let items = json["data"]?.arrayValue ?? json["models"]?.arrayValue ?? []
     let ids: [String]
     if settings.account == .chatGPT {
@@ -547,12 +575,12 @@ public func fetchModelIds(settings: ModelSettings, bearer: String?, session: URL
 
 /// The model ids a server lists at `GET {baseURL}/models`.
 public func fetchModelIds(baseURL: String, apiKey: String?, session: URLSession = .shared) async throws -> [String] {
-    let json = try await fetchModelList(baseURL: baseURL, apiKey: apiKey, session: session)
+    let json = try await fetchModelList(baseURL: baseURL, apiKey: apiKey, headers: nil, session: session)
     let ids = (json["data"]?.arrayValue ?? json["models"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
     return ids.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
 }
 
-private func fetchModelList(baseURL: String, apiKey: String?, session: URLSession) async throws -> JSONValue {
+private func fetchModelList(baseURL: String, apiKey: String?, headers: [String: String]?, session: URLSession) async throws -> JSONValue {
     var base = baseURL.trimmingCharacters(in: .whitespaces)
     while base.hasSuffix("/") { base.removeLast() }
     guard let url = URL(string: base + "/models") else { throw URLError(.badURL) }
@@ -560,6 +588,9 @@ private func fetchModelList(baseURL: String, apiKey: String?, session: URLSessio
     request.timeoutInterval = 20
     if let apiKey, !apiKey.isEmpty {
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+    }
+    for (name, value) in headers ?? [:] {
+        request.setValue(value, forHTTPHeaderField: name)
     }
     let (data, response) = try await session.data(for: request)
     if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {

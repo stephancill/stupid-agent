@@ -37,5 +37,4 @@ device. The tool set grows over time.
 - Attach images and files to messages.
 - Remote MCP servers over HTTP.
 - Compaction for long conversations.
-- More provider APIs in swift pi (Anthropic Messages).
 - Usage and error reporting through stupid metrics.
