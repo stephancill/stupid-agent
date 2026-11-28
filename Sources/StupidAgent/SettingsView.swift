@@ -34,6 +34,7 @@ struct SettingsView: View {
                     Toggle("Ask Before Running Code", isOn: $settings.confirmScriptRuns)
                     Toggle("Save Memories", isOn: $settings.saveMemories)
                     NavigationLink("Memory") { MemoryView() }
+                    NavigationLink("Views") { ViewsListView() }
                     Toggle("Access Other Apps", isOn: $settings.allowOtherApps)
                 } header: {
                     Text("Workspace")

@@ -5,6 +5,7 @@ import AppIntents
 import AVFoundation
 import PiAI
 import Speech
+import Synchronization
 import StupidAgentActivity
 import StupidAgentCore
 import SwiftUI
@@ -81,6 +82,7 @@ final class VoiceAskRecorder {
     private var replyBackgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     func toggle() async throws {
+        if !isListening, !isFinishing, !isWorking { VoiceAskLog.origin = .now }
         VoiceAskLog.append("intent: app state \(Self.describe(UIApplication.shared.applicationState)), protected data \(UIApplication.shared.isProtectedDataAvailable ? "available (unlocked)" : "unavailable (locked)"), listening \(isListening), working \(isWorking)")
         if isListening {
             VoiceAskLog.append("second press: stopping")
@@ -197,7 +199,8 @@ final class VoiceAskRecorder {
             guard isListening else { return }
             let quiet = !transcript.isEmpty && Date().timeIntervalSince(lastTranscriptChange) > Self.silence
             if quiet || Date().timeIntervalSince(listenStarted) > Self.longestRequest {
-                VoiceAskLog.append(quiet ? "silence: stopping" : "30 s: stopping")
+                let sinceWords = Int(Date().timeIntervalSince(lastTranscriptChange) * 1000)
+                VoiceAskLog.append(quiet ? "silence: stopping, last words \(sinceWords) ms ago" : "30 s: stopping")
                 stop()
             }
         }
@@ -206,11 +209,13 @@ final class VoiceAskRecorder {
     private func recognized(text: String?, isFinal: Bool, error: String?) {
         guard isListening || isFinishing else { return }
         if let text, text != transcript {
+            if transcript.isEmpty { VoiceAskLog.append("first words") }
             transcript = text
             lastTranscriptChange = Date()
             if isListening { update(.init(phase: .listening, text: text)) }
         }
         if isFinal {
+            if isFinishing { VoiceAskLog.append("final result") }
             Task { await finish() }
         } else if let error {
             VoiceAskLog.append("recognition error: \(error)")
@@ -227,6 +232,7 @@ final class VoiceAskRecorder {
         request?.endAudio()
         Task {
             try? await Task.sleep(for: .milliseconds(1500))
+            if isFinishing { VoiceAskLog.append("no final result after 1.5 s, using the last partial") }
             await finish()
         }
     }
@@ -286,6 +292,7 @@ final class VoiceAskRecorder {
     private func answer(_ heard: String) async -> VoiceAskAttributes.ContentState {
         guard let id = activityID else { return .init(phase: .failed, text: "The Live Activity ended.", request: heard) }
         await Self.updateActivity(id: id, state: .init(phase: .working, text: heard))
+        VoiceAskLog.append("activity shows working")
         let started = Date()
         let state: VoiceAskAttributes.ContentState
         do {
@@ -297,7 +304,8 @@ final class VoiceAskRecorder {
             let actions = DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) })
             let options = StreamOptions(headers: settings.requestHeaders, timeout: 30)
             // The key or ChatGPT token is read per request; a ChatGPT token is refreshed here when it's about to expire.
-            let streamFunction = authorizing(credentials: Credentials(store: store), account: { settings.account })
+            let streamFunction = Self.timed(authorizing(credentials: Credentials(store: store), account: { settings.account }))
+            VoiceAskLog.append("settings loaded, model \(settings.assistantModel.id)")
             let reply = try await KeyboardAssistant.run(
                 request: heard,
                 fieldText: nil,
@@ -314,7 +322,55 @@ final class VoiceAskRecorder {
             state = .init(phase: .failed, text: error.localizedDescription, request: heard)
         }
         await Self.updateActivity(id: id, state: state, alert: true)
+        VoiceAskLog.append("activity shows the reply")
         return state
+    }
+
+    /// Logs each model request's timings: sent, first event, first text or tool call, and done with its tokens.
+    nonisolated private static func timed(_ base: @escaping StreamFunction) -> StreamFunction {
+        let counter = Mutex(0)
+        return { model, context, options in
+            let number = counter.withLock { count -> Int in
+                count += 1
+                return count
+            }
+            let sent = ContinuousClock.now
+            await VoiceAskLog.append("request \(number): sent, \(context.messages.count) messages")
+            let upstream = await base(model, context, options)
+            let output = AssistantMessageEventStream()
+            Task {
+                var sawEvent = false
+                var sawContent = false
+                for await event in upstream {
+                    if !sawEvent {
+                        sawEvent = true
+                        await VoiceAskLog.append("request \(number): first event after \(milliseconds(since: sent)) ms")
+                    }
+                    switch event {
+                    case .textStart, .toolCallStart, .thinkingStart:
+                        if !sawContent {
+                            sawContent = true
+                            await VoiceAskLog.append("request \(number): first content after \(milliseconds(since: sent)) ms")
+                        }
+                    case let .done(reason, message):
+                        let tools = message.toolCalls.map(\.name).joined(separator: ", ")
+                        await VoiceAskLog.append("request \(number): \(reason) after \(milliseconds(since: sent)) ms, \(message.usage.input) in / \(message.usage.output) out tokens\(tools.isEmpty ? "" : ", tools [\(tools)]")")
+                    case let .error(_, message):
+                        await VoiceAskLog.append("request \(number): error after \(milliseconds(since: sent)) ms: \(message.errorMessage ?? "")")
+                    default:
+                        break
+                    }
+                    output.push(event)
+                }
+                output.end()
+            }
+            return output
+        }
+    }
+
+    nonisolated private static func milliseconds(since start: ContinuousClock.Instant) -> Int {
+        let elapsed = ContinuousClock.now - start
+        return Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
     }
 
     private func endAudio() {
@@ -382,8 +438,11 @@ final class VoiceAskRecorder {
 
 /// A short on-device log of voice requests, shown in Settings, for diagnosing background starts on a device. It
 /// holds no transcripts or replies, only steps, timings and errors.
+@MainActor
 enum VoiceAskLog {
     private static let maxLines = 300
+    /// When the current request's intent ran; each line after it carries the milliseconds since.
+    static var origin: ContinuousClock.Instant?
 
     static var url: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -393,7 +452,11 @@ enum VoiceAskLog {
     static func append(_ line: String) {
         let stamp = Date().formatted(.dateTime.month(.abbreviated).day().hour().minute().second())
         var lines = read()
-        lines.append("\(stamp)  \(line)")
+        let offset = origin.map { start -> String in
+            let elapsed = ContinuousClock.now - start
+            return "+\(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000) ms  "
+        } ?? ""
+        lines.append("\(stamp)  \(offset)\(line)")
         if lines.count > maxLines { lines.removeFirst(lines.count - maxLines) }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

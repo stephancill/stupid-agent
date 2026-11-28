@@ -22,6 +22,8 @@ device. The tool set grows over time.
 - Instructions (`AGENTS.md`) and memory (`memory/`) the agent reads every request and keeps up to date.
 - Running code on the iPhone with the whole iOS SDK (`ios`, through NativeScript), looking up APIs (`ios_api`), and
   saving working scripts as new tools (`tools/`).
+- Views: the agent builds interactive native screens (UIKit through NativeScript, with a small `ui` helper
+  library), saves them in `views/` and shows them; the user reopens them from the chat or Settings → Views.
 - A keyboard assistant, a Siri replacement in any app: speak a request in the stupid agent keyboard and a fast, cheap
   model adds reminders and events, sets alarms and timers, answers questions or types text into the field.
 

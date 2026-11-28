@@ -26,6 +26,7 @@ Sources/
     KeyboardSetupView.swift # Keyboard assistant permissions and setup steps
     AlarmScheduler.swift  # Runs the keyboard's alarm requests with AlarmKit (stupidagent://alarms)
     VoiceAsk.swift        # Action Button voice request: the AudioRecordingIntent, recorder, Live Activity and its log
+    ViewHost.swift        # Presents saved views (views/*.js) over the app; Settings → Views
     SandboxBridge.swift   # Sandbox extensions for other apps' containers (worse_query technique)
     SandboxContainers.swift # Container discovery and grants, as AppContainerAccess; background inode-scan index
     ContainerIndex.swift  # @Observable over the background index, for the Settings progress UI
@@ -34,7 +35,7 @@ Sources/
     WebAudioCapture.swift # Microphone through a hidden WKWebView (from ios-keyboard-dictation)
   StupidAgentWidget/      # Widget extension (iOS only): the Action Button control and the voice Live Activity
   StupidAgentActivity/    # The voice Live Activity's attributes, shared by the app and the widget extension
-  StupidAgentNative/      # iOS only, app only: NativeScriptRuntime (the ios tool's runtime); empty on macOS
+  StupidAgentNative/      # iOS only, app only: NativeScriptRuntime (the ios tool's runtime) and ViewLibrary (views' ui helpers); empty on macOS
   NativeScriptShim/       # Objective-C shim exposing NativeScript's header to Swift (no module map upstream)
   StupidAgentCore/        # No UI; tested with `swift test` on macOS
     ModelSettings.swift   # Accounts, provider presets, ModelSettings, SettingsStore (shared with the keyboard), Credentials, model listing
@@ -50,6 +51,7 @@ Sources/
     AgentSession.swift    # One conversation: the swift pi Agent, approvals, workspace refresh, saving
     AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, tools/) and WritePolicy
     ScriptTools.swift     # ScriptRuntime, the ios tool and saved script tools (tools/*.js)
+    ViewTools.swift       # ViewPresenter, SavedView (views/*.js) and the show_view tool
     IOSAPITool.swift      # ios_api: Objective-C runtime lookup with NativeScript's JavaScript names
     TitleGenerator.swift  # Short conversation titles from the first message
 Tests/StupidAgentCoreTests/

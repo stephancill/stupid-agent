@@ -61,6 +61,7 @@ public struct ToolCallItem: Hashable, Sendable {
         case "web_fetch": "Fetch"
         case "javascript": "Run JavaScript"
         case iosToolName: "Run on iPhone:"
+        case showViewToolName: "Show view"
         default: name
         }
         return summary.isEmpty ? verb : "\(verb) \(summary)"
@@ -184,6 +185,7 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
     case "javascript": ""
     // The purpose the user approved reads better than the code.
     case iosToolName: arguments["purpose"]?.stringValue ?? ""
+    case showViewToolName: arguments["name"]?.stringValue ?? ""
     default: arguments.keys.sorted().first.flatMap { arguments[$0]?.stringValue } ?? ""
     }
 }

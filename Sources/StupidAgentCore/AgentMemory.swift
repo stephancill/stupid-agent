@@ -12,6 +12,10 @@ public enum AgentFiles {
     public static let memoryDirectory = "memory"
     /// Saved scripts, each one a tool (`ScriptTools.swift`).
     public static let toolsDirectory = "tools"
+    /// Saved views, each one a script that builds a screen (`ViewTools.swift`).
+    public static let viewsDirectory = "views"
+    /// What saved views keep between openings (`ui.save`), one JSON file per view.
+    public static let viewDataDirectory = "view-data"
 
     /// The system prompt sections these files become, read again before every request.
     public static let contextFiles = [
@@ -38,6 +42,9 @@ public enum WritePolicy: Equatable, Sendable {
     /// Instructions and saved tools: always asks, whatever the setting, because they steer every later conversation
     /// and saved tools run code with access to the device.
     case alwaysAsk
+    /// Saved views: always asks, like saved tools, since a view runs code with access to the device. The user can
+    /// allow view changes for the rest of a conversation, because building a view takes a few tries.
+    case view
     /// Everything else: asks when "Ask Before Changing Files" is on.
     case setting
 
@@ -47,6 +54,8 @@ public enum WritePolicy: Equatable, Sendable {
             || normalized.hasPrefix(AgentFiles.toolsDirectory + "/")
         {
             self = .alwaysAsk
+        } else if normalized.hasPrefix(AgentFiles.viewsDirectory + "/") {
+            self = .view
         } else if normalized.hasPrefix(AgentFiles.memoryDirectory + "/") {
             self = .memory
         } else {

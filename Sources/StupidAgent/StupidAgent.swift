@@ -5,6 +5,7 @@ import PiAI
 import PiTools
 import StupidAgentCore
 import StupidAgentNative
+import StupidChatKit
 import SwiftUI
 
 @main
@@ -20,6 +21,7 @@ struct StupidAgentApp: App {
                 // The keyboard opens the app to schedule alarms; activation also catches a request queued earlier.
                 .onOpenURL { url in
                     if url == AlarmHandoff.url { Task { await alarms.runPending() } }
+                    if let name = ViewHost.viewName(in: url) { model.viewHost.open(name: name) }
                 }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active { Task { await alarms.runPending() } }
@@ -59,11 +61,21 @@ final class AppModel {
     private var sessions: [UUID: AgentSession] = [:]
     /// The NativeScript runtime behind the ios tool and saved script tools, shared by every conversation.
     private let scriptRuntime: NativeScriptRuntime
+    /// Shows saved views, for the agent's show_view, chat cards and Settings → Views.
+    let viewHost: ViewHost
 
     init() {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         workspace = Workspace(root: documents)
         scriptRuntime = NativeScriptRuntime(workspace: documents)
+        viewHost = ViewHost(runtime: scriptRuntime, workspace: Workspace(root: documents))
+        // A show_view card in the chat links to stupidagent://view/<name>; the chat kit hands app links here.
+        let viewHost = viewHost
+        ChatKit.openAppLink = { url, _ in
+            guard let name = ViewHost.viewName(in: url) else { return false }
+            MainActor.assumeIsolated { viewHost.open(name: name) }
+            return true
+        }
         store = ConversationStore.appDefault()
         do {
             settingsStore = try SettingsStore.shared()
@@ -207,7 +219,7 @@ final class AppModel {
         let settingsStore = settingsStore
         return AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
-            containers: containers, scriptRuntime: scriptRuntime,
+            containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewHost,
             // The account is read per request, so a session follows a switch made in Settings.
             streamFunction: authorizing(credentials: credentials, account: { settingsStore.load().account }))
     }

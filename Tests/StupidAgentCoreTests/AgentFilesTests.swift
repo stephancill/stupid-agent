@@ -14,6 +14,94 @@ import Testing
         #expect(WritePolicy(path: "tools/log_location.js") == .alwaysAsk)
         #expect(WritePolicy(path: "notes/memory/x.md") == .setting)
         #expect(WritePolicy(path: "memory.md") == .setting)
+        #expect(WritePolicy(path: "views/counter.js") == .view)
+        #expect(WritePolicy(path: "./Views/counter.js") == .view)
+        #expect(WritePolicy(path: "view-data/counter.json") == .setting)
+    }
+
+    @Test func offersAllowForChatOnlyForViews() {
+        #expect(ApprovalRequest.fileChange(toolName: "write", path: "views/a.js", exists: false, inWorkspace: true, isView: true).offersAllowForChat)
+        #expect(!ApprovalRequest.fileChange(toolName: "write", path: "tools/a.js", exists: false, inWorkspace: true, steersAgent: true).offersAllowForChat)
+    }
+}
+
+/// Records what it was asked to show, returning a canned run.
+@MainActor fileprivate final class FakePresenter: ViewPresenter {
+    var shown: [(name: String, source: String)] = []
+    let result: ScriptRun
+
+    init(result: ScriptRun) {
+        self.result = result
+    }
+
+    func show(name: String, source: String) async throws -> ScriptRun {
+        shown.append((name, source))
+        return result
+    }
+}
+
+@Suite struct SavedViewTests {
+    private func workspace(views: [String: String]) throws -> Workspace {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("views-\(UUID().uuidString)")
+        let directory = root.appendingPathComponent(AgentFiles.viewsDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (file, source) in views {
+            try Data(source.utf8).write(to: directory.appendingPathComponent(file))
+        }
+        return Workspace(root: root)
+    }
+
+    @Test func listsViewsByTitle() throws {
+        let workspace = try workspace(views: [
+            "water.js": "// view: Water Tracker\nreturn ui.screen(\"Water\", []);",
+            "a_timer.js": "return ui.screen(\"Timer\", []);",
+            "Bad-Name.js": "",
+            "notes.txt": "",
+        ])
+        #expect(SavedView.list(workspace: workspace) == [
+            SavedView(name: "a_timer", title: "a timer"),
+            SavedView(name: "water", title: "Water Tracker"),
+        ])
+    }
+
+    @Test func showsAViewThroughThePresenter() async throws {
+        let workspace = try workspace(views: ["water.js": "// view: Water\nreturn 1;"])
+        let presenter = await FakePresenter(result: ScriptRun(ok: true, json: #"{"shown":true}"#, logs: ["built"]))
+        let tool = showViewTool(workspace: workspace, presenter: presenter)
+        let result = try await tool.execute("t", ["name": "water"]) { _ in }
+        #expect(!result.isError)
+        #expect(contentText(result.content).contains("Showing views/water.js"))
+        #expect(contentText(result.content).contains("built"))
+        let shown = await presenter.shown
+        #expect(shown.map(\.name) == ["water"])
+        #expect(shown.first?.source == "// view: Water\nreturn 1;")
+    }
+
+    @Test func reportsAFailedViewToTheModel() async throws {
+        let workspace = try workspace(views: ["water.js": "return x;"])
+        let presenter = await FakePresenter(result: ScriptRun(ok: false, json: #"{"message":"x is not defined"}"#, logs: []))
+        let result = try await showViewTool(workspace: workspace, presenter: presenter).execute("t", ["name": "water"]) { _ in }
+        #expect(result.isError)
+        #expect(contentText(result.content).contains("x is not defined"))
+    }
+
+    @Test func refusesMissingOrBadlyNamedViews() async throws {
+        let workspace = try workspace(views: [:])
+        let presenter = await FakePresenter(result: ScriptRun(ok: true, json: "null", logs: []))
+        let tool = showViewTool(workspace: workspace, presenter: presenter)
+        await #expect(throws: WorkspaceError.self) { _ = try await tool.execute("t", ["name": "missing"]) { _ in } }
+        await #expect(throws: WorkspaceError.self) { _ = try await tool.execute("t", ["name": "../tools/x"]) { _ in } }
+        #expect(await presenter.shown.isEmpty)
+    }
+
+    @Test func deletesAViewWithItsData() throws {
+        let workspace = try workspace(views: ["water.js": "return 1;"])
+        let data = workspace.root.appendingPathComponent(SavedView.dataPath(for: "water"))
+        try FileManager.default.createDirectory(at: data.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: data)
+        try SavedView.delete(name: "water", workspace: workspace)
+        #expect(SavedView.list(workspace: workspace).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: data.path))
     }
 }
 

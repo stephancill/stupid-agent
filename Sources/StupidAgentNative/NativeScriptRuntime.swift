@@ -3,6 +3,7 @@
 import Foundation
 import NativeScriptShim
 import StupidAgentCore
+import UIKit
 
 /// The `ScriptRuntime` behind the `ios` tool: NativeScript's V8 runtime with its default metadata, which makes every
 /// Objective-C and C API of the iOS SDK callable from JavaScript.
@@ -21,6 +22,24 @@ public struct NativeScriptRuntime: ScriptRuntime {
     public func run(source: String, timeout: Duration) async throws -> ScriptRun {
         try await engine.run(source: source, timeout: timeout)
     }
+
+    /// Runs a saved view's script with `ui` defined. `controller` is the view it returned, nil when the run failed;
+    /// pass `id` to `closeView` once the view is dismissed.
+    @MainActor public func makeView(source: String, name: String, timeout: Duration) async throws -> NativeView {
+        try await engine.makeView(source: source, name: name, timeout: timeout)
+    }
+
+    /// Lets the view's script stop its timers and run its close handlers, and drops what it kept alive.
+    @MainActor public func closeView(id: String) {
+        NotificationCenter.default.post(name: NativeScriptEngine.viewClosedName, object: nil, userInfo: ["id": id])
+    }
+}
+
+/// A built view: the controller to present (nil if the script failed) and the run's log and result.
+public struct NativeView {
+    public let id: String
+    public let controller: UIViewController?
+    public let run: ScriptRun
 }
 
 /// Why a run produced no result.
@@ -42,10 +61,16 @@ public enum NativeScriptError: Error, LocalizedError {
 final class NativeScriptEngine {
     private static let runName = Notification.Name("StupidAgentScriptRun")
     private static let eventName = Notification.Name("StupidAgentScriptEvent")
+    /// A view script posts its controller as the notification's object.
+    private static let viewName = Notification.Name("StupidAgentScriptView")
+    static let viewClosedName = Notification.Name("StupidAgentViewClosed")
 
     private let workspace: URL
     private var runtime: NativeScript?
     private var observer: NSObjectProtocol?
+    private var viewObserver: NSObjectProtocol?
+    /// Controllers view scripts returned, by run id, until their run finishes.
+    private var builtViews: [String: UIViewController] = [:]
     private var running = false
     private var current: (id: String, logs: [String], continuation: CheckedContinuation<ScriptRun, Error>)?
 
@@ -53,15 +78,7 @@ final class NativeScriptEngine {
         self.workspace = workspace
     }
 
-    /// Runs one script at a time: they share the main thread and the log.
     func run(source: String, timeout: Duration) async throws -> ScriptRun {
-        try start()
-        while running {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        running = true
-        defer { running = false }
-
         let id = UUID().uuidString
         let wrapped = """
             (async () => {
@@ -71,6 +88,46 @@ final class NativeScriptEngine {
               (error) => host.__finish(\(Self.jsString(id)), false, host.describeError(error))
             );
             """
+        return try await execute(id: id, wrapped: wrapped, timeout: timeout)
+    }
+
+    /// Runs a view script: `ui` is in scope, and what the script returns goes to `host.__presentView`, which posts the
+    /// controller and then finishes the run.
+    func makeView(source: String, name: String, timeout: Duration) async throws -> NativeView {
+        let id = UUID().uuidString
+        let wrapped = """
+            (async () => {
+            const ui = host.ui(\(Self.jsString(id)), \(Self.jsString(name)));
+            const __view = await (async () => {
+            \(source)
+            })();
+            host.__presentView(\(Self.jsString(id)), ui, __view);
+            })().catch((error) => {
+              host.__closeView(\(Self.jsString(id)));
+              host.__finish(\(Self.jsString(id)), false, host.describeError(error));
+            });
+            """
+        let run: ScriptRun
+        do {
+            run = try await execute(id: id, wrapped: wrapped, timeout: timeout)
+        } catch {
+            builtViews[id] = nil
+            NotificationCenter.default.post(name: Self.viewClosedName, object: nil, userInfo: ["id": id])
+            throw error
+        }
+        let controller = builtViews.removeValue(forKey: id)
+        return NativeView(id: id, controller: run.ok ? controller : nil, run: run)
+    }
+
+    /// Runs one script at a time: they share the main thread and the log.
+    private func execute(id: String, wrapped: String, timeout: Duration) async throws -> ScriptRun {
+        try start()
+        while running {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        running = true
+        defer { running = false }
+
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 current = (id, [], continuation)
@@ -106,6 +163,10 @@ final class NativeScriptEngine {
         observer = NotificationCenter.default.addObserver(forName: Self.eventName, object: nil, queue: nil) { [weak self] note in
             let raw = note.userInfo?["json"] as? String ?? ""
             MainActor.assumeIsolated { self?.handle(raw: raw) }
+        }
+        viewObserver = NotificationCenter.default.addObserver(forName: Self.viewName, object: nil, queue: nil) { [weak self] note in
+            guard let id = note.userInfo?["id"] as? String, let controller = note.object as? UIViewController else { return }
+            MainActor.assumeIsolated { self?.builtViews[id] = controller }
         }
         let ns = NativeScript(config: config)
         runtime = ns
@@ -193,6 +254,7 @@ final class NativeScriptEngine {
             try { (0, eval)(String(note.userInfo.objectForKey("source"))); }
             catch (e) { host.__finish(id, false, host.describeError(e)); }
           });
+        \(viewLibrary)
         """
     }
 }

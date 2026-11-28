@@ -13,8 +13,9 @@ public struct ApprovalRequest: Identifiable, Sendable {
     /// Script runs can be allowed for the rest of the conversation.
     public let offersAllowForChat: Bool
 
-    /// A `write` or `edit`. `steersAgent` marks the instructions file and saved tools, which change later conversations.
-    public static func fileChange(toolName: String, path: String, exists: Bool, inWorkspace: Bool, steersAgent: Bool = false) -> ApprovalRequest {
+    /// A `write` or `edit`. `steersAgent` marks the instructions file and saved tools, which change later conversations;
+    /// `isView` a saved view, which can be allowed for the rest of the conversation.
+    public static func fileChange(toolName: String, path: String, exists: Bool, inWorkspace: Bool, steersAgent: Bool = false, isView: Bool = false) -> ApprovalRequest {
         let place = inWorkspace ? "your workspace" : "another app's container"
         let title = switch (toolName, exists) {
         case ("edit", _): "Edit \(path)?"
@@ -29,7 +30,10 @@ public struct ApprovalRequest: Identifiable, Sendable {
         if steersAgent {
             message += " It changes the agent's instructions or tools for every conversation."
         }
-        return ApprovalRequest(title: title, message: message, offersAllowForChat: false)
+        if isView {
+            message += " It's a view, which runs code on your iPhone with the app's access whenever it opens."
+        }
+        return ApprovalRequest(title: title, message: message, offersAllowForChat: isView)
     }
 
     /// An `ios` run: the model's stated purpose, then the start of the code.
@@ -48,7 +52,7 @@ public struct ApprovalRequest: Identifiable, Sendable {
 public enum ApprovalAnswer: Sendable {
     case deny
     case allow
-    /// Allow, and don't ask again for script runs in this conversation.
+    /// Allow, and don't ask again for script runs (or view changes) in this conversation.
     case allowForChat
 }
 
@@ -79,7 +83,7 @@ public func systemPrompt(workspaceName: String, date: Date = Date(), containerAc
     - sqlite: query a SQLite database read-only\(appsTool)
     - web_search: search the web for current information
     - web_fetch: read a web page or other URL
-    - javascript: run JavaScript for calculations and data processing; it can read workspace files but not change them\(scripts ? "\n- ios: run JavaScript with the iOS SDK (location, calendars, notifications, device settings and more)\n- ios_api: look up an iOS class or protocol's members by their JavaScript names; check names here before an ios run" : "")
+    - javascript: run JavaScript for calculations and data processing; it can read workspace files but not change them\(scripts ? "\n- ios: run JavaScript with the iOS SDK (location, calendars, notifications, device settings and more)\n- ios_api: look up an iOS class or protocol's members by their JavaScript names; check names here before an ios run\n- show_view: show a native, interactive view saved in views/" : "")
 
     Paths are relative to the workspace root. There is no shell: you can't run programs, but javascript covers \
     calculations, parsing and transforming data. Search the web for anything recent or that you're unsure of. Read a \
@@ -115,6 +119,9 @@ private let scriptsPrompt = """
     tools/<name>.js (lowercase, digits, underscores): the first line is // tool: {"description": "...", "parameters": \
     {JSON schema}}, the rest is the script's body, which reads its arguments from args. It becomes a tool named \
     <name> from your next step and runs without asking, so saving one always asks the user.
+    - views/ holds views you built: screens the user opens again, such as a tracker, a timer, a form or a dashboard. \
+    When the user wants something to look at or use rather than an answer, write views/<name>.js and show it with \
+    show_view (its description says how). Views keep their own data, so update one rather than making another.
     """
 
 /// A conversation with the agent: its transcript, the run in progress, and approvals for file changes.
@@ -139,8 +146,11 @@ public final class AgentSession {
     @ObservationIgnored private var runTask: Task<Void, Never>?
     @ObservationIgnored private var approvalContinuation: CheckedContinuation<ApprovalAnswer, Never>?
     @ObservationIgnored private let scriptRuntime: (any ScriptRuntime)?
+    @ObservationIgnored private let viewPresenter: (any ViewPresenter)?
     /// Set by "Allow for This Chat": script runs in this conversation stop asking.
     @ObservationIgnored private var scriptsAllowedForChat = false
+    /// Set by "Allow for This Chat" on a view change: changes to views/ in this conversation stop asking.
+    @ObservationIgnored private var viewsAllowedForChat = false
     /// When the last request was answered: the next waits for its alert to finish dismissing.
     @ObservationIgnored private var lastAnswer: ContinuousClock.Instant?
     /// How long an alert takes to go away. A request presented sooner isn't shown by SwiftUI, and the dismissal's
@@ -168,6 +178,7 @@ public final class AgentSession {
         workspaceName: String = "stupid agent",
         containers: (any AppContainerAccess)? = nil,
         scriptRuntime: (any ScriptRuntime)? = nil,
+        viewPresenter: (any ViewPresenter)? = nil,
         streamFunction: @escaping StreamFunction = defaultStreamFunction
     ) {
         self.conversation = conversation
@@ -177,12 +188,13 @@ public final class AgentSession {
         self.workspace = workspace
         self.containers = containers
         self.scriptRuntime = scriptRuntime
+        self.viewPresenter = viewPresenter
         messages = conversation.messages
         let containerAccess = settings.allowOtherApps && (containers?.isAvailable ?? false)
         agent = Agent(
             model: settings.model,
             systemPrompt: systemPrompt(workspaceName: workspaceName, containerAccess: containerAccess, scripts: scriptRuntime != nil),
-            tools: Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime).tools,
+            tools: Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter).tools,
             messages: conversation.messages,
             thinkingLevel: settings.reasoning ? settings.thinkingLevel : .off,
             streamOptions: StreamOptions(headers: Self.headers(for: settings)),
@@ -220,7 +232,7 @@ public final class AgentSession {
     /// Applies changed settings to later requests. Keys and tokens come from the stream function, per request.
     public func update(settings: ModelSettings) {
         self.settings = settings
-        let tools = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime).tools
+        let tools = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter).tools
         Task {
             await agent.setModel(settings.model)
             await agent.setThinkingLevel(settings.reasoning ? settings.thinkingLevel : .off)
@@ -229,16 +241,18 @@ public final class AgentSession {
         }
     }
 
-    /// The built-in tools, plus `ios` and the saved script tools when the app has a script runtime. `problems` says
-    /// which saved scripts couldn't be loaded.
+    /// The built-in tools, plus `ios`, `show_view` and the saved script tools when the app has a script runtime.
+    /// `problems` says which saved scripts couldn't be loaded.
     static func tools(
-        workspace: Workspace, settings: ModelSettings, containers: (any AppContainerAccess)?, scriptRuntime: (any ScriptRuntime)?
+        workspace: Workspace, settings: ModelSettings, containers: (any AppContainerAccess)?, scriptRuntime: (any ScriptRuntime)?,
+        viewPresenter: (any ViewPresenter)? = nil
     ) -> (tools: [AgentTool], problems: [String]) {
         var tools = agentFileTools(workspace: workspace, containers: settings.allowOtherApps ? containers : nil)
             + webTools(searchProvider: settings.webSearchProvider)
             + [javaScriptTool(workspace: workspace)]
         guard let scriptRuntime else { return (tools, []) }
         tools += [iosTool(runtime: scriptRuntime), iosAPITool()]
+        if let viewPresenter { tools.append(showViewTool(workspace: workspace, presenter: viewPresenter)) }
         let saved = savedScriptTools(workspace: workspace, runtime: scriptRuntime, reservedNames: Set(tools.map(\.name)))
         return (tools + saved.tools, saved.problems)
     }
@@ -270,7 +284,7 @@ public final class AgentSession {
 
     /// The tools and the system message that bring a transcript up to date with the workspace files.
     private func workspaceState(transcript: [AgentMessage]) -> (tools: [AgentTool], update: AgentMessage?) {
-        let (tools, problems) = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime)
+        let (tools, problems) = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter)
         let update = systemSectionUpdate(
             messages: transcript.compactMap(\.message), desired: workspaceSections(problems: problems), managed: Self.managedSections)
         return (tools, update.map { .llm(.system($0)) })
@@ -401,10 +415,11 @@ public final class AgentSession {
                 return nil
             case .setting: guard settings.confirmFileChanges else { return nil }
             case .alwaysAsk: break
+            case .view: guard !viewsAllowedForChat else { return nil }
             }
             request = .fileChange(
                 toolName: name, path: path, exists: await fileExists(at: path), inWorkspace: container == nil,
-                steersAgent: policy == .alwaysAsk)
+                steersAgent: policy == .alwaysAsk, isView: policy == .view)
         } else {
             return nil
         }
@@ -420,7 +435,7 @@ public final class AgentSession {
         switch answer {
         case .allow: return nil
         case .allowForChat:
-            scriptsAllowedForChat = true
+            if name == iosToolName { scriptsAllowedForChat = true } else { viewsAllowedForChat = true }
             return nil
         case .deny:
             let what = name == iosToolName ? "running this code" : "this change to \(context.arguments["path"]?.stringValue ?? "")"

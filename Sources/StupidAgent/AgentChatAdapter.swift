@@ -167,7 +167,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
             return ChatMessage(id: entry.id, sender: Self.user, timestamp: entry.timestamp, text: entry.text, isOwn: true, isSending: entry.isSending)
         case .agent:
             let thinking = entry.thinking.map { ChatEmbed.message(title: entry.isStreaming && entry.text == nil && entry.toolCalls.isEmpty ? "Thinking…" : "Thought", text: $0, link: nil) }
-            let tools = entry.toolCalls.map { ChatEmbed.message(title: Self.title(for: $0), text: Self.body(for: $0), link: nil) }
+            let tools = entry.toolCalls.map { embed(for: $0) }
             return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: entry.text, isMarkdown: true, embeds: thinking + tools, isOwn: false)
         case .notice where entry.isError:
             // A bubble from the agent, since the kit draws system captions without their buttons.
@@ -175,6 +175,16 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         case .notice:
             return ChatMessage(id: entry.id, sender: Self.system, timestamp: entry.timestamp, text: entry.text, isOwn: false, isNotice: true)
         }
+    }
+
+    /// A shown view is a card that opens it again; other calls show their title over their output.
+    private func embed(for call: ToolCallItem) -> ChatEmbed {
+        if call.name == showViewToolName, call.status == .succeeded, let link = ViewHost.link(for: call.summary) {
+            let title = (try? SavedView.source(name: call.summary, workspace: app.workspace))
+                .map { SavedView.title(name: call.summary, source: $0) } ?? call.summary
+            return .card(title: title, subtitle: "View · Tap to open", systemImage: "rectangle.portrait.on.rectangle.portrait", imageURL: nil, link: link)
+        }
+        return .message(title: Self.title(for: call), text: Self.body(for: call), link: nil)
     }
 
     private static func title(for call: ToolCallItem) -> String {

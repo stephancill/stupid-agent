@@ -49,6 +49,44 @@
 - **Size:** the frameworks add about 49 MB to the app.
 - **Risk:** with "Ask Before Running Code" off, a model that read a malicious web page could run code with the app's access without asking. Memory saves don't ask either, so such a page could also plant a memory; instructions and saved tools always ask.
 
+
+## Views
+
+- **What:** the agent builds interactive screens the user keeps: a tracker, a timer, a form, a dashboard. A view is
+  `views/<name>.js`, a NativeScript script that returns a UIKit view controller. `show_view {name}` runs it and
+  presents the controller; the chat shows the call as a card ("View · Tap to open") that opens it again, and
+  Settings → Views lists every saved view (tap to open, swipe to delete it and its data).
+- **Why UIKit through NativeScript:** chosen over HTML in a web view (web-like, and native access would need a bridge
+  and its own approval) and a JSON spec rendered in SwiftUI (safe and native, but only the components the app
+  defines). Views get the whole SDK, as the `ios` tool does. Raw UIKit through NativeScript names is error-prone for
+  models, so views build with a `ui` helper library and drop to UIKit only where it falls short.
+- **`ui` (`ViewLibrary.swift`, in the runtime's main module):** `host.ui(id, name)` makes one per opened view. Screen
+  (`UIScrollView` with a column on the grouped background), stacks, cards, labels (text styles, Dynamic Type,
+  monospaced digits through `UIFontMetrics`), SF Symbols, buttons (`UIButtonConfiguration`, capsule), toggle, slider,
+  stepper, segmented picker, text field, grouped lists built from stacks (so they size inside the scroll view, with
+  `update(sections)`), timers, close handlers, alerts and confirmations, JSON data in `view-data/<name>.json`
+  (`load`/`save`), and saved tools (`ui.tool(name, args)` runs `tools/<name>.js`'s body in the same runtime). Controls
+  take closures through `UIAction`, so no Objective-C classes are declared. Every closure, timer and native object a
+  view uses is kept in its `ui` until the view closes. Handler errors (sync or async) show in an alert on the view,
+  since the run that built it has returned. The tool description documents the API with a complete example.
+- **Running and presenting:** `NativeScriptEngine.makeView` wraps the script with `ui` in scope; what it returns goes to
+  `host.__presentView`, which wraps a bare `UIView` in a screen, rejects anything else, posts the controller as a
+  notification's object and finishes the run. `ViewHost` presents it in a `UINavigationController` (title, Close) from
+  the topmost controller, with UIKit rather than a SwiftUI sheet so it also opens over Settings. Dismissal (Close or
+  swipe) posts `StupidAgentViewClosed`, which stops the view's timers, runs its close handlers and drops what it kept.
+  A failed build comes back to the agent as the tool's error with the log, so it can fix the file.
+- **Links:** cards link to `stupidagent://view/<name>`; the app sets `ChatKit.openAppLink` to open those, and
+  `onOpenURL` handles them from outside the app too.
+- **Approval:** `views/` has its own `WritePolicy.view`: a change always asks, like `tools/`, because a view runs code
+  with the app's access every time it opens, whatever "Ask Before Running Code" says. Unlike `tools/`, the alert
+  offers "Allow for This Chat", since building a view takes a few tries. Showing a saved view never asks: its code was
+  approved when it was saved. `view-data/` is ordinary data and follows "Ask Before Changing Files".
+- **Verified in a simulator (iOS 27):** the example counter (load, save, confirm), and a view with a timer, toggle,
+  slider, picker, stepper, text field (change and submit), a list updated by tapping rows, and a throwing handler
+  (alert on the view); a script that fails to build shows "Couldn't Open the View" with the error; Settings → Views
+  lists and opens views over Settings. The agent writing and showing a view, and the chat card, are still to check
+  with a model on the device.
+
 ## Workspace
 
 - The app's Documents folder. `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace` make it visible in Files under On My iPhone → stupid agent.
