@@ -3,7 +3,10 @@
 import PiAI
 import PiTools
 import StupidAgentCore
+import OSLog
 import SwiftUI
+
+private let signInLog = Logger(subsystem: "net.stupidtech.StupidAgent", category: "signin")
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
@@ -16,63 +19,15 @@ struct SettingsView: View {
     @State private var saveError: String?
     /// The form loads the saved settings once; `onAppear` runs again when the model picker pops back.
     @State private var loaded = false
+    @State private var signingIn = false
+    @State private var signInError: String?
+    @State private var confirmSignOut = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Picker("Provider", selection: Binding(get: { settings.preset }, set: choose)) {
-                        ForEach(ProviderPreset.allCases) { preset in
-                            Text(preset.name).tag(preset)
-                        }
-                    }
-                    TextField("Base URL", text: $settings.baseURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField(settings.preset.needsAPIKey ? "API Key" : "API Key (optional)", text: $apiKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("Server")
-                } footer: {
-                    if settings.preset == .ollama || settings.preset == .lmStudio {
-                        Text("On a phone, replace localhost with your computer's address on the local network.")
-                    } else {
-                        Text("Any server that speaks the OpenAI Chat Completions API. The key is stored in the Keychain on this device.")
-                    }
-                }
-
-                Section {
-                    TextField("Model ID", text: $settings.modelId)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    if !availableModels.isEmpty {
-                        Picker("Available Models", selection: $settings.modelId) {
-                            ForEach(availableModels, id: \.self) { id in
-                                Text(id).tag(id)
-                            }
-                        }
-                        .pickerStyle(.navigationLink)
-                    }
-                    Button(loadingModels ? "Loading Models…" : "Load Models") { loadModels() }
-                        .disabled(loadingModels || settings.baseURL.isEmpty)
-                    Toggle("Reasoning Model", isOn: $settings.reasoning)
-                    if settings.reasoning {
-                        Picker("Thinking", selection: $settings.thinkingLevel) {
-                            ForEach(ThinkingLevel.allCases.filter { $0 != .off }, id: \.self) { level in
-                                Text(level.rawValue.capitalized).tag(level)
-                            }
-                        }
-                    }
-                    Toggle("Accepts Images", isOn: $settings.acceptsImages)
-                } header: {
-                    Text("Model")
-                } footer: {
-                    if let modelListError {
-                        Text(modelListError).foregroundStyle(.red)
-                    }
-                }
+                accountSection
+                modelSection
 
                 Section {
                     Toggle("Ask Before Changing Files", isOn: $settings.confirmFileChanges)
@@ -113,7 +68,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Keyboard")
                 } footer: {
-                    Text("Ask for reminders, events, alarms, timers and writing from the stupid agent keyboard in any app. It uses this server and key with a fast model, which also names conversations; leave it empty for \(assistantModelPlaceholder).")
+                    Text("Ask for reminders, events, alarms, timers and writing from the stupid agent keyboard in any app. It uses this account with a fast model, which also names conversations; leave it empty for \(assistantModelPlaceholder).")
                 }
 
                 if let error = saveError ?? model.settingsStorageError {
@@ -130,7 +85,7 @@ struct SettingsView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
-                        .disabled(!settings.isComplete(apiKey: apiKey))
+                        .disabled(!settings.isComplete(hasCredential: settings.account == .custom ? !apiKey.isEmpty : signedIn))
                 }
             }
             .onAppear {
@@ -138,6 +93,15 @@ struct SettingsView: View {
                 loaded = true
                 settings = model.settings
                 apiKey = model.apiKey ?? ""
+                if signedIn { loadModels() }
+            }
+            .alert("Sign Out of \(settings.account.name)?", isPresented: $confirmSignOut) {
+                Button("Cancel", role: .cancel) {}
+                Button("Sign Out", role: .destructive) { signOut() }
+            } message: {
+                Text(settings.account == .chatGPT
+                    ? "stupid agent stops using your ChatGPT plan on this iPhone, including in the keyboard."
+                    : "stupid agent forgets its OpenRouter key on this iPhone. Delete the key at openrouter.ai/settings/keys to revoke it.")
             }
         }
     }
@@ -196,6 +160,161 @@ struct SettingsView: View {
         return id.isEmpty ? "the chat model" : id
     }
 
+    // MARK: Account
+
+    @ViewBuilder private var accountSection: some View {
+        Section {
+            Picker("Provider", selection: Binding(get: { settings.account }, set: chooseAccount)) {
+                ForEach(ModelAccount.allCases) { account in
+                    Text(account.name).tag(account)
+                }
+            }
+            switch settings.account {
+            case .chatGPT, .openRouter:
+                if signedIn {
+                    LabeledContent("Signed In", value: settings.account == .chatGPT ? model.chatGPTEmail ?? "ChatGPT" : "OpenRouter")
+                    Button("Sign Out", role: .destructive) { confirmSignOut = true }
+                } else {
+                    Button(signingIn ? "Signing In…" : settings.account == .chatGPT ? "Continue with ChatGPT" : "Sign In with OpenRouter") { signIn() }
+                        .disabled(signingIn)
+                }
+            case .custom:
+                Picker("Server", selection: Binding(get: { settings.preset }, set: choose)) {
+                    ForEach(ProviderPreset.allCases) { preset in
+                        Text(preset.name).tag(preset)
+                    }
+                }
+                TextField("Base URL", text: $settings.baseURL)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField(settings.preset.needsAPIKey ? "API Key" : "API Key (optional)", text: $apiKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            if let signInError {
+                Text(signInError).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Account")
+        } footer: {
+            switch settings.account {
+            case .chatGPT:
+                Text("Uses your ChatGPT plan's usage. Sign in with the ChatGPT account you pay for; no API key needed.")
+            case .openRouter:
+                Text("Uses your OpenRouter credits, with hundreds of models from every major lab. Signing in creates a key for stupid agent on your account.")
+            case .custom:
+                if settings.preset == .ollama || settings.preset == .lmStudio {
+                    Text("On a phone, replace localhost with your computer's address on the local network.")
+                } else {
+                    Text("Any server that speaks the OpenAI Chat Completions API. The key is stored in the Keychain on this device.")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var modelSection: some View {
+        Section {
+            if settings.account == .custom {
+                TextField("Model ID", text: $settings.modelId)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            if !availableModels.isEmpty {
+                Picker("Model", selection: $settings.modelId) {
+                    // A model chosen before but no longer listed stays visible.
+                    if !settings.modelId.isEmpty, !availableModels.contains(settings.modelId) {
+                        Text(settings.modelId).tag(settings.modelId)
+                    }
+                    ForEach(availableModels, id: \.self) { id in
+                        Text(id).tag(id)
+                    }
+                }
+                .pickerStyle(.navigationLink)
+            } else if loadingModels {
+                LabeledContent("Model") { ProgressView() }
+            } else if settings.account != .custom, !settings.modelId.isEmpty {
+                LabeledContent("Model", value: settings.modelId)
+            }
+            if settings.account == .custom || modelListError != nil {
+                Button(loadingModels ? "Loading Models…" : "Load Models") { loadModels() }
+                    .disabled(loadingModels || !canListModels)
+            }
+            Toggle("Reasoning Model", isOn: $settings.reasoning)
+            if settings.reasoning {
+                Picker("Thinking", selection: $settings.thinkingLevel) {
+                    ForEach(ThinkingLevel.allCases.filter { $0 != .off }, id: \.self) { level in
+                        Text(level.rawValue.capitalized).tag(level)
+                    }
+                }
+            }
+            Toggle("Accepts Images", isOn: $settings.acceptsImages)
+        } header: {
+            Text("Model")
+        } footer: {
+            if let modelListError {
+                Text(modelListError).foregroundStyle(.red)
+            } else if settings.account != .custom, !signedIn {
+                Text("Sign in to choose a model.")
+            }
+        }
+    }
+
+    /// Whether the account in the form can send requests.
+    private var signedIn: Bool {
+        model.hasCredential(for: settings.account)
+    }
+
+    private var canListModels: Bool {
+        settings.account == .custom ? !settings.baseURL.isEmpty : signedIn
+    }
+
+    private func chooseAccount(_ account: ModelAccount) {
+        guard account != settings.account else { return }
+        settings.switchAccount(to: account)
+        // OpenRouter routes to a suitable model until the user picks one.
+        if account == .openRouter, settings.modelId.isEmpty { settings.modelId = "openrouter/auto" }
+        availableModels = []
+        modelListError = nil
+        signInError = nil
+        if signedIn { loadModels() }
+    }
+
+    private func signIn() {
+        signingIn = true
+        signInError = nil
+        let account = settings.account
+        Task {
+            defer { signingIn = false }
+            do {
+                switch account {
+                case .chatGPT: try await model.signInWithChatGPT()
+                case .openRouter: try await model.signInWithOpenRouter()
+                case .custom: return
+                }
+                loadModels()
+            } catch is CancellationError {
+                // The user closed the sign-in page.
+                signInLog.info("sign-in cancelled")
+            } catch {
+                signInLog.error("sign-in failed: \(error.localizedDescription, privacy: .public)")
+                signInError = error.localizedDescription
+            }
+        }
+    }
+
+    private func signOut() {
+        let account = settings.account
+        Task {
+            do {
+                try await model.signOut(of: account)
+                availableModels = []
+            } catch {
+                signInError = "Couldn't sign out: \(error.localizedDescription)"
+            }
+        }
+    }
+
     /// A picked provider brings its base URL; loading saved settings doesn't go through here.
     private func choose(_ preset: ProviderPreset) {
         guard preset != settings.preset else { return }
@@ -207,14 +326,19 @@ struct SettingsView: View {
     private func loadModels() {
         loadingModels = true
         modelListError = nil
-        let baseURL = settings.baseURL
+        let settings = settings
         let key = apiKey
         Task {
             do {
-                availableModels = try await fetchModelIds(baseURL: baseURL, apiKey: key)
-                if availableModels.isEmpty { modelListError = "The server listed no models." }
+                availableModels = try await model.modelIds(for: settings, customKey: key)
+                if availableModels.isEmpty {
+                    modelListError = "The server listed no models."
+                } else if settings.account == .chatGPT, self.settings.account == .chatGPT, self.settings.modelId.isEmpty, let first = availableModels.first {
+                    // ChatGPT lists only the plan's few models; start on one so there's nothing to fill in.
+                    self.settings.modelId = first
+                }
             } catch {
-                modelListError = error.localizedDescription
+                modelListError = "Couldn't load models: \(error.localizedDescription)"
             }
             loadingModels = false
         }

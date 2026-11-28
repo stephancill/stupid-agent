@@ -1,6 +1,7 @@
 // The app is iOS-only; the guard lets `swift test` build the package on macOS for the core tests.
 #if os(iOS)
 import Observation
+import PiAI
 import PiTools
 import StupidAgentCore
 import StupidAgentNative
@@ -36,7 +37,14 @@ struct StupidAgentApp: App {
 @MainActor @Observable
 final class AppModel {
     private(set) var settings: ModelSettings
+    /// The custom account's pasted key.
     private(set) var apiKey: String?
+    /// Who is signed in to ChatGPT (their email), when someone is.
+    private(set) var chatGPTSignedIn = false
+    private(set) var chatGPTEmail: String?
+    private(set) var openRouterSignedIn = false
+    /// Each request's key or token, refreshed as needed.
+    let credentials: Credentials
     private(set) var conversations: [ConversationSummary]
     let workspace: Workspace
     let store: ConversationStore
@@ -68,16 +76,34 @@ final class AppModel {
             settingsStorageError = "Couldn't move saved settings to the keyboard's shared storage: \(error.localizedDescription)"
         }
         settings = settingsStore.load()
-        apiKey = settingsStore.apiKey()
+        credentials = Credentials(store: settingsStore)
         conversations = store.list()
+        reloadCredentials()
         seedWorkspace(documents)
         seedAgentFiles(documents)
         // Index other apps' containers in the background so the list is ready (and up to date) when the agent asks.
         if settings.allowOtherApps { containerIndex.start() }
     }
 
-    var isConfigured: Bool { settings.isComplete(apiKey: apiKey) }
+    var isConfigured: Bool { settings.isComplete(hasCredential: hasCredential(for: settings.account)) }
 
+    func hasCredential(for account: ModelAccount) -> Bool {
+        switch account {
+        case .chatGPT: chatGPTSignedIn
+        case .openRouter: openRouterSignedIn
+        case .custom: !(apiKey ?? "").isEmpty
+        }
+    }
+
+    private func reloadCredentials() {
+        apiKey = settingsStore.apiKey()
+        let tokens = settingsStore.chatGPTTokens()
+        chatGPTSignedIn = tokens != nil
+        chatGPTEmail = tokens?.email
+        openRouterSignedIn = settingsStore.hasCredential(for: .openRouter)
+    }
+
+    /// Saves the settings and, for the custom account, its key.
     func save(settings: ModelSettings, apiKey: String?) throws {
         var settings = settings
         settings.rememberModel()
@@ -87,7 +113,7 @@ final class AppModel {
         self.settings = settings
         self.apiKey = apiKey
         for session in sessions.values {
-            session.update(settings: settings, apiKey: apiKey)
+            session.update(settings: settings)
         }
         // Begin indexing the first time the user turns the feature on.
         if settings.allowOtherApps { containerIndex.start() }
@@ -98,6 +124,58 @@ final class AppModel {
         var settings = settings
         settings.select(modelId: modelId)
         try save(settings: settings, apiKey: apiKey)
+    }
+
+    // MARK: Accounts
+
+    private let browser = BrowserSignIn()
+
+    /// Signs in with ChatGPT in a web sheet, registering this install the first time.
+    func signInWithChatGPT() async throws {
+        let server = try await LoopbackServer.start(hosts: ["127.0.0.1"], port: ChatGPTAuth.defaultPort, path: ChatGPTAuth.callbackPath)
+        let attempt = ChatGPTAuth.start(
+            port: server.port, clientID: settingsStore.chatGPTClientID(), hostID: settingsStore.chatGPTHostID(), loginHint: chatGPTEmail)
+        let callback = try await browser.run(url: attempt.url, server: server)
+        let (code, clientID) = try ChatGPTAuth.parseCallback(callback, attempt: attempt)
+        let tokens = try await ChatGPTAuth.exchange(code: code, clientID: clientID, attempt: attempt)
+        try settingsStore.setChatGPTTokens(tokens)
+        reloadCredentials()
+    }
+
+    /// Signs in to OpenRouter in a web sheet and keeps the key it issues.
+    func signInWithOpenRouter() async throws {
+        // `localhost` may resolve to either loopback address in the browser.
+        let server = try await LoopbackServer.start(hosts: ["127.0.0.1", "::1"], port: OpenRouterAuth.defaultPort, path: OpenRouterAuth.callbackPath)
+        let attempt = OpenRouterAuth.start(port: server.port)
+        let callback = try await browser.run(url: attempt.url, server: server)
+        let code = try OpenRouterAuth.parseCallback(callback, attempt: attempt)
+        let key = try await OpenRouterAuth.exchange(code: code, attempt: attempt)
+        try settingsStore.setOpenRouterKey(key)
+        reloadCredentials()
+    }
+
+    /// Signs out: ChatGPT's session is revoked at OpenAI first; OpenRouter's key stays valid until the user deletes it
+    /// at openrouter.ai/settings/keys, since the key can't revoke itself.
+    func signOut(of account: ModelAccount) async throws {
+        switch account {
+        case .chatGPT:
+            if let tokens = settingsStore.chatGPTTokens() {
+                try await ChatGPTAuth.revoke(tokens)
+            }
+            try settingsStore.setChatGPTTokens(nil)
+        case .openRouter:
+            try settingsStore.setOpenRouterKey(nil)
+        case .custom:
+            try settingsStore.setAPIKey(nil)
+        }
+        reloadCredentials()
+    }
+
+    /// The models an account offers, listed with its current credential. `custom` lists the given server with the
+    /// given key, as typed in Settings before saving.
+    func modelIds(for settings: ModelSettings, customKey: String? = nil) async throws -> [String] {
+        let bearer = settings.account == .custom ? customKey ?? apiKey : try await credentials.bearer(for: settings.account)
+        return try await fetchModelIds(settings: settings, bearer: bearer)
     }
 
     func newConversation() -> UUID {
@@ -126,9 +204,12 @@ final class AppModel {
     }
 
     private func makeSession(_ conversation: Conversation) -> AgentSession {
-        AgentSession(
-            conversation: conversation, settings: settings, apiKey: apiKey, workspace: workspace, store: store,
-            containers: containers, scriptRuntime: scriptRuntime)
+        let settingsStore = settingsStore
+        return AgentSession(
+            conversation: conversation, settings: settings, workspace: workspace, store: store,
+            containers: containers, scriptRuntime: scriptRuntime,
+            // The account is read per request, so a session follows a switch made in Settings.
+            streamFunction: authorizing(credentials: credentials, account: { settingsStore.load().account }))
     }
 
     /// A first file, so the workspace folder shows in the Files app and the agent has something to read.

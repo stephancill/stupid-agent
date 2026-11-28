@@ -1,0 +1,221 @@
+import Foundation
+import PiAI
+@testable import StupidAgentCore
+import Testing
+
+/// Answers requests with queued responses, per host, and records them.
+final class OAuthMockProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var responses: [String: [(Int, String)]] = [:]
+    nonisolated(unsafe) static var requests: [String: [URLRequest]] = [:]
+    static let lock = NSLock()
+
+    static func enqueue(_ host: String, _ responses: [(Int, String)]) {
+        lock.withLock { self.responses[host] = responses }
+    }
+
+    static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [OAuthMockProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    override class func canInit(with _: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        var request = request
+        if request.httpBody == nil, let stream = request.httpBodyStream {
+            stream.open()
+            var data = Data()
+            let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(buffer, maxLength: 4096)
+                if count <= 0 { break }
+                data.append(buffer, count: count)
+            }
+            buffer.deallocate()
+            stream.close()
+            request.httpBody = data
+        }
+        let host = request.url?.host ?? ""
+        let (status, body) = Self.lock.withLock { () -> (Int, String) in
+            Self.requests[host, default: []].append(request)
+            guard var queue = Self.responses[host], !queue.isEmpty else { return (500, "nothing queued") }
+            let next = queue.removeFirst()
+            Self.responses[host] = queue
+            return next
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    static func form(_ request: URLRequest?) -> [String: String] {
+        var fields: [String: String] = [:]
+        for pair in String(decoding: request?.httpBody ?? Data(), as: UTF8.self).split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1).map { String($0).removingPercentEncoding ?? String($0) }
+            fields[parts[0]] = parts.count > 1 ? parts[1] : ""
+        }
+        return fields
+    }
+}
+
+/// An unsigned JWT with these claims.
+func jwt(_ claims: JSONValue) -> String {
+    let encode = { (value: JSONValue) in base64URL(Data(value.jsonString().utf8)) }
+    return "\(encode(["alg": "none"])).\(encode(claims)).sig"
+}
+
+func tokenResponse(clientID: String, nonce: String?, access: String = "at1", refresh: String = "rt1") -> String {
+    var claims: JSONObject = ["iss": .string(ChatGPTAuth.issuer), "aud": .string(clientID), "email": "a@example.com"]
+    if let nonce { claims["nonce"] = .string(nonce) }
+    let body: JSONValue = ["access_token": .string(access), "refresh_token": .string(refresh), "id_token": .string(jwt(.object(claims))), "expires_in": 3600, "token_type": "Bearer"]
+    return body.jsonString()
+}
+
+@Suite(.serialized) struct SignInTests {
+    @Test func pkceChallengeIsTheVerifiersSHA256() {
+        // Checked with `printf %s <verifier> | openssl dgst -sha256 -binary | base64url`.
+        let pkce = PKCE(verifier: "dBjftJeZ4CVP-mJ92K9xMJ_2YTKm-W2ZmzbPRd9gGGq")
+        #expect(pkce.challenge == "XQsqQcGh9oxyGpE7ab2hHcMLrjsakJZkzkKPw_Zwraw")
+        #expect(PKCE().verifier.count >= 43)
+    }
+
+    @Test func registersOnFirstChatGPTSignIn() throws {
+        let attempt = ChatGPTAuth.start(port: 1455, clientID: nil, hostID: "urn:uuid:abc")
+        let items = queryItems(attempt.url)
+        #expect(attempt.url.absoluteString.hasPrefix("https://auth.openai.com/api/accounts/authorize?"))
+        #expect(items["client_id"] == "dynamic_agent_client")
+        #expect(items["agent_name_hint"] == "stupid agent")
+        #expect(items["ext_agent_host_id"] == "urn:uuid:abc")
+        #expect(items["redirect_uri"] == "http://127.0.0.1:1455/auth/callback")
+        #expect(items["scope"] == ChatGPTAuth.scope)
+        #expect(items["resource"] == "https://api.openai.com/v1")
+        #expect(items["code_challenge_method"] == "S256")
+        #expect(items["state"] == attempt.state)
+
+        let callback = try #require(URL(string: "http://127.0.0.1:1455/auth/callback?code=c1&state=\(attempt.state)&client_id=oaiapp_1"))
+        let result = try ChatGPTAuth.parseCallback(callback, attempt: attempt)
+        #expect(result.code == "c1")
+        #expect(result.clientID == "oaiapp_1")
+        // A registration callback without an issued id isn't finished.
+        let missing = try #require(URL(string: "http://127.0.0.1:1455/auth/callback?code=c1&state=\(attempt.state)"))
+        #expect(throws: OAuthError.self) { try ChatGPTAuth.parseCallback(missing, attempt: attempt) }
+        let wrongState = try #require(URL(string: "http://127.0.0.1:1455/auth/callback?code=c1&state=other&client_id=oaiapp_1"))
+        #expect(throws: OAuthError.self) { try ChatGPTAuth.parseCallback(wrongState, attempt: attempt) }
+    }
+
+    @Test func reusesTheIssuedClientID() throws {
+        let attempt = ChatGPTAuth.start(port: 1456, clientID: "oaiapp_1", hostID: "urn:uuid:abc")
+        let items = queryItems(attempt.url)
+        #expect(items["client_id"] == "oaiapp_1")
+        #expect(items["agent_name_hint"] == nil)
+        let same = try #require(URL(string: "http://127.0.0.1:1456/auth/callback?code=c&state=\(attempt.state)"))
+        #expect(try ChatGPTAuth.parseCallback(same, attempt: attempt).clientID == "oaiapp_1")
+        let different = try #require(URL(string: "http://127.0.0.1:1456/auth/callback?code=c&state=\(attempt.state)&client_id=oaiapp_2"))
+        #expect(throws: OAuthError.self) { try ChatGPTAuth.parseCallback(different, attempt: attempt) }
+    }
+
+    @Test func exchangesTheCodeAndChecksTheIDToken() async throws {
+        let attempt = ChatGPTAuth.start(port: 1455, clientID: nil, hostID: "urn:uuid:abc")
+        OAuthMockProtocol.enqueue("auth.openai.com", [(200, tokenResponse(clientID: "oaiapp_1", nonce: attempt.nonce))])
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let tokens = try await ChatGPTAuth.exchange(code: "c1", clientID: "oaiapp_1", attempt: attempt, session: OAuthMockProtocol.session(), now: now)
+        #expect(tokens.accessToken == "at1")
+        #expect(tokens.email == "a@example.com")
+        #expect(tokens.expiresAt == now.addingTimeInterval(3600))
+        let form = OAuthMockProtocol.form(OAuthMockProtocol.requests["auth.openai.com"]?.last)
+        #expect(form["grant_type"] == "authorization_code")
+        #expect(form["code_verifier"] == attempt.pkce.verifier)
+        #expect(form["redirect_uri"] == "http://127.0.0.1:1455/auth/callback")
+        #expect(form["resource"] == "https://api.openai.com/v1")
+
+        // A token for another client, or another sign-in's nonce, is refused.
+        OAuthMockProtocol.enqueue("auth.openai.com", [(200, tokenResponse(clientID: "oaiapp_1", nonce: "other"))])
+        await #expect(throws: OAuthError.self) {
+            _ = try await ChatGPTAuth.exchange(code: "c1", clientID: "oaiapp_1", attempt: attempt, session: OAuthMockProtocol.session())
+        }
+    }
+
+    @Test func credentialsRefreshExpiringChatGPTTokens() async throws {
+        let store = SettingsStore(defaults: try #require(UserDefaults(suiteName: "signin-\(UUID().uuidString)")), keychain: Keychain(service: "test-\(UUID().uuidString)"), secretsInDefaults: true)
+        let old = ChatGPTTokens(accessToken: "old", refreshToken: "rt0", idToken: nil, expiresAt: Date().addingTimeInterval(60), clientID: "oaiapp_1", email: "a@example.com")
+        try store.setChatGPTTokens(old)
+        #expect(store.chatGPTClientID() == "oaiapp_1")
+        OAuthMockProtocol.enqueue("auth.openai.com", [(200, tokenResponse(clientID: "oaiapp_1", nonce: nil, access: "new", refresh: "rt1"))])
+        let credentials = Credentials(store: store, session: OAuthMockProtocol.session())
+        #expect(try await credentials.bearer(for: .chatGPT) == "new")
+        #expect(store.chatGPTTokens()?.refreshToken == "rt1")
+        // Fresh tokens are used as they are.
+        #expect(try await credentials.bearer(for: .chatGPT) == "new")
+        let form = OAuthMockProtocol.form(OAuthMockProtocol.requests["auth.openai.com"]?.last)
+        #expect(form["grant_type"] == "refresh_token")
+        #expect(form["refresh_token"] == "rt0")
+        #expect(form["client_id"] == "oaiapp_1")
+    }
+
+    @Test func anEndedChatGPTSessionSignsOut() async throws {
+        let store = SettingsStore(defaults: try #require(UserDefaults(suiteName: "signin-\(UUID().uuidString)")), keychain: Keychain(service: "test-\(UUID().uuidString)"), secretsInDefaults: true)
+        try store.setChatGPTTokens(ChatGPTTokens(accessToken: "old", refreshToken: "rt0", idToken: nil, expiresAt: Date(), clientID: "oaiapp_1", email: nil))
+        OAuthMockProtocol.enqueue("auth.openai.com", [(400, #"{"error":"refresh_token_reused"}"#)])
+        let credentials = Credentials(store: store, session: OAuthMockProtocol.session())
+        await #expect(throws: AssistantError.self) { _ = try await credentials.bearer(for: .chatGPT) }
+        #expect(store.chatGPTTokens() == nil)
+        // The issued client id stays for the next sign-in.
+        #expect(store.chatGPTClientID() == "oaiapp_1")
+    }
+
+    @Test func authorizedRequestsCarryTheBearerAndDropRejectedFields() async throws {
+        let store = SettingsStore(defaults: try #require(UserDefaults(suiteName: "signin-\(UUID().uuidString)")), keychain: Keychain(service: "test-\(UUID().uuidString)"), secretsInDefaults: true)
+        try store.setChatGPTTokens(ChatGPTTokens(accessToken: "at", refreshToken: "rt", idToken: nil, expiresAt: Date().addingTimeInterval(3600), clientID: "c", email: nil))
+        let seen = OptionsBox()
+        let base: StreamFunction = { model, _, options in
+            await seen.set(options)
+            let stream = AssistantMessageEventStream()
+            stream.push(.done(reason: .stop, message: AssistantMessage(api: model.api, provider: model.provider, model: model.id, stopReason: .stop)))
+            stream.end()
+            return stream
+        }
+        let stream = authorizing(base, credentials: Credentials(store: store), account: { .chatGPT })
+        let model = ModelSettings(account: .chatGPT, modelId: "gpt").model
+        _ = await stream(model, TranscriptContext(transcript: []), StreamOptions(temperature: 0.5, maxTokens: 200)).result()
+        let options = try #require(await seen.options)
+        #expect(options.apiKey == "at")
+        #expect(options.temperature == nil)
+        #expect(options.maxTokens == nil)
+
+        // Signed out: the request fails with a message saying what to do.
+        let signedOut = authorizing(base, credentials: Credentials(store: store), account: { .openRouter })
+        let message = await signedOut(model, TranscriptContext(transcript: []), StreamOptions()).result()
+        #expect(message.stopReason == .error)
+        #expect(message.errorMessage?.contains("OpenRouter") == true)
+    }
+
+    @Test func listsChatGPTModelsByVisibility() async throws {
+        OAuthMockProtocol.enqueue("api.openai.com", [(200, #"{"data":[{"slug":"gpt-b","visibility":"list"},{"slug":"gpt-hidden","visibility":"hide"},{"slug":"gpt-a","visibility":"list"}]}"#)])
+        let ids = try await fetchModelIds(settings: ModelSettings(account: .chatGPT), bearer: "at", session: OAuthMockProtocol.session())
+        #expect(ids == ["gpt-a", "gpt-b"])
+        #expect(OAuthMockProtocol.requests["api.openai.com"]?.last?.value(forHTTPHeaderField: "Authorization") == "Bearer at")
+    }
+
+    @Test func openRouterExchangesTheCodeForAKey() async throws {
+        let attempt = OpenRouterAuth.start(port: 3000)
+        let items = queryItems(attempt.url)
+        #expect(items["callback_url"] == "http://localhost:3000/openrouter/callback")
+        #expect(items["code_challenge"] == attempt.pkce.challenge)
+        let callback = try #require(URL(string: "http://localhost:3000/openrouter/callback?code=or1&state=\(attempt.state)"))
+        let code = try OpenRouterAuth.parseCallback(callback, attempt: attempt)
+        OAuthMockProtocol.enqueue("openrouter.ai", [(200, #"{"key":"sk-or-1","user_id":"u"}"#)])
+        let key = try await OpenRouterAuth.exchange(code: code, attempt: attempt, session: OAuthMockProtocol.session())
+        #expect(key == "sk-or-1")
+        let body = try JSONValue.parse(String(decoding: OAuthMockProtocol.requests["openrouter.ai"]?.last?.httpBody ?? Data(), as: UTF8.self))
+        #expect(body["code_verifier"]?.stringValue == attempt.pkce.verifier)
+    }
+}
+
+private actor OptionsBox {
+    var options: StreamOptions?
+    func set(_ options: StreamOptions) { self.options = options }
+}

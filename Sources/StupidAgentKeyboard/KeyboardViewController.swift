@@ -195,8 +195,7 @@ final class KeyboardViewController: UIInputViewController {
             return finishWithError(error.localizedDescription)
         }
         let settings = store.load()
-        let apiKey = store.apiKey()
-        guard settings.isComplete(apiKey: apiKey) else {
+        guard settings.isComplete(hasCredential: store.hasCredential(for: settings.account)) else {
             return finishWithError("Set up a model in stupid agent first.")
         }
 
@@ -209,11 +208,13 @@ final class KeyboardViewController: UIInputViewController {
             insert: { [weak self] text in self?.textDocumentProxy.insertText(text) },
             openApp: { [weak self] url in await self?.openApp(url) ?? false }
         )
-        let options = StreamOptions(apiKey: apiKey, headers: settings.requestHeaders, timeout: 30)
+        let options = StreamOptions(headers: settings.requestHeaders, timeout: 30)
+        // The key or ChatGPT token is read per request; a ChatGPT token is refreshed here when it's about to expire.
+        let streamFunction = authorizing(credentials: Credentials(store: store), account: { settings.account })
         let started = Date()
         runTask = Task { [weak self] in
             do {
-                let reply = try await KeyboardAssistant.run(request: spoken, fieldText: fieldText, model: settings.assistantModel, options: options, actions: actions)
+                let reply = try await KeyboardAssistant.run(request: spoken, fieldText: fieldText, model: settings.assistantModel, options: options, actions: actions, streamFunction: streamFunction)
                 log.info("answered in \(Date().timeIntervalSince(started), privacy: .public)s")
                 self?.finish(reply: reply.isEmpty ? "Done." : reply, spoken: spoken)
             } catch is CancellationError {

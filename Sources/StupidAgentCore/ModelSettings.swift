@@ -1,6 +1,44 @@
 import Foundation
 import PiAI
+import PiAgent
 import PiTools
+
+/// Where the models come from: an account the user signs in to, or a server and key they set up themselves.
+public enum ModelAccount: String, CaseIterable, Codable, Sendable, Identifiable {
+    /// Sign in with ChatGPT: the user's ChatGPT plan, through the Responses API.
+    case chatGPT
+    /// OpenRouter's OAuth: an API key on the user's OpenRouter account.
+    case openRouter
+    /// A provider preset or any OpenAI-compatible server, with a pasted key.
+    case custom
+
+    public var id: String { rawValue }
+
+    public var name: String {
+        switch self {
+        case .chatGPT: "ChatGPT"
+        case .openRouter: "OpenRouter"
+        case .custom: "Custom"
+        }
+    }
+
+    /// The provider id swift pi sees for the signed-in accounts.
+    public var providerId: String {
+        switch self {
+        case .chatGPT: "chatgpt"
+        case .openRouter: "openrouter"
+        case .custom: "custom"
+        }
+    }
+}
+
+/// A model chosen on one account, kept while another account is in use.
+public struct AccountModel: Codable, Hashable, Sendable {
+    public var modelId: String
+    public var recentModelIds: [String]
+    public var reasoning: Bool
+    public var acceptsImages: Bool
+}
 
 /// A server people commonly bring their own key for. `custom` is any other OpenAI-compatible server.
 public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiable {
@@ -63,6 +101,8 @@ public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiabl
 
 /// The model the user brought: where it is and how to talk to it. The API key is stored apart, in the Keychain.
 public struct ModelSettings: Codable, Hashable, Sendable {
+    public var account: ModelAccount
+    /// The server for the custom account.
     public var preset: ProviderPreset
     public var baseURL: String
     public var modelId: String
@@ -85,11 +125,14 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     public var webSearchProvider: WebSearchProvider
     /// The model the keyboard assistant uses on the same server; empty uses the preset's fast model, else `modelId`.
     public var assistantModelId: String
+    /// Each other account's model, restored when it's chosen again.
+    public var otherAccountModels: [ModelAccount: AccountModel]
 
     /// How many models the model menu keeps.
     public static let recentLimit = 6
 
     public init(
+        account: ModelAccount = .openRouter,
         preset: ProviderPreset = .openRouter,
         baseURL: String? = nil,
         modelId: String = "",
@@ -102,8 +145,10 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         allowOtherApps: Bool = false,
         recentModelIds: [String] = [],
         webSearchProvider: WebSearchProvider = .exa,
-        assistantModelId: String = ""
+        assistantModelId: String = "",
+        otherAccountModels: [ModelAccount: AccountModel] = [:]
     ) {
+        self.account = account
         self.preset = preset
         self.baseURL = baseURL ?? preset.baseURL
         self.modelId = modelId
@@ -117,10 +162,11 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         self.recentModelIds = recentModelIds
         self.webSearchProvider = webSearchProvider
         self.assistantModelId = assistantModelId
+        self.otherAccountModels = otherAccountModels
     }
 
     private enum CodingKeys: String, CodingKey {
-        case preset, baseURL, modelId, reasoning, thinkingLevel, acceptsImages, confirmFileChanges, confirmScriptRuns, saveMemories, allowOtherApps, recentModelIds, webSearchProvider, assistantModelId
+        case account, otherAccountModels, preset, baseURL, modelId, reasoning, thinkingLevel, acceptsImages, confirmFileChanges, confirmScriptRuns, saveMemories, allowOtherApps, recentModelIds, webSearchProvider, assistantModelId
     }
 
     // Settings saved before a field existed decode with its default, so an update keeps them.
@@ -128,6 +174,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let preset = try container.decode(ProviderPreset.self, forKey: .preset)
         self.init(
+            // Settings from before accounts existed are a custom server and key.
+            account: try container.decodeIfPresent(ModelAccount.self, forKey: .account) ?? .custom,
             preset: preset,
             baseURL: try container.decodeIfPresent(String.self, forKey: .baseURL),
             modelId: try container.decodeIfPresent(String.self, forKey: .modelId) ?? "",
@@ -140,7 +188,54 @@ public struct ModelSettings: Codable, Hashable, Sendable {
             allowOtherApps: try container.decodeIfPresent(Bool.self, forKey: .allowOtherApps) ?? false,
             recentModelIds: try container.decodeIfPresent([String].self, forKey: .recentModelIds) ?? [],
             webSearchProvider: try container.decodeIfPresent(WebSearchProvider.self, forKey: .webSearchProvider) ?? .exa,
-            assistantModelId: try container.decodeIfPresent(String.self, forKey: .assistantModelId) ?? ""
+            assistantModelId: try container.decodeIfPresent(String.self, forKey: .assistantModelId) ?? "",
+            otherAccountModels: try container.decodeIfPresent([ModelAccount: AccountModel].self, forKey: .otherAccountModels) ?? [:]
+        )
+    }
+
+    /// Switches accounts, keeping the model chosen on the one being left and restoring the one chosen before on the
+    /// new one. An account used for the first time starts with its defaults.
+    public mutating func switchAccount(to account: ModelAccount) {
+        guard account != self.account else { return }
+        otherAccountModels[self.account] = AccountModel(modelId: modelId, recentModelIds: recentModelIds, reasoning: reasoning, acceptsImages: acceptsImages)
+        self.account = account
+        let restored = otherAccountModels.removeValue(forKey: account)
+        modelId = restored?.modelId ?? ""
+        recentModelIds = restored?.recentModelIds ?? []
+        // GPT models on ChatGPT reason and see images; elsewhere it depends on the model.
+        reasoning = restored?.reasoning ?? (account == .chatGPT)
+        acceptsImages = restored?.acceptsImages ?? (account == .chatGPT)
+        assistantModelId = ""
+    }
+
+    /// The base URL requests go to.
+    public var resolvedBaseURL: String {
+        switch account {
+        case .chatGPT: ChatGPTAuth.baseURL
+        case .openRouter: ProviderPreset.openRouter.baseURL
+        case .custom: baseURL.trimmingCharacters(in: .whitespaces)
+        }
+    }
+
+    /// The provider id swift pi uses for compatibility detection.
+    public var providerId: String {
+        account == .custom ? preset.providerId : account.providerId
+    }
+
+    /// Whether requests go through OpenRouter, which wants to know which app sends them.
+    public var isOpenRouter: Bool {
+        account == .openRouter || (account == .custom && preset == .openRouter)
+    }
+
+    /// A model on this account's server.
+    func makeModel(id: String, reasoning: Bool, input: [InputModality]) -> Model {
+        Model(
+            id: id,
+            api: account == .chatGPT ? OpenAIResponses.api : OpenAICompletions.api,
+            provider: providerId,
+            baseURL: resolvedBaseURL,
+            reasoning: reasoning,
+            input: input
         )
     }
 
@@ -168,18 +263,23 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         return [current] + recentModelIds
     }
 
-    /// Whether enough is set to send a request.
-    public func isComplete(apiKey: String?) -> Bool {
-        !modelId.trimmingCharacters(in: .whitespaces).isEmpty
-            && URL(string: baseURL.trimmingCharacters(in: .whitespaces))?.scheme?.hasPrefix("http") == true
-            && (!preset.needsAPIKey || !(apiKey ?? "").isEmpty)
+    /// Whether enough is set to send a request. `hasCredential`: whether the account is signed in, or for the custom
+    /// account whether a key is saved.
+    public func isComplete(hasCredential: Bool) -> Bool {
+        guard !modelId.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        switch account {
+        case .chatGPT, .openRouter:
+            return hasCredential
+        case .custom:
+            return URL(string: resolvedBaseURL)?.scheme?.hasPrefix("http") == true && (!preset.needsAPIKey || hasCredential)
+        }
     }
 
     /// The keyboard assistant's model id: the one set for it, else the preset's fast model, else the chat model.
     public var resolvedAssistantModelId: String {
         let set = assistantModelId.trimmingCharacters(in: .whitespaces)
         if !set.isEmpty { return set }
-        if preset == .openRouter { return KeyboardAssistant.defaultOpenRouterModel }
+        if isOpenRouter { return KeyboardAssistant.defaultOpenRouterModel }
         return modelId.trimmingCharacters(in: .whitespaces)
     }
 
@@ -187,23 +287,17 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     /// reasoning so swift pi sends `reasoning: {effort: "none"}`; unmarked, nothing is sent and models that reason by
     /// default do (GPT-6 Luna took 2.8 s a request instead of 1.2 s).
     public var assistantModel: Model {
-        Model(id: resolvedAssistantModelId, provider: preset.providerId, baseURL: baseURL.trimmingCharacters(in: .whitespaces), reasoning: preset == .openRouter, input: [.text])
+        makeModel(id: resolvedAssistantModelId, reasoning: isOpenRouter, input: [.text])
     }
 
     /// Headers every request to the server carries.
     public var requestHeaders: [String: String]? {
-        guard preset == .openRouter else { return nil }
+        guard isOpenRouter else { return nil }
         return ["HTTP-Referer": "https://stupidtech.net", "X-Title": "stupid agent"]
     }
 
     public var model: Model {
-        Model(
-            id: modelId.trimmingCharacters(in: .whitespaces),
-            provider: preset.providerId,
-            baseURL: baseURL.trimmingCharacters(in: .whitespaces),
-            reasoning: reasoning,
-            input: acceptsImages ? [.text, .image] : [.text]
-        )
+        makeModel(id: modelId.trimmingCharacters(in: .whitespaces), reasoning: reasoning, input: acceptsImages ? [.text, .image] : [.text])
     }
 }
 
@@ -215,18 +309,38 @@ public func shortModelName(_ id: String) -> String {
 /// The App Group the app shares with its keyboard. Its `Library/Caches` is reserved for `SandboxBridge`.
 public let appGroupIdentifier = "group.net.stupidtech.StupidAgent"
 
-/// Settings persisted in user defaults, the key in the Keychain.
-public struct SettingsStore {
+/// Settings persisted in user defaults, keys and tokens in the Keychain.
+public struct SettingsStore: Sendable {
     private static let settingsKey = "modelSettings"
+    /// The custom account's key. Its name predates accounts, so existing keys stay where they are.
     private static let apiKeyAccount = "apiKey"
+    private static let openRouterKeyAccount = "openRouterKey"
+    private static let chatGPTTokensAccount = "chatGPTTokens"
+    /// Not secrets: the install's host id and the client id ChatGPT issued to it, kept across sign-outs.
+    private static let chatGPTHostIDKey = "chatGPTHostID"
+    private static let chatGPTClientIDKey = "chatGPTClientID"
     public static let keychainService = "net.stupidtech.StupidAgent"
 
-    private let defaults: UserDefaults
+    // `UserDefaults` is thread-safe; it isn't marked Sendable.
+    nonisolated(unsafe) private let defaults: UserDefaults
     private let keychain: Keychain
+    /// Whether secrets live in user defaults instead of the Keychain: simulator builds are ad-hoc signed without
+    /// Keychain access (errSecMissingEntitlement), and tests keep them out of the Mac's login Keychain. Device builds
+    /// only ever use the Keychain.
+    private let secretsInDefaults: Bool
 
-    public init(defaults: UserDefaults, keychain: Keychain) {
+    public init(defaults: UserDefaults, keychain: Keychain, secretsInDefaults: Bool = SettingsStore.isSimulator) {
         self.defaults = defaults
         self.keychain = keychain
+        self.secretsInDefaults = secretsInDefaults
+    }
+
+    public static var isSimulator: Bool {
+        #if targetEnvironment(simulator)
+        true
+        #else
+        false
+        #endif
     }
 
     /// The store the app and the keyboard share: the App Group's user defaults and Keychain access group.
@@ -241,22 +355,20 @@ public struct SettingsStore {
     /// this store. Does nothing once this store has settings.
     public func migrate(from legacyDefaults: UserDefaults = .standard, legacyKeychain: Keychain = Keychain(service: keychainService)) throws {
         guard defaults.data(forKey: Self.settingsKey) == nil, let data = legacyDefaults.data(forKey: Self.settingsKey) else { return }
-        #if targetEnvironment(simulator)
-        if let key = legacyDefaults.string(forKey: Self.simulatorAPIKeyKey) {
-            defaults.set(key, forKey: Self.simulatorAPIKeyKey)
-        }
-        #else
-        if keychain.read(account: Self.apiKeyAccount) == nil, let key = legacyKeychain.read(account: Self.apiKeyAccount) {
+        if secretsInDefaults {
+            if let key = legacyDefaults.string(forKey: Self.simulatorKey(Self.apiKeyAccount)) {
+                defaults.set(key, forKey: Self.simulatorKey(Self.apiKeyAccount))
+            }
+        } else if keychain.read(account: Self.apiKeyAccount) == nil, let key = legacyKeychain.read(account: Self.apiKeyAccount) {
             // Written before the old copy goes, so a failed write loses nothing.
             try keychain.write(key, account: Self.apiKeyAccount)
             if let group = keychain.accessGroup {
                 try legacyKeychain.delete(account: Self.apiKeyAccount, exceptGroup: group)
             }
         }
-        #endif
         defaults.set(data, forKey: Self.settingsKey)
         legacyDefaults.removeObject(forKey: Self.settingsKey)
-        legacyDefaults.removeObject(forKey: Self.simulatorAPIKeyKey)
+        legacyDefaults.removeObject(forKey: Self.simulatorKey(Self.apiKeyAccount))
     }
 
     public func load() -> ModelSettings {
@@ -269,33 +381,178 @@ public struct SettingsStore {
         defaults.set(try JSONEncoder().encode(settings), forKey: Self.settingsKey)
     }
 
-    public func apiKey() -> String? {
-        #if targetEnvironment(simulator)
-        defaults.string(forKey: Self.simulatorAPIKeyKey)
-        #else
-        keychain.read(account: Self.apiKeyAccount)
-        #endif
+    // MARK: Keys and tokens
+
+    /// The custom account's pasted key.
+    public func apiKey() -> String? { secret(Self.apiKeyAccount) }
+
+    public func setAPIKey(_ key: String?) throws { try setSecret(key, account: Self.apiKeyAccount) }
+
+    /// The key OpenRouter issued when the user signed in.
+    public func openRouterKey() -> String? { secret(Self.openRouterKeyAccount) }
+
+    public func setOpenRouterKey(_ key: String?) throws { try setSecret(key, account: Self.openRouterKeyAccount) }
+
+    public func chatGPTTokens() -> ChatGPTTokens? {
+        guard let json = secret(Self.chatGPTTokensAccount) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return try? decoder.decode(ChatGPTTokens.self, from: Data(json.utf8))
     }
 
-    public func setAPIKey(_ key: String?) throws {
-        #if targetEnvironment(simulator)
-        // Simulator builds are ad-hoc signed without Keychain access (errSecMissingEntitlement), so the key lives in
-        // user defaults there. Device builds only ever use the Keychain.
-        defaults.set(key?.isEmpty == false ? key : nil, forKey: Self.simulatorAPIKeyKey)
-        #else
-        if let key, !key.isEmpty {
-            try keychain.write(key, account: Self.apiKeyAccount)
-        } else {
-            try keychain.delete(account: Self.apiKeyAccount)
+    public func setChatGPTTokens(_ tokens: ChatGPTTokens?) throws {
+        guard let tokens else { return try setSecret(nil, account: Self.chatGPTTokensAccount) }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        try setSecret(String(decoding: try encoder.encode(tokens), as: UTF8.self), account: Self.chatGPTTokensAccount)
+        // The issued client id outlives the tokens: later sign-ins use it rather than registering again.
+        defaults.set(tokens.clientID, forKey: Self.chatGPTClientIDKey)
+    }
+
+    /// The client id ChatGPT issued to this install, once it has signed in.
+    public func chatGPTClientID() -> String? { defaults.string(forKey: Self.chatGPTClientIDKey) }
+
+    /// This install's stable host id for Sign in with ChatGPT, made on first use.
+    public func chatGPTHostID() -> String {
+        if let id = defaults.string(forKey: Self.chatGPTHostIDKey) { return id }
+        let id = ChatGPTAuth.makeHostID()
+        defaults.set(id, forKey: Self.chatGPTHostIDKey)
+        return id
+    }
+
+    /// Whether the account can send requests: signed in, or for the custom account a key is saved.
+    public func hasCredential(for account: ModelAccount) -> Bool {
+        switch account {
+        case .chatGPT: chatGPTTokens() != nil
+        case .openRouter: !(openRouterKey() ?? "").isEmpty
+        case .custom: !(apiKey() ?? "").isEmpty
         }
-        #endif
     }
 
-    private static let simulatorAPIKeyKey = "simulatorAPIKey"
+    private func secret(_ account: String) -> String? {
+        secretsInDefaults ? defaults.string(forKey: Self.simulatorKey(account)) : keychain.read(account: account)
+    }
+
+    private func setSecret(_ value: String?, account: String) throws {
+        if secretsInDefaults {
+            defaults.set(value?.isEmpty == false ? value : nil, forKey: Self.simulatorKey(account))
+        } else if let value, !value.isEmpty {
+            try keychain.write(value, account: account)
+        } else {
+            try keychain.delete(account: account)
+        }
+    }
+
+    /// The simulator's user-defaults key for a secret; the custom key's name predates the others.
+    private static func simulatorKey(_ account: String) -> String {
+        account == apiKeyAccount ? "simulatorAPIKey" : "simulator.\(account)"
+    }
+}
+
+// MARK: - Credentials per request
+
+/// Supplies each request's bearer for the account in use: a saved key, or a ChatGPT access token refreshed shortly
+/// before it expires. One per process; refreshes are serialized because ChatGPT's refresh tokens rotate.
+public actor Credentials {
+    private let store: SettingsStore
+    private let session: URLSession
+    private var refreshing: Task<ChatGPTTokens, Error>?
+
+    public init(store: SettingsStore, session: URLSession = .shared) {
+        self.store = store
+        self.session = session
+    }
+
+    /// The bearer for `account`, or nil for a custom server without a key.
+    public func bearer(for account: ModelAccount) async throws -> String? {
+        switch account {
+        case .custom:
+            return store.apiKey()
+        case .openRouter:
+            guard let key = store.openRouterKey(), !key.isEmpty else { throw AssistantError("Sign in to OpenRouter in Settings.") }
+            return key
+        case .chatGPT:
+            return try await chatGPTAccessToken()
+        }
+    }
+
+    private func chatGPTAccessToken() async throws -> String {
+        if let refreshing { return try await refreshing.value.accessToken }
+        // Read every time: the keyboard and the app share the tokens, and either may have refreshed them.
+        guard let tokens = store.chatGPTTokens() else { throw AssistantError("Sign in with ChatGPT in Settings.") }
+        guard tokens.needsRefresh() else { return tokens.accessToken }
+        let store = store
+        let session = session
+        let task = Task {
+            do {
+                let fresh = try await ChatGPTAuth.refresh(tokens, session: session)
+                try store.setChatGPTTokens(fresh)
+                return fresh
+            } catch let error as OAuthError where error.code.map(ChatGPTAuth.signInAgainCodes.contains) == true {
+                // The session is over: the saved tokens are useless, and keeping them would hide that.
+                try? store.setChatGPTTokens(nil)
+                throw AssistantError("Your ChatGPT session ended. Sign in with ChatGPT again in Settings.")
+            }
+        }
+        refreshing = task
+        defer { refreshing = nil }
+        return try await task.value.accessToken
+    }
+}
+
+/// Wraps a stream function so each request carries the current account's bearer, read when the request starts. On
+/// ChatGPT it also drops the request fields Sign in with ChatGPT rejects (`temperature`, `max_output_tokens`).
+public func authorizing(_ base: @escaping StreamFunction = defaultStreamFunction, credentials: Credentials, account: @escaping @Sendable () -> ModelAccount) -> StreamFunction {
+    { model, context, options in
+        var options = options
+        let account = account()
+        do {
+            if let bearer = try await credentials.bearer(for: account) {
+                options.apiKey = bearer
+            }
+        } catch {
+            let stream = AssistantMessageEventStream()
+            stream.push(.error(reason: .error, error: AssistantMessage(
+                api: model.api, provider: model.provider, model: model.id, stopReason: .error, errorMessage: error.localizedDescription
+            )))
+            stream.end()
+            return stream
+        }
+        if account == .chatGPT {
+            options.temperature = nil
+            options.maxTokens = nil
+        }
+        return await base(model, context, options)
+    }
+}
+
+// MARK: - Model lists
+
+/// The model ids the account offers. ChatGPT lists the models on the user's plan (`visibility == "list"`, by `slug`);
+/// other servers list `GET {baseURL}/models`.
+public func fetchModelIds(settings: ModelSettings, bearer: String?, session: URLSession = .shared) async throws -> [String] {
+    let json = try await fetchModelList(baseURL: settings.resolvedBaseURL, apiKey: bearer, session: session)
+    let items = json["data"]?.arrayValue ?? json["models"]?.arrayValue ?? []
+    let ids: [String]
+    if settings.account == .chatGPT {
+        ids = items.compactMap { item in
+            if let visibility = item["visibility"]?.stringValue, visibility != "list" { return nil }
+            return item["slug"]?.stringValue ?? item["id"]?.stringValue
+        }
+    } else {
+        ids = items.compactMap { $0["id"]?.stringValue }
+    }
+    return ids.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
 }
 
 /// The model ids a server lists at `GET {baseURL}/models`.
 public func fetchModelIds(baseURL: String, apiKey: String?, session: URLSession = .shared) async throws -> [String] {
+    let json = try await fetchModelList(baseURL: baseURL, apiKey: apiKey, session: session)
+    let ids = (json["data"]?.arrayValue ?? json["models"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
+    return ids.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+}
+
+private func fetchModelList(baseURL: String, apiKey: String?, session: URLSession) async throws -> JSONValue {
     var base = baseURL.trimmingCharacters(in: .whitespaces)
     while base.hasSuffix("/") { base.removeLast() }
     guard let url = URL(string: base + "/models") else { throw URLError(.badURL) }
@@ -308,9 +565,7 @@ public func fetchModelIds(baseURL: String, apiKey: String?, session: URLSession 
     if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
         throw ModelListError(status: http.statusCode)
     }
-    let json = try JSONValue.parse(String(decoding: data, as: UTF8.self))
-    let ids = (json["data"]?.arrayValue ?? json["models"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
-    return ids.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    return try JSONValue.parse(String(decoding: data, as: UTF8.self))
 }
 
 public struct ModelListError: Error, LocalizedError {

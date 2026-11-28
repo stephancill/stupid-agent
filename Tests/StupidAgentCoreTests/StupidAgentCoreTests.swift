@@ -69,11 +69,33 @@ import Testing
 
     @Test func settingsRequireWhatTheProviderNeeds() {
         var settings = ModelSettings(preset: .openRouter, modelId: "openai/gpt-4o-mini")
-        #expect(!settings.isComplete(apiKey: nil))
-        #expect(settings.isComplete(apiKey: "sk"))
-        settings = ModelSettings(preset: .ollama, modelId: "llama3.2")
-        #expect(settings.isComplete(apiKey: nil))
+        #expect(!settings.isComplete(hasCredential: false))
+        #expect(settings.isComplete(hasCredential: true))
+        settings = ModelSettings(account: .custom, preset: .ollama, modelId: "llama3.2")
+        #expect(settings.isComplete(hasCredential: false))
         #expect(settings.model.baseURL == "http://localhost:11434/v1")
+        settings = ModelSettings(account: .chatGPT, modelId: "gpt")
+        #expect(!settings.isComplete(hasCredential: false))
+        #expect(settings.model.api == OpenAIResponses.api)
+        #expect(settings.model.baseURL == "https://api.openai.com/v1")
+        #expect(settings.requestHeaders == nil)
+    }
+
+    @Test func switchingAccountsKeepsEachAccountsModel() {
+        var settings = ModelSettings(account: .custom, preset: .groq, modelId: "llama")
+        settings.switchAccount(to: .chatGPT)
+        #expect(settings.modelId == "")
+        #expect(settings.reasoning)
+        settings.select(modelId: "gpt-a")
+        settings.switchAccount(to: .custom)
+        #expect(settings.modelId == "llama")
+        #expect(settings.preset == .groq)
+        settings.switchAccount(to: .chatGPT)
+        #expect(settings.modelId == "gpt-a")
+        // Settings saved before accounts existed are the custom account.
+        let legacy = #"{"preset":"groq","baseURL":"https://api.groq.com/openai/v1","modelId":"llama"}"#
+        let decoded = try? JSONDecoder().decode(ModelSettings.self, from: Data(legacy.utf8))
+        #expect(decoded?.account == .custom)
     }
 
     @Test func remembersRecentModels() throws {
@@ -180,8 +202,8 @@ private actor Counter {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let workspace = Workspace(root: root)
         let store = ConversationStore(directory: root.appendingPathComponent(".conversations"))
-        let settings = ModelSettings(preset: .custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm)
-        let session = AgentSession(conversation: Conversation(), settings: settings, apiKey: nil, workspace: workspace, store: store, streamFunction: scriptedStream(path: "out.txt"))
+        let settings = ModelSettings(account: .custom, preset: .custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm)
+        let session = AgentSession(conversation: Conversation(), settings: settings, workspace: workspace, store: store, streamFunction: scriptedStream(path: "out.txt"))
         return (session, workspace, store)
     }
 
@@ -415,9 +437,9 @@ private func makeDatabase(in directory: URL) throws -> URL {
         #expect(settings.assistantModel.id == "deepseek/deepseek-v4.1-flash")
         // Marked as reasoning so swift pi asks OpenRouter for no reasoning; elsewhere nothing is sent.
         #expect(settings.assistantModel.reasoning)
-        #expect(!ModelSettings(preset: .groq, modelId: "llama").assistantModel.reasoning)
-        #expect(ModelSettings(preset: .ollama, modelId: "llama").resolvedAssistantModelId == "llama")
-        #expect(ModelSettings(preset: .custom, modelId: "m").requestHeaders == nil)
+        #expect(!ModelSettings(account: .custom, preset: .groq, modelId: "llama").assistantModel.reasoning)
+        #expect(ModelSettings(account: .custom, preset: .ollama, modelId: "llama").resolvedAssistantModelId == "llama")
+        #expect(ModelSettings(account: .custom, preset: .custom, modelId: "m").requestHeaders == nil)
     }
 
     @Test func asksOpenRouterForNoReasoning() {
@@ -432,7 +454,7 @@ private func makeDatabase(in directory: URL) throws -> URL {
         let reply = try await KeyboardAssistant.run(
             request: "remind me to call mom tomorrow at 6 and reply on my way",
             fieldText: "Where are you?",
-            model: ModelSettings(preset: .custom, baseURL: "https://example.test/v1", modelId: "m").assistantModel,
+            model: ModelSettings(account: .custom, preset: .custom, baseURL: "https://example.test/v1", modelId: "m").assistantModel,
             options: StreamOptions(),
             actions: actions,
             now: now,
@@ -460,13 +482,13 @@ private func makeDatabase(in directory: URL) throws -> URL {
         let legacy = try #require(UserDefaults(suiteName: "legacy-\(UUID().uuidString)"))
         let shared = try #require(UserDefaults(suiteName: "shared-\(UUID().uuidString)"))
         let service = "test-\(UUID().uuidString)"
-        try SettingsStore(defaults: legacy, keychain: Keychain(service: service)).save(ModelSettings(preset: .groq, modelId: "llama"))
+        try SettingsStore(defaults: legacy, keychain: Keychain(service: service)).save(ModelSettings(account: .custom, preset: .groq, modelId: "llama"))
         let store = SettingsStore(defaults: shared, keychain: Keychain(service: service, accessGroup: "group.test"))
         try store.migrate(from: legacy, legacyKeychain: Keychain(service: service))
         #expect(store.load().modelId == "llama")
         #expect(legacy.data(forKey: "modelSettings") == nil)
         // Settings already in the shared store are kept.
-        try SettingsStore(defaults: legacy, keychain: Keychain(service: service)).save(ModelSettings(preset: .groq, modelId: "other"))
+        try SettingsStore(defaults: legacy, keychain: Keychain(service: service)).save(ModelSettings(account: .custom, preset: .groq, modelId: "other"))
         try store.migrate(from: legacy, legacyKeychain: Keychain(service: service))
         #expect(store.load().modelId == "llama")
     }

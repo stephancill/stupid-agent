@@ -91,11 +91,53 @@
 - **Simulator test hook:** in simulator builds only, a request stored under `keyboardTestRequest` in the App Group's defaults is sent by Ask in place of speech, and the web view isn't attached. Device builds compile it out.
 - **x86Sim workarounds used for that test, none in the app:** "Add New Keyboard" didn't list third-party keyboards although PlugInKit had the extension, so it was enabled with `defaults write -g AppleKeyboards`; there's no App Group container for an ad-hoc signed app, so the keyboard got a copy of the app's settings plist in its own container; and HTTPS from the simulator fails behind the cloud session's egress proxy, so the keyboard's copy pointed at a local plain-HTTP relay to OpenRouter.
 
+## Accounts
+
+Settings start with an account: **ChatGPT** (Sign in with ChatGPT, the user's ChatGPT plan), **OpenRouter** (OAuth,
+a key on the user's OpenRouter account) or **Custom** (the earlier setup: a provider preset or any OpenAI-compatible
+base URL, with a pasted key). Settings saved before accounts existed decode as Custom, so nothing changes for them.
+Claude subscription sign-in is deliberately absent: Anthropic's terms (Feb 2026) limit Free/Pro/Max OAuth tokens to
+Claude Code and Claude.ai, so Claude is reached through OpenRouter or a pasted Anthropic-compatible key.
+
+- **Sign-in transport:** both flows open the provider's page in an `ASWebAuthenticationSession` sheet (Safari's
+  cookies, so a user already signed in only approves) and take the redirect on a one-shot `NWListener` on the
+  loopback interface (`BrowserSignIn.swift`). Sign in with ChatGPT requires an HTTP loopback redirect on
+  `127.0.0.1` and documents nothing for iOS; OpenRouter documents `localhost` callbacks, and `localhost` may resolve
+  to either address, so its listener binds `127.0.0.1` and `::1`. The app stays in the foreground while the sheet is
+  up, so the listener can answer. When the callback arrives the sheet is cancelled. Ports start at 1455 (ChatGPT)
+  and 3000 (OpenRouter) and move up to nine higher if taken; only the port may change between ChatGPT sign-ins.
+  The callback's `state` is checked before anything else; a mismatch shows an error in the Account section.
+- **Sign in with ChatGPT** (developers.openai.com/siwc, open-source/local-app flow): PKCE + OIDC public client.
+  The first sign-in registers with `client_id=dynamic_agent_client`, `agent_name_hint=stupid agent` and this
+  install's `ext_agent_host_id` (`urn:uuid:…`, made once and kept in shared defaults); the callback issues the
+  install's own client id (`oaiapp_…`), which is kept across sign-outs and used for later sign-ins and refreshes.
+  The ID token's issuer, audience and nonce are checked but not its signature (it comes straight from the token
+  endpoint over TLS and only the email is shown). Access tokens last an hour; `Credentials` refreshes them five
+  minutes before expiry, serialized per process and re-reading the Keychain first, since the keyboard extension
+  shares the tokens and refresh tokens rotate. Refresh errors that end the session (`invalid_grant`,
+  `refresh_token_reused`, …) clear the tokens and say to sign in again. Sign-out revokes the refresh token first.
+  Requests go to `https://api.openai.com/v1/responses` through swift pi's Responses provider; `temperature` and
+  `max_output_tokens` are dropped on this account (the preview rejects them; the title generator and keyboard set
+  them). Models come from `GET /v1/models`, keeping `visibility == "list"` by `slug`; the first is chosen when none
+  is. The docs scope plan usage to open-source and locally hosted apps; a paid or closed distribution needs
+  OpenAI's interest form.
+- **OpenRouter OAuth:** PKCE (S256) with `state` and `key_label=stupid agent`; the code is exchanged at
+  `/api/v1/auth/keys` for a key stored under its own Keychain account (`openRouterKey`). Requests use Chat
+  Completions as before. Sign-out forgets the key; it stays valid until deleted at openrouter.ai/settings/keys,
+  which the confirmation says. A new OpenRouter account starts on `openrouter/auto`.
+- **Per-request credentials:** sessions and the keyboard no longer hold a key. `authorizing(credentials:account:)`
+  wraps the stream function and sets each request's bearer from the account in the saved settings, read when the
+  request starts, so a switch in Settings applies to open conversations. A missing credential ends the request with
+  an error saying where to sign in.
+- **Switching accounts** keeps the model, recent models, reasoning and image settings of the account being left
+  (`otherAccountModels`) and restores them when it's chosen again. A first ChatGPT model is marked as reasoning and
+  accepting images.
+
 ## Settings
 
 - **Shared with the keyboard:** `SettingsStore.shared()` keeps settings in the App Group's user defaults (`group.net.stupidtech.StupidAgent`) and the key in the Keychain with the App Group as its access group, so the keyboard reads both. `migrate()` runs at launch: settings, and the key, saved by earlier versions in standard defaults and the app's own Keychain group move over; the shared key is written before the old copy is deleted. A failed migration shows in Settings. The keyboard extension has the same App Group entitlement (`Keyboard.entitlements`) and capability in `stupid-app.yml`; the group must be associated with the extension's bundle ID in the Developer Portal before `signing setup`.
-- `ModelSettings` is stored in user defaults. The API key goes in the Keychain (`net.stupidtech.StupidAgent`, account `apiKey`, after first unlock, this device only).
-- **Simulator exception:** stupid-app ad-hoc signs simulator builds without Keychain access, so Keychain writes fail with -34018 (`errSecMissingEntitlement`). Under `targetEnvironment(simulator)` the key is stored in user defaults. Device builds only use the Keychain.
+- `ModelSettings` is stored in user defaults. Secrets go in the Keychain (`net.stupidtech.StupidAgent`, after first unlock, this device only): the custom key as `apiKey`, the OpenRouter key as `openRouterKey`, the ChatGPT tokens as JSON in `chatGPTTokens`.
+- **Simulator exception:** stupid-app ad-hoc signs simulator builds without Keychain access, so Keychain writes fail with -34018 (`errSecMissingEntitlement`). In simulator builds (and in tests, through `secretsInDefaults`) secrets are stored in user defaults. Device builds only use the Keychain.
 - **Save order:** the key is stored before the settings, so a failed key write changes nothing.
 - **Keys:** OpenAI, OpenRouter, Groq and DeepSeek need one; Ollama, LM Studio and Custom don't.
 - **OpenRouter:** requests carry `HTTP-Referer` and `X-Title` so OpenRouter shows the app's name.

@@ -15,7 +15,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/stephancill/stupid-chatkit", from: "0.5.0"),
-        .package(url: "https://github.com/stephancill/swift-pi", from: "0.3.0"),
+        .package(url: "https://github.com/stephancill/swift-pi", from: "0.4.0"),
         // NativeScript's iOS runtime (V8 with metadata for the whole iOS SDK), for the ios tool. Three dynamic
         // frameworks, about 49 MB; only the app links them (stupid-app embeds dynamic frameworks in the app only).
         .package(url: "https://github.com/NativeScript/ios-spm", exact: "9.1.1"),

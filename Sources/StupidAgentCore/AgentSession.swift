@@ -147,7 +147,6 @@ public final class AgentSession {
     /// binding update would deny it.
     nonisolated static let alertDismissal: Duration = .milliseconds(700)
     @ObservationIgnored private var settings: ModelSettings
-    @ObservationIgnored private var apiKey: String?
     @ObservationIgnored private let streamFunction: StreamFunction
     @ObservationIgnored private var titleTask: Task<Void, Never>?
 
@@ -164,7 +163,6 @@ public final class AgentSession {
     public init(
         conversation: Conversation,
         settings: ModelSettings,
-        apiKey: String?,
         workspace: Workspace,
         store: ConversationStore,
         workspaceName: String = "stupid agent",
@@ -174,7 +172,6 @@ public final class AgentSession {
     ) {
         self.conversation = conversation
         self.settings = settings
-        self.apiKey = apiKey
         self.streamFunction = streamFunction
         self.store = store
         self.workspace = workspace
@@ -188,7 +185,7 @@ public final class AgentSession {
             tools: Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime).tools,
             messages: conversation.messages,
             thinkingLevel: settings.reasoning ? settings.thinkingLevel : .off,
-            streamOptions: StreamOptions(apiKey: apiKey, headers: Self.headers(for: settings)),
+            streamOptions: StreamOptions(headers: Self.headers(for: settings)),
             streamFunction: streamFunction
         )
         let agent = agent
@@ -220,15 +217,14 @@ public final class AgentSession {
         settings.requestHeaders
     }
 
-    /// Applies changed settings to later requests.
-    public func update(settings: ModelSettings, apiKey: String?) {
+    /// Applies changed settings to later requests. Keys and tokens come from the stream function, per request.
+    public func update(settings: ModelSettings) {
         self.settings = settings
-        self.apiKey = apiKey
         let tools = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime).tools
         Task {
             await agent.setModel(settings.model)
             await agent.setThinkingLevel(settings.reasoning ? settings.thinkingLevel : .off)
-            await agent.setStreamOptions(StreamOptions(apiKey: apiKey, headers: Self.headers(for: settings)))
+            await agent.setStreamOptions(StreamOptions(headers: Self.headers(for: settings)))
             await agent.setTools(tools)
         }
     }
@@ -326,7 +322,7 @@ public final class AgentSession {
     private func generateTitle(firstMessage: String, fallback: String) {
         // The fast model, as opencode uses its small model for titles.
         let model = settings.assistantModel
-        let options = StreamOptions(apiKey: apiKey, headers: Self.headers(for: settings))
+        let options = StreamOptions(headers: Self.headers(for: settings))
         let streamFunction = streamFunction
         titleTask = Task { [weak self] in
             guard let title = await TitleGenerator.generate(firstMessage: firstMessage, model: model, options: options, streamFunction: streamFunction) else { return }

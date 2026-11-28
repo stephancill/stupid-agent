@@ -21,7 +21,8 @@ Sources/
     ConversationsView.swift
     AgentChatView.swift   # Chat screen: stupid chatkit's chat, Stop, the file-change alert
     AgentChatAdapter.swift # ChatAdapter: session entries → chat kit messages, sends through the session
-    SettingsView.swift    # Bring-your-own-model settings
+    SettingsView.swift    # Account (ChatGPT, OpenRouter, custom server), model and workspace settings
+    BrowserSignIn.swift   # Loopback callback server and web sign-in sheet for ChatGPT and OpenRouter
     KeyboardSetupView.swift # Keyboard assistant permissions and setup steps
     AlarmScheduler.swift  # Runs the keyboard's alarm requests with AlarmKit (stupidagent://alarms)
     SandboxBridge.swift   # Sandbox extensions for other apps' containers (worse_query technique)
@@ -34,7 +35,8 @@ Sources/
   StupidAgentNative/      # iOS only, app only: NativeScriptRuntime (the ios tool's runtime); empty on macOS
   NativeScriptShim/       # Objective-C shim exposing NativeScript's header to Swift (no module map upstream)
   StupidAgentCore/        # No UI; tested with `swift test` on macOS
-    ModelSettings.swift   # Provider presets, ModelSettings, SettingsStore (shared with the keyboard), model listing
+    ModelSettings.swift   # Accounts, provider presets, ModelSettings, SettingsStore (shared with the keyboard), Credentials, model listing
+    OAuth.swift           # PKCE, Sign in with ChatGPT and OpenRouter OAuth
     KeyboardAssistant.swift # The keyboard assistant's prompt, tools and run; LocalTime
     AlarmHandoff.swift    # Alarm requests and the alarm list shared by the keyboard and the app
     Keychain.swift

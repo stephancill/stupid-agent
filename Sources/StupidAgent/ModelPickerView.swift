@@ -92,7 +92,7 @@ struct ModelPickerView: View {
         loading = true
         defer { loading = false }
         do {
-            models = try await fetchModelIds(baseURL: app.settings.baseURL, apiKey: app.apiKey)
+            models = try await app.modelIds(for: app.settings)
         } catch {
             loadError = "Couldn't load the server's models: \(error.localizedDescription)"
         }

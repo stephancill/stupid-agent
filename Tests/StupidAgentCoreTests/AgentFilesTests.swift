@@ -102,9 +102,9 @@ fileprivate final class TurnScript: @unchecked Sendable {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let workspace = Workspace(root: root)
         let store = ConversationStore(directory: root.appendingPathComponent(".conversations"))
-        let settings = ModelSettings(preset: .custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm, confirmScriptRuns: confirmScripts, saveMemories: saveMemories)
+        let settings = ModelSettings(account: .custom, preset: .custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm, confirmScriptRuns: confirmScripts, saveMemories: saveMemories)
         let session = AgentSession(
-            conversation: Conversation(), settings: settings, apiKey: nil, workspace: workspace, store: store,
+            conversation: Conversation(), settings: settings, workspace: workspace, store: store,
             scriptRuntime: runtime, streamFunction: script.stream)
         return (session, workspace)
     }
