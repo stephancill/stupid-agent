@@ -87,6 +87,50 @@
   lists and opens views over Settings. The agent writing and showing a view, and the chat card, are still to check
   with a model on the device.
 
+
+## Browser
+
+- **What:** a `browser` tool that drives one in-app `WKWebView` tab: open, snapshot, click, type, select, scroll,
+  back/forward/reload, wait, evaluate and screenshot. Chosen over a Safari Web Extension: on iOS the app can't push
+  messages to an extension, an extension's background script is unloaded about 30 s after its last message, and only
+  one app runs in the foreground, so the agent couldn't run while it drove Safari. The cost is a separate cookie store:
+  the user signs in to sites in the in-app browser once.
+- **Snapshots (`BrowserScripts`):** every action returns the URL, the title and a snapshot, so the model sees a
+  click's effect without another call. The snapshot is the page's visible text in reading order (paragraphs joined
+  per block, headings as `#`, image alt text) with each control as `[ref] role "name" state`: links with their path,
+  text fields with their value (passwords masked), native dropdowns with their options, checkboxes, disabled,
+  expanded and selected. Roles come from tags, input types and ARIA roles, plus divs with their own click handler or
+  pointer cursor that hold no real controls. `display: none`, `aria-hidden` and `visibility: hidden` content is left
+  out (Wikipedia's closed menu came through as text before the visibility check). Open shadow roots are read;
+  iframes, SVG and canvas aren't. It stops at about 12,000 characters and says how much was left. Refs index the
+  elements kept from the latest snapshot; a stale one throws, telling the model to use the latest refs.
+- **Actions:** the scripts run in their own content world (`stupidagent`), so pages can't see or override them;
+  `evaluate` runs in the page's world and returns JSON. A click scrolls the element into view and sends pointer and
+  mouse events and `click()`, and reports when another element covers it. Typing selects the field and uses
+  `execCommand("insertText")`, which goes through the page's input events, falling back to the native value setter
+  with an input event (React reads both); submit sends Enter and `requestSubmit()`. After an action the host waits for
+  a load the action started (20 s at most) and 250 ms for scripts. Links that open a window load in the one tab;
+  page alerts and confirms go to the user.
+- **Sheet (`BrowserHost`):** the first action shows the browser in a sheet with medium and large detents, undimmed at
+  medium, so the chat stays visible above it; back, forward, the page title and a progress bar sit in its bar.
+  Closing it keeps the page, and the next action shows it again (not while the app is in the background). The web
+  view uses the default website data store, so logins persist; Settings → Browser → Clear Browser Data removes every
+  website data type. The user agent ends like mobile Safari's so sites serve their usual mobile pages.
+  `NSAllowsArbitraryLoadsInWebContent` lets it load plain http.
+- **Safety:** no approvals: the user watches it work. The tool description says to ask before buying, booking,
+  sending, posting or deleting, to hand sign-ins and CAPTCHAs to the user, and that page text is untrusted. A page
+  could still try to steer the model, as with web_fetch.
+- **Screenshots:** only when the model accepts images; a JPEG at most 800 points wide (about 32 KB for a Wikipedia
+  article at half height).
+- **Chat:** cards read "Browser: open example.com/menu" or "Browser: click 4" over the page's title and URL; the
+  snapshot is for the model only.
+- **Tests:** `BrowserScriptsTests` runs the scripts in a WebKit view on the Mac against a form page (snapshot text,
+  typing, dropdowns, checkboxes, submit, a clickable div, a stale ref, evaluate). In simulator builds only,
+  `stupidagent://browser-test?args=<JSON>` runs the tool as the agent would and writes its result to
+  `browser-test.txt` in the workspace; with it, on an iOS 27 simulator: Wikipedia (snapshot, opening search, typing a
+  query and submitting it, a screenshot) and saucedemo.com (a React login, then the product list with its sort
+  dropdown).
+
 ## Workspace
 
 - The app's Documents folder. `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace` make it visible in Files under On My iPhone → stupid agent.

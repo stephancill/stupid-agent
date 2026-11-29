@@ -67,7 +67,7 @@ final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerD
         }
         navigation.presentationController?.delegate = self
         presented = (navigation, id)
-        topController()?.present(navigation, animated: true)
+        Self.topController()?.present(navigation, animated: true)
     }
 
     private func dismissCurrent() {
@@ -88,7 +88,7 @@ final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerD
     private func showError(_ message: String) {
         let alert = UIAlertController(title: "Couldn't Open the View", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .cancel))
-        topController()?.present(alert, animated: true)
+        Self.topController()?.present(alert, animated: true)
     }
 
     private static func message(from run: ScriptRun) -> String {
@@ -99,8 +99,8 @@ final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerD
         return run.json
     }
 
-    /// The controller on top of the key window, which presents the sheet.
-    private func topController() -> UIViewController? {
+    /// The controller on top of the key window, which presents sheets: views and the browser.
+    static func topController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.first?.windows.first
         var top = window?.rootViewController

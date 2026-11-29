@@ -22,6 +22,9 @@ struct StupidAgentApp: App {
                 .onOpenURL { url in
                     if url == AlarmHandoff.url { Task { await alarms.runPending() } }
                     if let name = ViewHost.viewName(in: url) { model.viewHost.open(name: name) }
+                    #if targetEnvironment(simulator)
+                    model.webBrowser.runTestLink(url, workspace: model.workspace)
+                    #endif
                 }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active { Task { await alarms.runPending() } }
@@ -63,6 +66,8 @@ final class AppModel {
     private let scriptRuntime: NativeScriptRuntime
     /// Shows saved views, for the agent's show_view, chat cards and Settings → Views.
     let viewHost: ViewHost
+    /// The in-app browser the agent drives, shared by every conversation so logins and the open page carry over.
+    let webBrowser = BrowserHost()
 
     init() {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -219,7 +224,7 @@ final class AppModel {
         let settingsStore = settingsStore
         return AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
-            containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewHost,
+            containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewHost, browser: webBrowser,
             // The account is read per request, so a session follows a switch made in Settings.
             streamFunction: authorizing(credentials: credentials, account: { settingsStore.load().account }))
     }
