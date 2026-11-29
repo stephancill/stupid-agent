@@ -19,6 +19,9 @@ struct StupidAgentApp: App {
     /// first activation, and coming back after `freshStartAfter`, open a new chat.
     @State private var hasBeenActive = false
     @State private var backgroundedAt: Date?
+    /// Whether the on-screen keyboard (or a hardware keyboard's shortcut bar) is up: the minimized browser's bar hides.
+    @State private var keyboardShown = false
+    private var showsBrowserBar: Bool { model.webBrowser.bar.isShown && !keyboardShown }
     private static let freshStartAfter: TimeInterval = 10 * 60
 
     var body: some Scene {
@@ -27,13 +30,21 @@ struct StupidAgentApp: App {
                 // The minimized browser, over every screen; the screens end where it starts. The chat screen is
                 // full-bleed, so it's told the bar's height to keep its composer above it.
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if model.webBrowser.bar.isShown {
+                    if showsBrowserBar {
                         // Rises from the bottom as the browser sheet goes down over it (`BrowserHost`).
                         BrowserBarView(host: model.webBrowser, aboveToolbar: model.barFloatsAboveToolbar)
                             .transition(.move(edge: .bottom))
                     }
                 }
-                .environment(\.chatBottomInset, model.webBrowser.bar.isShown ? BrowserBarView.height : 0)
+                .environment(\.chatBottomInset, showsBrowserBar ? BrowserBarView.height : 0)
+                // The bar would rise with the keyboard over the chat's composer, which sits on the keyboard: it steps
+                // aside while the keyboard is up, as the composer has the keyboard's top to itself.
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                    withAnimation(.easeOut(duration: 0.25)) { keyboardShown = true }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                    withAnimation(.easeOut(duration: 0.25)) { keyboardShown = false }
+                }
                 .environment(model)
                 // The keyboard opens the app to schedule alarms; activation also catches a request queued earlier.
                 .onOpenURL { url in
