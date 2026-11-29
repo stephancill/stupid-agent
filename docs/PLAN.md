@@ -24,6 +24,8 @@ device. The tool set grows over time.
   saving working scripts as new tools (`tools/`).
 - Views: the agent builds interactive native screens (UIKit through NativeScript, with a small `ui` helper
   library), saves them in `views/` and shows them; the user reopens them from the chat or Settings → Views.
+- An in-app browser the agent drives (open, read, click, type, screenshot) while the user watches in a sheet; it
+  keeps sites signed in.
 - A keyboard assistant, a Siri replacement in any app: speak a request in the stupid agent keyboard and a fast, cheap
   model adds reminders and events, sets alarms and timers, answers questions or types text into the field.
 

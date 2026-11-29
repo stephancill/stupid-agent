@@ -206,6 +206,11 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         switch call.status {
         case .preparing: return "Preparing…"
         case .running: return "Running…"
+        case .succeeded where call.name == browserToolName:
+            // Where the browser is; the snapshot is for the model.
+            let lines = (call.output ?? "").split(separator: "\n", omittingEmptySubsequences: false).prefix(2)
+            return lines.map { $0.replacingOccurrences(of: "URL: ", with: "").replacingOccurrences(of: "Title: ", with: "") }
+                .filter { !$0.isEmpty }.reversed().joined(separator: "\n")
         case .succeeded, .failed, .interrupted:
             let output = (call.output ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if output.isEmpty { return call.status == .interrupted ? "The run ended before this finished." : "No output" }

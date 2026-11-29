@@ -1,0 +1,140 @@
+#if canImport(WebKit)
+import Foundation
+import PiAI
+@testable import StupidAgentCore
+import Testing
+import WebKit
+
+/// Runs the browser scripts in a real WebKit view on the Mac, against a small form page.
+@MainActor @Suite(.serialized) struct BrowserScriptsTests {
+    private static let page = """
+        <!doctype html><html><head><title>Order</title></head><body>
+        <h1>Coffee order</h1>
+        <p>Pick a <b>size</b> and add your name.</p>
+        <nav><a href="/menu">Menu</a> <a href="https://example.org/about">About</a></nav>
+        <form id="f" onsubmit="event.preventDefault(); document.getElementById('out').textContent = 'Ordered ' + this.size.value + ' for ' + this.name.value;">
+          <label for="name">Name</label><input id="name" name="name" placeholder="Your name">
+          <select name="size"><option value="s">Small</option><option value="l">Large</option></select>
+          <label><input type="checkbox" name="milk"> Milk</label>
+          <button type="submit">Order</button>
+        </form>
+        <div style="cursor:pointer" onclick="document.getElementById('out').textContent = 'card'">A clickable card</div>
+        <div style="display:none"><button>Hidden</button></div>
+        <p id="out"></p>
+        <img alt="A latte" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10">
+        </body></html>
+        """
+
+    private let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+    private let world = WKContentWorld.world(name: "stupidagent-test")
+
+    private func load() async throws {
+        webView.loadHTMLString(Self.page, baseURL: URL(string: "https://shop.test/order"))
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            try await Task.sleep(for: .milliseconds(50))
+        } while webView.isLoading && Date() < deadline
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
+    private func call(_ body: String, _ arguments: [String: Any] = [:]) async throws -> String {
+        let result = try await webView.callAsyncJavaScript(
+            BrowserScripts.library + "\n" + body, arguments: arguments, in: nil, contentWorld: world)
+        return result as? String ?? ""
+    }
+
+    @Test func snapshotsTextAndControlsWithRefs() async throws {
+        try await load()
+        let snapshot = try await call("return __sa.snapshot();")
+        let expected = """
+            # Coffee order
+            Pick a size and add your name.
+            [1] link "Menu" → /menu
+            [2] link "About" → example.org/about
+            Name
+            [3] textbox "Name"
+            [4] combobox "size" value="Small" options=["Small","Large"]
+            [5] checkbox "Milk" unchecked
+            Milk
+            [6] button "Order"
+            [7] button "A clickable card"
+            [image: A latte]
+            """
+        #expect(snapshot == expected)
+    }
+
+    @Test func typesSelectsAndSubmits() async throws {
+        try await load()
+        _ = try await call("return __sa.snapshot();")
+        _ = try await call("return __sa.type(ref, text, false);", ["ref": 3, "text": "Ada"])
+        _ = try await call("return __sa.select(ref, option);", ["ref": 4, "option": "large"])
+        _ = try await call("return __sa.click(ref);", ["ref": 5])
+        let after = try await call("return __sa.snapshot();")
+        #expect(after.contains(#"[3] textbox "Name" value="Ada""#))
+        #expect(after.contains(#"[4] combobox "size" value="Large""#))
+        #expect(after.contains(#"[5] checkbox "Milk" checked"#))
+        _ = try await call("return __sa.type(ref, text, true);", ["ref": 3, "text": "Grace"])
+        #expect(try await call("return __sa.snapshot();").contains("Ordered l for Grace"))
+    }
+
+    @Test func clicksDivButtonsAndRejectsStaleRefs() async throws {
+        try await load()
+        _ = try await call("return __sa.snapshot();")
+        _ = try await call("return __sa.click(ref);", ["ref": 7])
+        #expect(try await call("return __sa.snapshot();").contains("\ncard"))
+        await #expect(throws: (any Error).self) { _ = try await call("return __sa.click(ref);", ["ref": 40]) }
+    }
+
+    @Test func evaluatesInThePage() async throws {
+        try await load()
+        let result = try await webView.callAsyncJavaScript(
+            BrowserScripts.evaluation("return { title: document.title, links: document.links.length };"),
+            arguments: [:], in: nil, contentWorld: .page)
+        #expect(result as? String == #"{"title":"Order","links":2}"#)
+    }
+}
+#endif
+
+/// Records actions and returns a canned page.
+@MainActor fileprivate final class FakeBrowser: BrowserDriver {
+    var actions: [BrowserAction] = []
+
+    func perform(_ action: BrowserAction) async throws -> BrowserResult {
+        actions.append(action)
+        return BrowserResult(url: "https://shop.test/", title: "Shop", snapshot: "[1] button \"Buy\"", note: "Clicked", image: Data([1, 2]))
+    }
+}
+
+@Suite struct BrowserToolTests {
+    @Test func parsesActions() throws {
+        func action(_ arguments: JSONObject, images: Bool = true) throws -> BrowserAction {
+            try browserAction(from: arguments, acceptsImages: images)
+        }
+        #expect(try action(["action": "open", "url": "example.com/menu"]) == .open(URL(string: "https://example.com/menu")!))
+        #expect(try action(["action": "click", "ref": 3]) == .click(ref: 3))
+        #expect(try action(["action": "click", "ref": "[12]"]) == .click(ref: 12))
+        #expect(try action(["action": "type", "ref": 2, "text": "hi", "submit": true]) == .type(ref: 2, text: "hi", submit: true))
+        #expect(try action(["action": "scroll", "ref": 5]) == .scrollTo(ref: 5))
+        #expect(try action(["action": "scroll", "direction": "up"]) == .scroll(.up))
+        #expect(try action(["action": "wait", "seconds": 90]) == .wait(seconds: 30, text: nil))
+        #expect(throws: AssistantError.self) { try action(["action": "open", "url": "file:///etc/passwd"]) }
+        #expect(throws: AssistantError.self) { try action(["action": "open", "url": "javascript:alert(1)"]) }
+        #expect(throws: AssistantError.self) { try action(["action": "click"]) }
+        #expect(throws: AssistantError.self) { try action(["action": "screenshot"], images: false) }
+        #expect(throws: AssistantError.self) { try action(["action": "hover"]) }
+    }
+
+    @Test func returnsThePageWithItsImage() async throws {
+        let browser = await FakeBrowser()
+        let result = try await browserTool(driver: browser, acceptsImages: true).execute("t", ["action": "click", "ref": 1]) { _ in }
+        #expect(contentText(result.content) == "URL: https://shop.test/\nTitle: Shop\n\nClicked\n\n[1] button \"Buy\"")
+        #expect(result.content.contains { if case .image = $0 { true } else { false } })
+        #expect(await browser.actions == [.click(ref: 1)])
+    }
+
+    @Test func summarizesCallsForTheChat() {
+        #expect(toolSummary(name: browserToolName, arguments: ["action": "open", "url": "https://example.com/menu?x=1"]) == "open example.com/menu")
+        #expect(toolSummary(name: browserToolName, arguments: ["action": "click", "ref": 4]) == "click 4")
+        #expect(toolSummary(name: browserToolName, arguments: ["action": "snapshot"]) == "snapshot")
+    }
+}

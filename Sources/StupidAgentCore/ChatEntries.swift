@@ -62,6 +62,7 @@ public struct ToolCallItem: Hashable, Sendable {
         case "javascript": "Run JavaScript"
         case iosToolName: "Run on iPhone:"
         case showViewToolName: "Show view"
+        case browserToolName: "Browser:"
         default: name
         }
         return summary.isEmpty ? verb : "\(verb) \(summary)"
@@ -186,6 +187,18 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
     // The purpose the user approved reads better than the code.
     case iosToolName: arguments["purpose"]?.stringValue ?? ""
     case showViewToolName: arguments["name"]?.stringValue ?? ""
+    case browserToolName: browserSummary(arguments)
     default: arguments.keys.sorted().first.flatMap { arguments[$0]?.stringValue } ?? ""
     }
+}
+
+/// A browser call in a few words: "open example.com/menu", "click 12", "type 3".
+func browserSummary(_ arguments: JSONObject) -> String {
+    let action = arguments["action"]?.stringValue ?? ""
+    if action == "open", let raw = arguments["url"]?.stringValue {
+        guard let url = URL(string: raw.contains("://") ? raw : "https://" + raw), let host = url.host() else { return "open \(raw)" }
+        return "open " + host + (url.path() == "/" ? "" : url.path())
+    }
+    if let ref = arguments["ref"]?.intValue ?? arguments["ref"]?.stringValue.flatMap({ Int($0) }) { return "\(action) \(ref)" }
+    return action
 }

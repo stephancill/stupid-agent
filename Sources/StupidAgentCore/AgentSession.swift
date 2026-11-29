@@ -57,7 +57,7 @@ public enum ApprovalAnswer: Sendable {
 }
 
 /// The instructions every conversation starts with.
-public func systemPrompt(workspaceName: String, date: Date = Date(), containerAccess: Bool = false, scripts: Bool = false) -> String {
+public func systemPrompt(workspaceName: String, date: Date = Date(), containerAccess: Bool = false, scripts: Bool = false, browser: Bool = false) -> String {
     let day = date.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
     let appsTool = containerAccess ? "\n- apps: list other apps' containers you can read and write" : ""
     let containers = containerAccess
@@ -82,7 +82,7 @@ public func systemPrompt(workspaceName: String, date: Date = Date(), containerAc
     - grep: search file contents
     - sqlite: query a SQLite database read-only\(appsTool)
     - web_search: search the web for current information
-    - web_fetch: read a web page or other URL
+    - web_fetch: read a web page or other URL\(browser ? "\n- browser: use web pages in a browser the user sees, with their logins: click, type, read and screenshot" : "")
     - javascript: run JavaScript for calculations and data processing; it can read workspace files but not change them\(scripts ? "\n- ios: run JavaScript with the iOS SDK (location, calendars, notifications, device settings and more)\n- ios_api: look up an iOS class or protocol's members by their JavaScript names; check names here before an ios run\n- show_view: show a native, interactive view saved in views/" : "")
 
     Paths are relative to the workspace root. There is no shell: you can't run programs, but javascript covers \
@@ -147,6 +147,7 @@ public final class AgentSession {
     @ObservationIgnored private var approvalContinuation: CheckedContinuation<ApprovalAnswer, Never>?
     @ObservationIgnored private let scriptRuntime: (any ScriptRuntime)?
     @ObservationIgnored private let viewPresenter: (any ViewPresenter)?
+    @ObservationIgnored private let browser: (any BrowserDriver)?
     /// Set by "Allow for This Chat": script runs in this conversation stop asking.
     @ObservationIgnored private var scriptsAllowedForChat = false
     /// Set by "Allow for This Chat" on a view change: changes to views/ in this conversation stop asking.
@@ -181,6 +182,7 @@ public final class AgentSession {
         containers: (any AppContainerAccess)? = nil,
         scriptRuntime: (any ScriptRuntime)? = nil,
         viewPresenter: (any ViewPresenter)? = nil,
+        browser: (any BrowserDriver)? = nil,
         streamFunction: @escaping StreamFunction = defaultStreamFunction,
         onStop: (@Sendable () -> Void)? = nil
     ) {
@@ -193,12 +195,13 @@ public final class AgentSession {
         self.containers = containers
         self.scriptRuntime = scriptRuntime
         self.viewPresenter = viewPresenter
+        self.browser = browser
         messages = conversation.messages
         let containerAccess = settings.allowOtherApps && (containers?.isAvailable ?? false)
         agent = Agent(
             model: settings.model,
-            systemPrompt: systemPrompt(workspaceName: workspaceName, containerAccess: containerAccess, scripts: scriptRuntime != nil),
-            tools: Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter).tools,
+            systemPrompt: systemPrompt(workspaceName: workspaceName, containerAccess: containerAccess, scripts: scriptRuntime != nil, browser: browser != nil),
+            tools: Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, browser: browser).tools,
             messages: conversation.messages,
             thinkingLevel: settings.reasoning ? settings.thinkingLevel : .off,
             streamOptions: StreamOptions(headers: Self.headers(for: settings)),
@@ -236,7 +239,7 @@ public final class AgentSession {
     /// Applies changed settings to later requests. Keys and tokens come from the stream function, per request.
     public func update(settings: ModelSettings) {
         self.settings = settings
-        let tools = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter).tools
+        let tools = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, browser: browser).tools
         Task {
             await agent.setModel(settings.model)
             await agent.setThinkingLevel(settings.reasoning ? settings.thinkingLevel : .off)
@@ -249,11 +252,12 @@ public final class AgentSession {
     /// `problems` says which saved scripts couldn't be loaded.
     static func tools(
         workspace: Workspace, settings: ModelSettings, containers: (any AppContainerAccess)?, scriptRuntime: (any ScriptRuntime)?,
-        viewPresenter: (any ViewPresenter)? = nil
+        viewPresenter: (any ViewPresenter)? = nil, browser: (any BrowserDriver)? = nil
     ) -> (tools: [AgentTool], problems: [String]) {
         var tools = agentFileTools(workspace: workspace, containers: settings.allowOtherApps ? containers : nil)
             + webTools(searchProvider: settings.webSearchProvider)
             + [javaScriptTool(workspace: workspace)]
+        if let browser { tools.append(browserTool(driver: browser, acceptsImages: settings.acceptsImages)) }
         guard let scriptRuntime else { return (tools, []) }
         tools += [iosTool(runtime: scriptRuntime), iosAPITool()]
         if let viewPresenter { tools.append(showViewTool(workspace: workspace, presenter: viewPresenter)) }
@@ -288,7 +292,7 @@ public final class AgentSession {
 
     /// The tools and the system message that bring a transcript up to date with the workspace files.
     private func workspaceState(transcript: [AgentMessage]) -> (tools: [AgentTool], update: AgentMessage?) {
-        let (tools, problems) = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter)
+        let (tools, problems) = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, browser: browser)
         let update = systemSectionUpdate(
             messages: transcript.compactMap(\.message), desired: workspaceSections(problems: problems), managed: Self.managedSections)
         return (tools, update.map { .llm(.system($0)) })

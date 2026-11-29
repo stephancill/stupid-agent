@@ -23,6 +23,8 @@ struct SettingsView: View {
     @State private var signInError: String?
     @State private var confirmSignOut = false
     @State private var confirmDeleteModel = false
+    @State private var confirmClearBrowser = false
+    @State private var browserCleared = false
 
     var body: some View {
         NavigationStack {
@@ -88,7 +90,18 @@ struct SettingsView: View {
                 } header: {
                     Text("Action Button")
                 } footer: {
-                    Text("Add the \u{201C}Ask stupid agent\u{201D} control to the Action Button in Settings → Action Button → Controls. It listens without opening the app and shows what it heard in a Live Activity. It uses the microphone and speech permissions from \(Features.keyboard ? "Set Up Keyboard" : "Permissions").")
+                    Text("Add the \u{201C}Ask stupid agent\u{201D} control to the Action Button in Settings → Action Button → Controls. It listens without opening the app, runs your request with the fast model and shows the reply in a Live Activity. It uses the microphone and speech permissions from \(Features.keyboard ? "Set Up Keyboard" : "Permissions").")
+                }
+
+                Section {
+                    Button(browserCleared ? "Browser Data Cleared" : "Clear Browser Data", role: .destructive) {
+                        confirmClearBrowser = true
+                    }
+                    .disabled(browserCleared)
+                } header: {
+                    Text("Browser")
+                } footer: {
+                    Text("The agent uses web pages in a browser it shows you, which keeps sites signed in. Clearing signs it out of every site.")
                 }
 
                 if let error = saveError ?? model.settingsStorageError {
@@ -123,6 +136,17 @@ struct SettingsView: View {
                 Button("Delete", role: .destructive) { model.onDeviceModel.delete() }
             } message: {
                 Text("This frees \(model.onDeviceModel.totalSize). Conversations and the Action Button won't work offline until you download it again.")
+            }
+            .alert("Clear Browser Data?", isPresented: $confirmClearBrowser) {
+                Button("Cancel", role: .cancel) {}
+                Button("Clear", role: .destructive) {
+                    Task {
+                        await model.webBrowser.clearData()
+                        browserCleared = true
+                    }
+                }
+            } message: {
+                Text("The browser forgets its cookies, storage and history, and is signed out of every site.")
             }
             .alert("Sign Out of \(settings.account.name)?", isPresented: $confirmSignOut) {
                 Button("Cancel", role: .cancel) {}

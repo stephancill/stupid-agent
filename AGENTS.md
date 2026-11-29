@@ -27,6 +27,7 @@ Sources/
     AlarmScheduler.swift  # Runs the keyboard's alarm requests with AlarmKit (stupidagent://alarms)
     VoiceAsk.swift        # Action Button voice request: the AudioRecordingIntent, recorder, Live Activity and its log
     ViewHost.swift        # Presents saved views (views/*.js) over the app; Settings → Views
+    BrowserHost.swift     # The in-app browser: a WKWebView in a half-height sheet that the browser tool drives
     SandboxBridge.swift   # Sandbox extensions for other apps' containers (worse_query technique)
     SandboxContainers.swift # Container discovery and grants, as AppContainerAccess; background inode-scan index
     ContainerIndex.swift  # @Observable over the background index, for the Settings progress UI
@@ -54,6 +55,8 @@ Sources/
     AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, tools/) and WritePolicy
     ScriptTools.swift     # ScriptRuntime, the ios tool and saved script tools (tools/*.js)
     ViewTools.swift       # ViewPresenter, SavedView (views/*.js) and the show_view tool
+    BrowserTools.swift    # BrowserDriver, BrowserAction and the browser tool
+    BrowserScripts.swift  # The browser's page scripts: snapshot with refs, click, type, select, scroll
     IOSAPITool.swift      # ios_api: Objective-C runtime lookup with NativeScript's JavaScript names
     TitleGenerator.swift  # Short conversation titles from the first message
     OnDeviceModel.swift   # The on-device model, when it's used, LFM3's chat format and output parsing
