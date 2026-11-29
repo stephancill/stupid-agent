@@ -195,22 +195,22 @@ func tokenResponse(clientID: String, nonce: String?, access: String = "at1", ref
 
     @Test func listsChatGPTModelsByVisibility() async throws {
         OAuthMockProtocol.enqueue("api.openai.com", [(200, #"{"data":[{"slug":"gpt-b","visibility":"list"},{"slug":"gpt-hidden","visibility":"hide"},{"slug":"gpt-a","visibility":"list"}]}"#)])
-        let ids = try await fetchModelIds(settings: ModelSettings(account: .chatGPT), bearer: "at", session: OAuthMockProtocol.session())
-        #expect(ids == ["gpt-a", "gpt-b"])
+        let models = try await fetchModels(settings: ModelSettings(account: .chatGPT), account: .chatGPT, bearer: "at", session: OAuthMockProtocol.session())
+        #expect(models.map(\.id) == ["gpt-a", "gpt-b"])
         #expect(OAuthMockProtocol.requests["api.openai.com"]?.last?.value(forHTTPHeaderField: "Authorization") == "Bearer at")
     }
 
     @Test func anthropicUsesTheMessagesAPIAndItsKeyHeader() async throws {
-        let settings = ModelSettings(account: .custom, preset: .anthropic, modelId: "claude-opus-5-5")
+        let settings = ModelSettings.onServer(.anthropic, modelId: "claude-opus-5-5")
         #expect(settings.model.api == AnthropicMessages.api)
         #expect(settings.model.baseURL == "https://api.anthropic.com/v1")
         #expect(settings.assistantModel.id == "claude-haiku-5-5")
         #expect(settings.requestHeaders == nil)
-        #expect(ModelSettings(account: .custom, preset: .groq, modelId: "m").model.api == OpenAICompletions.api)
+        #expect(ModelSettings.onServer(.groq, modelId: "m").model.api == OpenAICompletions.api)
 
         OAuthMockProtocol.enqueue("api.anthropic.com", [(200, #"{"data":[{"id":"claude-opus-5-5","type":"model"},{"id":"claude-haiku-5-5","type":"model"}]}"#)])
-        let ids = try await fetchModelIds(settings: settings, bearer: "sk-ant-1", session: OAuthMockProtocol.session())
-        #expect(ids == ["claude-haiku-5-5", "claude-opus-5-5"])
+        let models = try await fetchModels(settings: settings, account: settings.account, bearer: "sk-ant-1", session: OAuthMockProtocol.session())
+        #expect(models.map(\.id) == ["claude-haiku-5-5", "claude-opus-5-5"])
         let request = try #require(OAuthMockProtocol.requests["api.anthropic.com"]?.last)
         #expect(request.value(forHTTPHeaderField: "x-api-key") == "sk-ant-1")
         #expect(request.value(forHTTPHeaderField: "anthropic-version") == AnthropicMessages.apiVersion)

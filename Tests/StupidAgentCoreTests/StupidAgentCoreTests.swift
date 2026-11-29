@@ -68,10 +68,10 @@ import Testing
     }
 
     @Test func settingsRequireWhatTheProviderNeeds() {
-        var settings = ModelSettings(preset: .openRouter, modelId: "openai/gpt-4o-mini")
+        var settings = ModelSettings(modelId: "openai/gpt-4o-mini")
         #expect(!settings.isComplete(hasCredential: false))
         #expect(settings.isComplete(hasCredential: true))
-        settings = ModelSettings(account: .custom, preset: .ollama, modelId: "llama3.2")
+        settings = ModelSettings.onServer(.ollama, modelId: "llama3.2")
         #expect(settings.isComplete(hasCredential: false))
         #expect(settings.model.baseURL == "http://localhost:11434/v1")
         settings = ModelSettings(account: .chatGPT, modelId: "gpt")
@@ -81,34 +81,71 @@ import Testing
         #expect(settings.requestHeaders == nil)
     }
 
-    @Test func switchingAccountsKeepsEachAccountsModel() {
-        var settings = ModelSettings(account: .custom, preset: .groq, modelId: "llama")
-        settings.switchAccount(to: .chatGPT)
+    @Test func choosingAModelSwitchesItsAccount() {
+        var settings = ModelSettings.onServer(.groq, modelId: "llama")
+        settings.assistantModelId = "fast"
+        settings.select(ModelChoice(account: .chatGPT, modelId: "gpt-a", reasoning: true, acceptsImages: true))
+        #expect(settings.account == .chatGPT)
+        #expect(settings.reasoning && settings.acceptsImages)
+        // The fast model was set for the account it left.
+        #expect(settings.assistantModelId == "")
+        #expect(settings.menuModels.map(\.modelId) == ["gpt-a", "llama"])
+        let llama = settings.menuModels[1]
+        settings.select(llama)
+        #expect(settings.account == llama.account)
+        #expect(settings.currentServer?.preset == .groq)
+        #expect(!settings.reasoning)
+        // Removing an account forgets its models and the chosen model on it.
+        settings.remove(account: llama.account)
+        #expect(settings.servers.isEmpty)
         #expect(settings.modelId == "")
-        #expect(settings.reasoning)
-        settings.select(modelId: "gpt-a")
-        settings.switchAccount(to: .custom)
-        #expect(settings.modelId == "llama")
-        #expect(settings.preset == .groq)
-        settings.switchAccount(to: .chatGPT)
-        #expect(settings.modelId == "gpt-a")
-        // Settings saved before accounts existed are the custom account.
+        #expect(settings.menuModels.map(\.modelId) == ["gpt-a"])
+    }
+
+    @Test func decodesSettingsFromBeforeAccountsWereAList() throws {
+        // Before accounts existed: a custom server and key.
         let legacy = #"{"preset":"groq","baseURL":"https://api.groq.com/openai/v1","modelId":"llama"}"#
-        let decoded = try? JSONDecoder().decode(ModelSettings.self, from: Data(legacy.utf8))
-        #expect(decoded?.account == .custom)
+        let decoded = try JSONDecoder().decode(ModelSettings.self, from: Data(legacy.utf8))
+        #expect(decoded.account == .server(ModelAccount.legacyServerId))
+        #expect(decoded.currentServer?.preset == .groq)
+        #expect(decoded.isComplete(hasCredential: true))
+        // One account in use, the others' models kept aside.
+        let accounts = #"{"account":"chatGPT","preset":"groq","baseURL":"https://api.groq.com/openai/v1","modelId":"gpt-a","reasoning":true,"acceptsImages":true,"recentModelIds":["gpt-a","gpt-b"],"otherAccountModels":{"custom":{"modelId":"llama","recentModelIds":["llama"],"reasoning":false,"acceptsImages":false}}}"#
+        let settings = try JSONDecoder().decode(ModelSettings.self, from: Data(accounts.utf8))
+        #expect(settings.account == .chatGPT)
+        #expect(settings.servers.map(\.id) == [ModelAccount.legacyServerId])
+        #expect(settings.recentModels.map(\.modelId) == ["gpt-a", "gpt-b", "llama"])
+        #expect(settings.recentModels[0].reasoning && !settings.recentModels[1].reasoning)
+        #expect(settings.recentModels[2].account == .server(ModelAccount.legacyServerId))
+        // As the app really saved it: the account-keyed dictionary as a flat array of keys and values.
+        let saved = #"{"account":"openRouter","preset":"groq","baseURL":"https://api.groq.com/openai/v1","modelId":"x","recentModelIds":["x"],"otherAccountModels":["custom",{"modelId":"llama","recentModelIds":["llama"],"reasoning":false,"acceptsImages":true}]}"#
+        let real = try JSONDecoder().decode(ModelSettings.self, from: Data(saved.utf8))
+        #expect(real.servers.first?.preset == .groq)
+        #expect(real.recentModels.map(\.modelId) == ["x", "llama"])
+        #expect(real.recentModels[1].acceptsImages)
+        // Without a custom account, no server is made up from the default preset.
+        let signedIn = #"{"account":"openRouter","preset":"openRouter","baseURL":"https://openrouter.ai/api/v1","modelId":"x"}"#
+        #expect(try JSONDecoder().decode(ModelSettings.self, from: Data(signedIn.utf8)).servers.isEmpty)
+        // And back.
+        let again = try JSONDecoder().decode(ModelSettings.self, from: JSONEncoder().encode(settings))
+        #expect(again == settings)
     }
 
     @Test func remembersRecentModels() throws {
-        var settings = ModelSettings(preset: .openRouter, modelId: "openrouter/free")
-        #expect(settings.menuModelIds == ["openrouter/free"])
-        settings.select(modelId: "openai/gpt-4o-mini")
+        var settings = ModelSettings(modelId: "openrouter/free")
+        #expect(settings.menuModels.map(\.modelId) == ["openrouter/free"])
+        settings.select(ModelChoice(account: .openRouter, modelId: "openai/gpt-4o-mini", reasoning: false, acceptsImages: true))
         // The model it switched from stays in the menu.
-        #expect(settings.recentModelIds == ["openai/gpt-4o-mini", "openrouter/free"])
-        settings.select(modelId: "openrouter/free")
+        #expect(settings.recentModels.map(\.modelId) == ["openai/gpt-4o-mini", "openrouter/free"])
+        settings.select(settings.recentModels[1])
         #expect(settings.modelId == "openrouter/free")
-        #expect(settings.recentModelIds == ["openrouter/free", "openai/gpt-4o-mini"])
-        for index in 0 ..< 10 { settings.select(modelId: "m\(index)") }
-        #expect(settings.recentModelIds.count == ModelSettings.recentLimit)
+        #expect(settings.recentModels.map(\.modelId) == ["openrouter/free", "openai/gpt-4o-mini"])
+        // Detected again later, the abilities change wherever the model is kept.
+        settings.update(capabilitiesOf: ModelChoice(account: .openRouter, modelId: "openrouter/free", reasoning: true, acceptsImages: false))
+        #expect(settings.reasoning)
+        #expect(settings.recentModels[0].reasoning)
+        for index in 0 ..< 10 { settings.select(ModelChoice(account: .openRouter, modelId: "m\(index)", reasoning: false, acceptsImages: false)) }
+        #expect(settings.recentModels.count == ModelSettings.recentLimit)
         #expect(shortModelName("openai/gpt-4o-mini") == "gpt-4o-mini")
         #expect(shortModelName("llama3.2") == "llama3.2")
     }
@@ -117,8 +154,30 @@ import Testing
         let saved = #"{"preset":"openRouter","baseURL":"https://openrouter.ai/api/v1","modelId":"openrouter/free","reasoning":false,"thinkingLevel":"medium","acceptsImages":false,"confirmFileChanges":true}"#
         let settings = try JSONDecoder().decode(ModelSettings.self, from: Data(saved.utf8))
         #expect(settings.modelId == "openrouter/free")
-        #expect(settings.recentModelIds.isEmpty)
+        #expect(settings.recentModels.isEmpty)
         #expect(settings.webSearchProvider == .exa)
+    }
+
+    @Test func detectsWhatAModelSupports() throws {
+        let openRouter = try JSONValue.parse(#"{"id":"a/vl","architecture":{"input_modalities":["text","image"]},"supported_parameters":["tools","reasoning"]}"#)
+        let listed = try #require(ListedModel(item: openRouter, slugs: false))
+        #expect(listed.reasoning == true && listed.acceptsImages == true)
+        let anthropic = try JSONValue.parse(#"{"id":"claude","capabilities":{"image_input":{"supported":true},"thinking":{"supported":false}}}"#)
+        let claude = try #require(ListedModel(item: anthropic, slugs: false))
+        #expect(claude.reasoning == false && claude.acceptsImages == true)
+        let codex = try JSONValue.parse(#"{"slug":"gpt-x","supported_reasoning_levels":[{"effort":"low"}],"input_modalities":["text"]}"#)
+        let gpt = try #require(ListedModel(item: codex, slugs: true))
+        #expect(gpt.id == "gpt-x" && gpt.reasoning == true && gpt.acceptsImages == false)
+
+        // A plain list says nothing: the catalog fills in, by provider, then by id or short name anywhere.
+        let catalog = try ModelCatalog(modelsDevJSON: Data(#"{"openai":{"models":{"gpt-4o":{"reasoning":false,"modalities":{"input":["text","image"]}}}},"groq":{"models":{"qwen3":{"reasoning":true}}}}"#.utf8))
+        let plain = ListedModel(id: "gpt-4o")
+        let choice = plain.choice(on: .chatGPT, catalog: catalog.entry(provider: "openai", modelId: "gpt-4o"))
+        #expect(!choice.reasoning && choice.acceptsImages)
+        #expect(catalog.entry(provider: nil, modelId: "lab/qwen3")?.reasoning == true)
+        // Nobody describes it: neither thinking nor images.
+        let unknown = ListedModel(id: "mystery").choice(on: .openRouter, catalog: catalog.entry(provider: nil, modelId: "mystery"))
+        #expect(!unknown.reasoning && !unknown.acceptsImages)
     }
 
     @Test func cleansGeneratedTitles() {
@@ -202,7 +261,7 @@ private actor Counter {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let workspace = Workspace(root: root)
         let store = ConversationStore(directory: root.appendingPathComponent(".conversations"))
-        let settings = ModelSettings(account: .custom, preset: .custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm)
+        let settings = ModelSettings.onServer(.custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm)
         let session = AgentSession(conversation: Conversation(), settings: settings, workspace: workspace, store: store, streamFunction: scriptedStream(path: "out.txt"))
         return (session, workspace, store)
     }
@@ -461,19 +520,19 @@ private func makeDatabase(in directory: URL) throws -> URL {
     }
 
     @Test func picksAFastModelForTheKeyboard() {
-        var settings = ModelSettings(preset: .openRouter, modelId: "anthropic/claude-opus")
+        var settings = ModelSettings(modelId: "anthropic/claude-opus")
         #expect(settings.resolvedAssistantModelId == KeyboardAssistant.defaultOpenRouterModel)
         settings.assistantModelId = " deepseek/deepseek-v4.1-flash "
         #expect(settings.assistantModel.id == "deepseek/deepseek-v4.1-flash")
         // Marked as reasoning so swift pi asks OpenRouter for no reasoning; elsewhere nothing is sent.
         #expect(settings.assistantModel.reasoning)
-        #expect(!ModelSettings(account: .custom, preset: .groq, modelId: "llama").assistantModel.reasoning)
-        #expect(ModelSettings(account: .custom, preset: .ollama, modelId: "llama").resolvedAssistantModelId == "llama")
-        #expect(ModelSettings(account: .custom, preset: .custom, modelId: "m").requestHeaders == nil)
+        #expect(!ModelSettings.onServer(.groq, modelId: "llama").assistantModel.reasoning)
+        #expect(ModelSettings.onServer(.ollama, modelId: "llama").resolvedAssistantModelId == "llama")
+        #expect(ModelSettings.onServer(.custom, modelId: "m").requestHeaders == nil)
     }
 
     @Test func asksOpenRouterForNoReasoning() {
-        let model = ModelSettings(preset: .openRouter, modelId: "x").assistantModel
+        let model = ModelSettings(modelId: "x").assistantModel
         let context = TranscriptContext(normalizing: Context(systemPrompt: "s", messages: [.user(UserMessage(text: "hi"))]))
         #expect(OpenAICompletions.requestBody(model: model, context: context, options: StreamOptions())["reasoning"] == ["effort": "none"])
     }
@@ -484,7 +543,7 @@ private func makeDatabase(in directory: URL) throws -> URL {
         let reply = try await KeyboardAssistant.run(
             request: "remind me to call mom tomorrow at 6 and reply on my way",
             fieldText: "Where are you?",
-            model: ModelSettings(account: .custom, preset: .custom, baseURL: "https://example.test/v1", modelId: "m").assistantModel,
+            model: ModelSettings.onServer(.custom, baseURL: "https://example.test/v1", modelId: "m").assistantModel,
             options: StreamOptions(),
             actions: actions,
             now: now,
@@ -512,13 +571,13 @@ private func makeDatabase(in directory: URL) throws -> URL {
         let legacy = try #require(UserDefaults(suiteName: "legacy-\(UUID().uuidString)"))
         let shared = try #require(UserDefaults(suiteName: "shared-\(UUID().uuidString)"))
         let service = "test-\(UUID().uuidString)"
-        try SettingsStore(defaults: legacy, keychain: Keychain(service: service)).save(ModelSettings(account: .custom, preset: .groq, modelId: "llama"))
+        try SettingsStore(defaults: legacy, keychain: Keychain(service: service)).save(ModelSettings.onServer(.groq, modelId: "llama"))
         let store = SettingsStore(defaults: shared, keychain: Keychain(service: service, accessGroup: "group.test"))
         try store.migrate(from: legacy, legacyKeychain: Keychain(service: service))
         #expect(store.load().modelId == "llama")
         #expect(legacy.data(forKey: "modelSettings") == nil)
         // Settings already in the shared store are kept.
-        try SettingsStore(defaults: legacy, keychain: Keychain(service: service)).save(ModelSettings(account: .custom, preset: .groq, modelId: "other"))
+        try SettingsStore(defaults: legacy, keychain: Keychain(service: service)).save(ModelSettings.onServer(.groq, modelId: "other"))
         try store.migrate(from: legacy, legacyKeychain: Keychain(service: service))
         #expect(store.load().modelId == "llama")
     }
@@ -590,5 +649,19 @@ private func assistantStream() -> StreamFunction {
         let rang = AlarmHandoff.Alarm(id: UUID(), date: now.addingTimeInterval(-60), title: "Rang")
         try handoff.setAlarms([later, rang, sooner])
         #expect(try handoff.alarms(now: now) == [sooner, later])
+    }
+}
+
+extension ModelSettings {
+    /// Settings with one server, its model chosen.
+    static func onServer(
+        _ preset: ProviderPreset, baseURL: String? = nil, modelId: String,
+        confirmFileChanges: Bool = true, confirmScriptRuns: Bool = false, saveMemories: Bool = true
+    ) -> ModelSettings {
+        let server = ServerAccount(preset: preset, baseURL: baseURL)
+        return ModelSettings(
+            account: server.account, servers: [server], modelId: modelId,
+            confirmFileChanges: confirmFileChanges, confirmScriptRuns: confirmScriptRuns, saveMemories: saveMemories
+        )
     }
 }

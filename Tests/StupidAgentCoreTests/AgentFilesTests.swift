@@ -190,7 +190,7 @@ fileprivate final class TurnScript: @unchecked Sendable {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let workspace = Workspace(root: root)
         let store = ConversationStore(directory: root.appendingPathComponent(".conversations"))
-        let settings = ModelSettings(account: .custom, preset: .custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm, confirmScriptRuns: confirmScripts, saveMemories: saveMemories)
+        let settings = ModelSettings.onServer(.custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm, confirmScriptRuns: confirmScripts, saveMemories: saveMemories)
         let session = AgentSession(
             conversation: Conversation(), settings: settings, workspace: workspace, store: store,
             scriptRuntime: runtime, streamFunction: script.stream)
@@ -377,7 +377,7 @@ fileprivate final class TurnScript: @unchecked Sendable {
             stream.end()
             return stream
         }
-        let settings = ModelSettings(preset: .openRouter, modelId: "big/model")
+        let settings = ModelSettings(modelId: "big/model")
         let title = await TitleGenerator.generate(firstMessage: "hey", model: settings.assistantModel, options: StreamOptions(), streamFunction: stream)
         #expect(title == "Greeting")
         #expect(captured.model?.id == KeyboardAssistant.defaultOpenRouterModel)

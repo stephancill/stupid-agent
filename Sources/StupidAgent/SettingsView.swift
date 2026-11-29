@@ -6,62 +6,47 @@ import StupidAgentCore
 import OSLog
 import SwiftUI
 
-private let signInLog = Logger(subsystem: "net.stupidtech.StupidAgent", category: "signin")
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var settings = ModelSettings()
-    @State private var apiKey = ""
-    @State private var availableModels: [String] = []
-    @State private var loadingModels = false
-    @State private var modelListError: String?
+    @State private var fastModel = ""
     @State private var saveError: String?
-    /// The form loads the saved settings once; `onAppear` runs again when the model picker pops back.
-    @State private var loaded = false
-    @State private var signingIn = false
-    @State private var signInError: String?
-    @State private var confirmSignOut = false
+    @State private var addingAccount = false
     @State private var confirmDeleteModel = false
     @State private var confirmClearBrowser = false
     @State private var browserCleared = false
-    /// The text field being edited. Changes save as they're made, except typing, which saves when the field is left,
-    /// so a half-typed URL or key never reaches the conversations.
-    @FocusState private var editing: TextSetting?
-
-    private enum TextSetting: Hashable {
-        case baseURL, apiKey, modelId, fastModel
-    }
+    /// The fast model saves when its field is left, so a half-typed id never reaches the Action Button.
+    @FocusState private var editingFastModel: Bool
 
     var body: some View {
         NavigationStack {
             Form {
-                accountSection
-                modelSection
+                accountsSection
                 onDeviceSection
 
                 Section {
-                    Toggle("Ask Before Changing Files", isOn: $settings.confirmFileChanges)
-                    Toggle("Ask Before Running Code", isOn: $settings.confirmScriptRuns)
-                    Toggle("Save Memories", isOn: $settings.saveMemories)
+                    Toggle("Ask Before Changing Files", isOn: setting(\.confirmFileChanges))
+                    Toggle("Ask Before Running Code", isOn: setting(\.confirmScriptRuns))
+                    Toggle("Save Memories", isOn: setting(\.saveMemories))
                     NavigationLink("Memory") { MemoryView() }
                     NavigationLink("Views") { ViewsListView() }
-                    Toggle("Access Other Apps", isOn: $settings.allowOtherApps)
+                    Toggle("Access Other Apps", isOn: setting(\.allowOtherApps))
                 } header: {
                     Text("Workspace")
                 } footer: {
                     Text("The agent works in this app's folder, which you can open in the Files app under On My iPhone → stupid agent. Code it runs on your iPhone can use anything the app can, including data you've allowed it to access.")
-                    if settings.allowOtherApps {
+                    if model.settings.allowOtherApps {
                         Text("The agent can also read and write files in other apps' containers. Requires iOS 26 or later on a real device.")
                     }
                 }
 
-                if settings.allowOtherApps, model.containerIndex.isAvailable {
+                if model.settings.allowOtherApps, model.containerIndex.isAvailable {
                     appIndexSection
                 }
 
                 Section {
-                    Picker("Web Search", selection: $settings.webSearchProvider) {
+                    Picker("Web Search", selection: setting(\.webSearchProvider)) {
                         ForEach(WebSearchProvider.allCases, id: \.self) { provider in
                             Text(provider.name).tag(provider)
                         }
@@ -73,10 +58,10 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    TextField("Fast Model", text: $settings.assistantModelId, prompt: Text(assistantModelPlaceholder))
+                    TextField("Fast Model", text: $fastModel, prompt: Text(assistantModelPlaceholder))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .focused($editing, equals: .fastModel)
+                        .focused($editingFastModel)
                         .submitLabel(.done)
                     if Features.keyboard {
                         NavigationLink("Set Up Keyboard") { KeyboardSetupView() }
@@ -85,9 +70,9 @@ struct SettingsView: View {
                     Text(Features.keyboard ? "Keyboard" : "Fast Model")
                 } footer: {
                     if Features.keyboard {
-                        Text("Ask for reminders, events, alarms, timers and writing from the stupid agent keyboard in any app. It uses this account with a fast model, which also names conversations; leave it empty for \(assistantModelPlaceholder).")
+                        Text("Ask for reminders, events, alarms, timers and writing from the stupid agent keyboard in any app. It uses the chat model's account (\(currentAccountName)) with a fast model, which also names conversations; leave it empty for \(assistantModelPlaceholder).")
                     } else {
-                        Text("The Action Button and conversation titles use this account with a fast model; leave it empty for \(assistantModelPlaceholder).")
+                        Text("The Action Button and conversation titles use the chat model's account (\(currentAccountName)) with a fast model; leave it empty for \(assistantModelPlaceholder).")
                     }
                 }
 
@@ -124,28 +109,25 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        editing = nil
-                        save()
+                        saveFastModel()
                         dismiss()
                     }
                 }
             }
-            .onAppear {
-                guard !loaded else { return }
-                settings = model.settings
-                apiKey = model.apiKey ?? ""
-                loaded = true
-                if signedIn { loadModels() }
-            }
-            // Toggles and pickers save at once; typing saves when the field is left.
-            .onChange(of: settings) {
-                if editing == nil { save() }
-            }
-            .onChange(of: editing) { _, field in
-                if field == nil { save() }
+            .onAppear { fastModel = model.settings.assistantModelId }
+            // Toggles and pickers save at once; the fast model when its field is left.
+            .onChange(of: editingFastModel) { _, editing in
+                if !editing { saveFastModel() }
             }
             // Swiping the sheet away doesn't leave the field first.
-            .onDisappear { save() }
+            .onDisappear { saveFastModel() }
+            // A new account may also have changed the fast model's account.
+            .onChange(of: model.settings.assistantModelId) { _, id in
+                if !editingFastModel { fastModel = id }
+            }
+            .sheet(isPresented: $addingAccount) {
+                AddAccountView()
+            }
             .alert("Delete the On-Device Model?", isPresented: $confirmDeleteModel) {
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) { model.onDeviceModel.delete() }
@@ -162,14 +144,6 @@ struct SettingsView: View {
                 }
             } message: {
                 Text("The browser forgets its cookies, storage and history, and is signed out of every site.")
-            }
-            .alert("Sign Out of \(settings.account.name)?", isPresented: $confirmSignOut) {
-                Button("Cancel", role: .cancel) {}
-                Button("Sign Out", role: .destructive) { signOut() }
-            } message: {
-                Text(settings.account == .chatGPT
-                    ? "stupid agent stops using your ChatGPT plan on this iPhone\(Features.keyboard ? ", including in the keyboard" : "")."
-                    : "stupid agent forgets its OpenRouter key on this iPhone. Delete the key at openrouter.ai/settings/keys to revoke it.")
             }
         }
     }
@@ -202,7 +176,7 @@ struct SettingsView: View {
                 Text(message).foregroundStyle(.red)
                 Button("Download (\(store.totalSize))") { store.download() }
             }
-            Picker("Use", selection: $settings.onDeviceModelUse) {
+            Picker("Use", selection: setting(\.onDeviceModelUse)) {
                 ForEach(OnDeviceModelUse.allCases, id: \.self) { use in
                     Text(use.title).tag(use)
                 }
@@ -262,232 +236,52 @@ struct SettingsView: View {
 
     /// The fast model used when its field is empty.
     private var assistantModelPlaceholder: String {
-        var defaults = settings
+        var defaults = model.settings
         defaults.assistantModelId = ""
         let id = defaults.resolvedAssistantModelId
         return id.isEmpty ? "the chat model" : id
     }
 
-    // MARK: Account
+    private var currentAccountName: String {
+        model.settings.name(of: model.settings.account)
+    }
 
-    @ViewBuilder private var accountSection: some View {
+    // MARK: Accounts
+
+    @ViewBuilder private var accountsSection: some View {
         Section {
-            Picker("Provider", selection: Binding(get: { settings.account }, set: chooseAccount)) {
-                ForEach(ModelAccount.allCases) { account in
-                    Text(account.name).tag(account)
+            ForEach(model.accounts) { account in
+                NavigationLink {
+                    AccountDetailView(account: account)
+                } label: {
+                    AccountRow(account: account)
                 }
             }
-            switch settings.account {
-            case .chatGPT, .openRouter:
-                if signedIn {
-                    LabeledContent("Signed In", value: settings.account == .chatGPT ? model.chatGPTEmail ?? "ChatGPT" : "OpenRouter")
-                    Button("Sign Out", role: .destructive) { confirmSignOut = true }
-                } else {
-                    Button(signingIn ? "Signing In…" : settings.account == .chatGPT ? "Continue with ChatGPT" : "Sign In with OpenRouter") { signIn() }
-                        .disabled(signingIn)
-                }
-            case .custom:
-                Picker("Server", selection: Binding(get: { settings.preset }, set: choose)) {
-                    ForEach(ProviderPreset.allCases) { preset in
-                        Text(preset.name).tag(preset)
-                    }
-                }
-                TextField("Base URL", text: $settings.baseURL)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($editing, equals: .baseURL)
-                    .submitLabel(.done)
-                SecureField(settings.preset.needsAPIKey ? "API Key" : "API Key (optional)", text: $apiKey)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($editing, equals: .apiKey)
-                    .submitLabel(.done)
-            }
-            if let signInError {
-                Text(signInError).foregroundStyle(.red)
-            }
-            if let missing = missingForAccount {
-                Text(missing).foregroundStyle(.secondary)
-            }
+            Button("Add Account") { addingAccount = true }
         } header: {
-            Text("Account")
+            Text("Accounts")
         } footer: {
-            switch settings.account {
-            case .chatGPT:
-                Text("Uses your ChatGPT plan's usage. Sign in with the ChatGPT account you pay for; no API key needed.")
-            case .openRouter:
-                Text("Uses your OpenRouter credits, with hundreds of models from every major lab. Signing in creates a key for stupid agent on your account.")
-            case .custom:
-                if settings.preset == .ollama || settings.preset == .lmStudio {
-                    Text("On a phone, replace localhost with your computer's address on the local network.")
-                } else if settings.preset == .anthropic {
-                    Text("Claude through the Anthropic API, with a key from platform.claude.com. The key is stored in the Keychain on this device.")
-                } else {
-                    Text("Any server that speaks the OpenAI Chat Completions API. The key is stored in the Keychain on this device.")
-                }
-            }
+            Text("Choose the model from any account with the brain button in a chat.")
         }
     }
 
-    @ViewBuilder private var modelSection: some View {
-        Section {
-            if settings.account == .custom {
-                TextField("Model ID", text: $settings.modelId)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($editing, equals: .modelId)
-                    .submitLabel(.done)
-            }
-            if !availableModels.isEmpty {
-                Picker("Model", selection: $settings.modelId) {
-                    // A model chosen before but no longer listed stays visible.
-                    if !settings.modelId.isEmpty, !availableModels.contains(settings.modelId) {
-                        Text(settings.modelId).tag(settings.modelId)
-                    }
-                    ForEach(availableModels, id: \.self) { id in
-                        Text(id).tag(id)
-                    }
-                }
-                .pickerStyle(.navigationLink)
-            } else if loadingModels {
-                LabeledContent("Model") { ProgressView() }
-            } else if settings.account != .custom, !settings.modelId.isEmpty {
-                LabeledContent("Model", value: settings.modelId)
-            }
-            if settings.account == .custom || modelListError != nil {
-                Button(loadingModels ? "Loading Models…" : "Load Models") { loadModels() }
-                    .disabled(loadingModels || !canListModels)
-            }
-            Toggle("Reasoning Model", isOn: $settings.reasoning)
-            if settings.reasoning {
-                Picker("Thinking", selection: $settings.thinkingLevel) {
-                    ForEach(ThinkingLevel.allCases.filter { $0 != .off }, id: \.self) { level in
-                        Text(level.rawValue.capitalized).tag(level)
-                    }
-                }
-            }
-            Toggle("Accepts Images", isOn: $settings.acceptsImages)
-        } header: {
-            Text("Model")
-        } footer: {
-            if let modelListError {
-                Text(modelListError).foregroundStyle(.red)
-            } else if settings.account != .custom, !signedIn {
-                Text("Sign in to choose a model.")
-            }
-        }
-    }
-
-    /// What the account still needs before conversations can use it, if anything. Saving isn't blocked: the chat
-    /// list asks to set up a model while nothing can send.
-    private var missingForAccount: String? {
-        guard !settings.usesOnDeviceModel else { return nil }
-        let noModel = settings.modelId.trimmingCharacters(in: .whitespaces).isEmpty
-        switch settings.account {
-        case .chatGPT, .openRouter:
-            // Signed out, the sign-in button says what's needed.
-            return signedIn && noModel ? "Choose a model below." : nil
-        case .custom:
-            if URL(string: settings.resolvedBaseURL)?.scheme?.hasPrefix("http") != true { return "Needs the server's URL." }
-            if settings.preset.needsAPIKey, apiKey.isEmpty { return "Needs an API key." }
-            return noModel ? "Needs a model ID." : nil
-        }
-    }
-
-    /// Whether the account in the form can send requests.
-    private var signedIn: Bool {
-        model.hasCredential(for: settings.account)
-    }
-
-    private var canListModels: Bool {
-        settings.account == .custom ? !settings.baseURL.isEmpty : signedIn
-    }
-
-    private func chooseAccount(_ account: ModelAccount) {
-        guard account != settings.account else { return }
-        settings.switchAccount(to: account)
-        // OpenRouter routes to a suitable model until the user picks one.
-        if account == .openRouter, settings.modelId.isEmpty { settings.modelId = "openrouter/auto" }
-        availableModels = []
-        modelListError = nil
-        signInError = nil
-        if signedIn { loadModels() }
-    }
-
-    private func signIn() {
-        signingIn = true
-        signInError = nil
-        let account = settings.account
-        Task {
-            defer { signingIn = false }
+    /// A setting that saves as it changes, starting from what's saved now so it never undoes a change made elsewhere.
+    private func setting<Value>(_ keyPath: WritableKeyPath<ModelSettings, Value>) -> Binding<Value> {
+        Binding(get: { model.settings[keyPath: keyPath] }, set: { value in
             do {
-                switch account {
-                case .chatGPT: try await model.signInWithChatGPT()
-                case .openRouter: try await model.signInWithOpenRouter()
-                case .custom: return
-                }
-                loadModels()
-            } catch is CancellationError {
-                // The user closed the sign-in page.
-                signInLog.info("sign-in cancelled")
+                try model.update { $0[keyPath: keyPath] = value }
+                saveError = nil
             } catch {
-                signInLog.error("sign-in failed: \(error.localizedDescription, privacy: .public)")
-                signInError = error.localizedDescription
+                saveError = "Couldn't save: \(error.localizedDescription)"
             }
-        }
+        })
     }
 
-    private func signOut() {
-        let account = settings.account
-        Task {
-            do {
-                try await model.signOut(of: account)
-                availableModels = []
-            } catch {
-                signInError = "Couldn't sign out: \(error.localizedDescription)"
-            }
-        }
-    }
-
-    /// A picked provider brings its base URL; loading saved settings doesn't go through here.
-    private func choose(_ preset: ProviderPreset) {
-        guard preset != settings.preset else { return }
-        settings.preset = preset
-        settings.baseURL = preset.baseURL
-        availableModels = []
-    }
-
-    private func loadModels() {
-        loadingModels = true
-        modelListError = nil
-        let settings = settings
-        let key = apiKey
-        Task {
-            do {
-                availableModels = try await model.modelIds(for: settings, customKey: key)
-                if availableModels.isEmpty {
-                    modelListError = "The server listed no models."
-                } else if settings.account == .chatGPT, self.settings.account == .chatGPT, self.settings.modelId.isEmpty, let first = availableModels.first {
-                    // ChatGPT lists only the plan's few models; start on one so there's nothing to fill in.
-                    self.settings.modelId = first
-                }
-            } catch {
-                modelListError = "Couldn't load models: \(error.localizedDescription)"
-            }
-            loadingModels = false
-        }
-    }
-
-    /// Writes the form to the store and the open conversations; unchanged settings aren't written again.
-    private func save() {
-        guard loaded else { return }
-        let key = apiKey.isEmpty ? nil : apiKey
-        var current = model.settings
-        current.rememberModel()
-        guard settings != current || key != model.apiKey else { return }
+    private func saveFastModel() {
+        let id = fastModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id != model.settings.assistantModelId else { return }
         do {
-            try model.save(settings: settings, apiKey: key)
+            try model.update { $0.assistantModelId = id }
             saveError = nil
         } catch {
             saveError = "Couldn't save: \(error.localizedDescription)"

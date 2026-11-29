@@ -19,9 +19,11 @@ Sources/
   StupidAgent/            # SwiftUI screens (iOS only)
     StupidAgent.swift     # @main and AppModel: settings, workspace, sessions, conversation list
     ConversationsView.swift
-    AgentChatView.swift   # Chat screen: stupid chatkit's chat, Stop, the file-change alert
+    AgentChatView.swift   # Chat screen: stupid chatkit's chat, the model menu (top right), Stop, the file-change alert
     AgentChatAdapter.swift # ChatAdapter: session entries → chat kit messages, sends through the session
-    SettingsView.swift    # Account (ChatGPT, OpenRouter, custom server), model and workspace settings
+    SettingsView.swift    # Accounts, on-device model, workspace, tools and the other settings
+    AccountsView.swift    # Account rows, Add Account (sign in or a server and key), an account's settings
+    ModelPickerView.swift # Choose Model…: every account's models, with what each supports
     BrowserSignIn.swift   # Loopback callback server and web sign-in sheet for ChatGPT and OpenRouter
     KeyboardSetupView.swift # Keyboard assistant permissions and setup steps
     AlarmScheduler.swift  # Runs the keyboard's alarm requests with AlarmKit (stupidagent://alarms)
@@ -41,7 +43,8 @@ Sources/
   StupidAgentLocalModel/  # iOS only, app only: LlamaRunner (llama.cpp) and the on-device stream function; empty on macOS
   NativeScriptShim/       # Objective-C shim exposing NativeScript's header to Swift (no module map upstream)
   StupidAgentCore/        # No UI; tested with `swift test` on macOS
-    ModelSettings.swift   # Accounts, provider presets, ModelSettings, SettingsStore (shared with the keyboard), Credentials, model listing
+    ModelSettings.swift   # Accounts, provider presets, ModelSettings, SettingsStore (shared with the keyboard), Credentials
+    ModelCapabilities.swift # Model lists, what a model supports (from the list or models.dev's catalog)
     OAuth.swift           # PKCE, Sign in with ChatGPT and OpenRouter OAuth
     KeyboardAssistant.swift # The keyboard assistant's prompt, tools and run; LocalTime
     DeviceActions.swift   # AssistantActions with EventKit; alarms and typing supplied by the keyboard or the app

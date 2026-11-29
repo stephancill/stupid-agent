@@ -3,37 +3,45 @@
 import StupidAgentCore
 import SwiftUI
 
-/// Every model the server lists, searchable, for the composer's "Choose Model…". A typed id the list doesn't have
-/// can be used as is.
+/// Every model each account lists, searchable, for the model menu's "Choose Model…". Thinking and images follow what
+/// the chosen model supports. A typed id no list has can be used on any account.
 struct ModelPickerView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @State private var models: [String] = []
+    @State private var models: [ModelAccount: [ListedModel]] = [:]
+    @State private var loadErrors: [ModelAccount: String] = [:]
+    @State private var catalog: ModelCatalog?
     @State private var query = ""
     @State private var loading = true
-    @State private var loadError: String?
+    @State private var selecting: String?
     @State private var selectError: String?
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var matches: [String] {
-        guard !trimmedQuery.isEmpty else { return models }
-        return models.filter { $0.localizedCaseInsensitiveContains(trimmedQuery) }
+    private func matches(on account: ModelAccount) -> [ListedModel] {
+        let listed = models[account] ?? []
+        guard !trimmedQuery.isEmpty else { return listed }
+        return listed.filter { $0.id.localizedCaseInsensitiveContains(trimmedQuery) }
+    }
+
+    /// The usable accounts, the chosen model's first.
+    private var accounts: [ModelAccount] {
+        let usable = app.accounts.filter(app.isUsable)
+        return usable.filter { $0 == app.settings.account } + usable.filter { $0 != app.settings.account }
     }
 
     var body: some View {
         NavigationStack {
             List {
-                if !trimmedQuery.isEmpty, !models.contains(trimmedQuery) {
+                if !trimmedQuery.isEmpty, !accounts.contains(where: { models[$0]?.contains { $0.id == trimmedQuery } == true }) {
                     Section {
-                        Button("Use \u{201C}\(trimmedQuery)\u{201D}") { select(trimmedQuery) }
-                    }
-                }
-                if let loadError {
-                    Section {
-                        Text(loadError).foregroundStyle(.red)
+                        ForEach(accounts) { account in
+                            Button(accounts.count == 1 ? "Use \u{201C}\(trimmedQuery)\u{201D}" : "Use \u{201C}\(trimmedQuery)\u{201D} on \(app.settings.name(of: account))") {
+                                select(ListedModel(id: trimmedQuery), on: account)
+                            }
+                        }
                     }
                 }
                 if let selectError {
@@ -44,28 +52,18 @@ struct ModelPickerView: View {
                 if OnDevice.isSupported, trimmedQuery.isEmpty || OnDevice.model.name.localizedCaseInsensitiveContains(trimmedQuery) {
                     onDeviceSection
                 }
-                Section {
-                    ForEach(matches, id: \.self) { id in
-                        Button {
-                            select(id)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    // Explicit colors: inside a button label, `.primary` takes the tint.
-                                    Text(shortModelName(id))
-                                        .foregroundStyle(Color.primary)
-                                    if shortModelName(id) != id {
-                                        Text(id)
-                                            .font(.footnote)
-                                            .foregroundStyle(Color.secondary)
-                                    }
-                                }
-                                Spacer()
-                                if id == app.settings.modelId {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(.tint)
-                                }
+                ForEach(accounts) { account in
+                    let listed = matches(on: account)
+                    if !listed.isEmpty || loadErrors[account] != nil {
+                        Section {
+                            if let error = loadErrors[account] {
+                                Text(error).foregroundStyle(.red)
                             }
+                            ForEach(listed, id: \.id) { model in
+                                row(model, on: account)
+                            }
+                        } header: {
+                            Text(app.settings.name(of: account))
                         }
                     }
                 }
@@ -73,8 +71,10 @@ struct ModelPickerView: View {
             .overlay {
                 if loading {
                     ProgressView()
-                } else if matches.isEmpty, trimmedQuery.isEmpty, loadError == nil, app.isConfiguredOnline {
-                    ContentUnavailableView("No Models", systemImage: "cpu", description: Text("The server listed no models. Type a model ID to use it."))
+                } else if accounts.isEmpty, !OnDevice.isSupported {
+                    ContentUnavailableView("No Accounts", systemImage: "person.crop.circle.badge.plus", description: Text("Add an account in Settings to choose its models."))
+                } else if !trimmedQuery.isEmpty, accounts.isEmpty {
+                    ContentUnavailableView.search(text: trimmedQuery)
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search or Type a Model ID")
@@ -91,13 +91,54 @@ struct ModelPickerView: View {
         }
     }
 
+    private func row(_ model: ListedModel, on account: ModelAccount) -> some View {
+        let choice = model.choice(on: account, catalog: catalog?.entry(provider: ModelCatalog.provider(for: account, settings: app.settings), modelId: model.id))
+        let selected = !app.settings.usesOnDeviceModel && app.settings.account == account && app.settings.modelId == model.id
+        return Button {
+            select(model, on: account)
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    // Explicit colors: inside a button label, `.primary` takes the tint.
+                    Text(shortModelName(model.id))
+                        .foregroundStyle(Color.primary)
+                    if shortModelName(model.id) != model.id {
+                        Text(model.id)
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
+                    }
+                }
+                Spacer()
+                if selecting == model.id {
+                    ProgressView()
+                } else {
+                    // What the model supports, so it's clear before choosing.
+                    if choice.reasoning {
+                        Image(systemName: "brain").foregroundStyle(Color.secondary).accessibilityLabel("Thinks")
+                    }
+                    if choice.acceptsImages {
+                        Image(systemName: "photo").foregroundStyle(Color.secondary).accessibilityLabel("Sees images")
+                    }
+                    if selected {
+                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                    }
+                }
+            }
+        }
+        .disabled(selecting != nil)
+    }
+
     /// The downloaded model, offered whatever the On-Device Model setting says.
     private var onDeviceSection: some View {
         let ready = app.onDeviceModel.state == .ready
-        let id = OnDevice.model.modelId
         return Section {
             Button {
-                select(id)
+                do {
+                    try app.selectOnDeviceModel()
+                    dismiss()
+                } catch {
+                    selectError = "Couldn't switch models: \(error.localizedDescription)"
+                }
             } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -108,7 +149,7 @@ struct ModelPickerView: View {
                             .foregroundStyle(Color.secondary)
                     }
                     Spacer()
-                    if id == app.settings.modelId {
+                    if app.settings.usesOnDeviceModel {
                         Image(systemName: "checkmark")
                             .foregroundStyle(.tint)
                     }
@@ -120,27 +161,38 @@ struct ModelPickerView: View {
         }
     }
 
+    /// Lists every account's models at once; the catalog marks plain lists' models with what they support.
     private func load() async {
-        // Without an account there's no server to list; the on-device model is still offered.
-        guard app.isConfiguredOnline else {
-            loading = false
-            return
-        }
         loading = true
         defer { loading = false }
-        do {
-            models = try await app.modelIds(for: app.settings)
-        } catch {
-            loadError = "Couldn't load the server's models: \(error.localizedDescription)"
+        // Started together, so the lists load at once.
+        let app = app
+        let loads = accounts.map { account in (account, Task { try await app.models(on: account) }) }
+        for (account, load) in loads {
+            do {
+                let listed = try await load.value
+                models[account] = listed
+                if listed.isEmpty { loadErrors[account] = "The server listed no models. Type a model ID to use it." }
+            } catch {
+                loadErrors[account] = "Couldn't load the models: \(error.localizedDescription)"
+            }
         }
+        // Only for the icons; choosing a model fetches it again and says when it can't.
+        catalog = try? await app.modelCatalog()
     }
 
-    private func select(_ id: String) {
-        do {
-            try app.selectModel(id)
-            dismiss()
-        } catch {
-            selectError = "Couldn't switch models: \(error.localizedDescription)"
+    private func select(_ model: ListedModel, on account: ModelAccount) {
+        selecting = model.id
+        selectError = nil
+        Task {
+            defer { selecting = nil }
+            do {
+                let listed = models[account]?.first { $0.id == model.id } ?? model
+                try app.selectModel(try await app.choice(for: listed, on: account))
+                dismiss()
+            } catch {
+                selectError = "Couldn't check what \(model.id) supports: \(error.localizedDescription)"
+            }
         }
     }
 }

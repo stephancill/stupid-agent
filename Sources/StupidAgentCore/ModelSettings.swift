@@ -3,41 +3,99 @@ import PiAI
 import PiAgent
 import PiTools
 
-/// Where the models come from: an account the user signs in to, or a server and key they set up themselves.
-public enum ModelAccount: String, CaseIterable, Codable, Sendable, Identifiable {
+/// Where a model comes from: an account the user signs in to, or a server and key they added.
+public enum ModelAccount: Hashable, Sendable, Identifiable, Codable {
     /// Sign in with ChatGPT: the user's ChatGPT plan, through the Responses API.
     case chatGPT
     /// OpenRouter's OAuth: an API key on the user's OpenRouter account.
     case openRouter
-    /// A provider preset or any OpenAI-compatible server, with a pasted key.
-    case custom
+    /// A server the user added (`ServerAccount`), by its id.
+    case server(String)
 
-    public var id: String { rawValue }
+    /// The server account saved before accounts were a list: its key stays where it was.
+    public static let legacyServerId = "custom"
 
-    public var name: String {
-        switch self {
-        case .chatGPT: "ChatGPT"
-        case .openRouter: "OpenRouter"
-        case .custom: "Custom"
-        }
-    }
+    public var id: String { stringValue }
 
     /// The provider id swift pi sees for the signed-in accounts.
     public var providerId: String {
         switch self {
         case .chatGPT: "chatgpt"
         case .openRouter: "openrouter"
-        case .custom: "custom"
+        case .server: "custom"
         }
+    }
+
+    /// Saved as a string: `chatGPT`, `openRouter`, `custom` (the legacy server) or `server:<id>`.
+    private var stringValue: String {
+        switch self {
+        case .chatGPT: "chatGPT"
+        case .openRouter: "openRouter"
+        case let .server(id): id == Self.legacyServerId ? Self.legacyServerId : "server:\(id)"
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        switch value {
+        case "chatGPT": self = .chatGPT
+        case "openRouter": self = .openRouter
+        case Self.legacyServerId: self = .server(Self.legacyServerId)
+        case _ where value.hasPrefix("server:"): self = .server(String(value.dropFirst("server:".count)))
+        default: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown account \(value)"))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(stringValue)
     }
 }
 
-/// A model chosen on one account, kept while another account is in use.
-public struct AccountModel: Codable, Hashable, Sendable {
+/// A server the user added with its base URL; its key, if any, is in the Keychain.
+public struct ServerAccount: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var preset: ProviderPreset
+    public var baseURL: String
+
+    public init(id: String = UUID().uuidString, preset: ProviderPreset, baseURL: String? = nil) {
+        self.id = id
+        self.preset = preset
+        self.baseURL = baseURL ?? preset.baseURL
+    }
+
+    public var account: ModelAccount { .server(id) }
+
+    /// The preset's name, or the host for any other server.
+    public var name: String {
+        guard preset == .custom else { return preset.name }
+        return URL(string: baseURL)?.host() ?? "Server"
+    }
+
+    public var resolvedBaseURL: String { baseURL.trimmingCharacters(in: .whitespaces) }
+
+    public var hasValidURL: Bool { URL(string: resolvedBaseURL)?.scheme?.hasPrefix("http") == true }
+}
+
+/// A model on an account, with what it was detected to support.
+public struct ModelChoice: Codable, Hashable, Sendable {
+    public var account: ModelAccount
     public var modelId: String
-    public var recentModelIds: [String]
     public var reasoning: Bool
     public var acceptsImages: Bool
+
+    public init(account: ModelAccount, modelId: String, reasoning: Bool, acceptsImages: Bool) {
+        self.account = account
+        self.modelId = modelId
+        self.reasoning = reasoning
+        self.acceptsImages = acceptsImages
+    }
+
+    /// The same model, whatever was detected about it. The on-device model is the same whichever account was in use
+    /// when it was chosen.
+    public func isSameModel(as other: ModelChoice) -> Bool {
+        modelId == other.modelId && (account == other.account || OnDeviceModel.isOnDevice(modelId))
+    }
 }
 
 /// A server people commonly bring their own key for. `custom` is any other OpenAI-compatible server.
@@ -125,17 +183,19 @@ public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiabl
     }
 }
 
-/// The model the user brought: where it is and how to talk to it. The API key is stored apart, in the Keychain.
+
+/// The model the user brought: the accounts, the model chosen on one of them and how to talk to it. Keys and tokens
+/// are stored apart, in the Keychain.
 public struct ModelSettings: Codable, Hashable, Sendable {
+    /// The account of the chosen model.
     public var account: ModelAccount
-    /// The server for the custom account.
-    public var preset: ProviderPreset
-    public var baseURL: String
+    /// The servers the user added. ChatGPT and OpenRouter are accounts while they're signed in.
+    public var servers: [ServerAccount]
     public var modelId: String
-    /// Whether the model reasons, so a thinking level is sent.
+    /// Whether the model reasons, so a thinking level is sent. Detected when the model is chosen.
     public var reasoning: Bool
     public var thinkingLevel: ThinkingLevel
-    /// Whether the model takes images, so images the agent reads are attached.
+    /// Whether the model takes images, so images the agent reads are attached. Detected when the model is chosen.
     public var acceptsImages: Bool
     /// Whether the agent asks before it creates or changes a file.
     public var confirmFileChanges: Bool
@@ -145,14 +205,12 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     public var saveMemories: Bool
     /// Whether the agent can read and write files in other apps' containers.
     public var allowOtherApps: Bool
-    /// Models chosen before, most recent first, for the composer's model menu.
-    public var recentModelIds: [String]
+    /// Models chosen before, most recent first, for the chat's model menu.
+    public var recentModels: [ModelChoice]
     /// Where the web_search tool searches.
     public var webSearchProvider: WebSearchProvider
-    /// The model the keyboard assistant uses on the same server; empty uses the preset's fast model, else `modelId`.
+    /// The model the keyboard assistant uses on the same account; empty uses the preset's fast model, else `modelId`.
     public var assistantModelId: String
-    /// Each other account's model, restored when it's chosen again.
-    public var otherAccountModels: [ModelAccount: AccountModel]
     /// When conversations and the Action Button use the downloaded on-device model. The keyboard can't run it.
     public var onDeviceModelUse: OnDeviceModelUse
 
@@ -161,8 +219,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
 
     public init(
         account: ModelAccount = .openRouter,
-        preset: ProviderPreset = .openRouter,
-        baseURL: String? = nil,
+        servers: [ServerAccount] = [],
         modelId: String = "",
         reasoning: Bool = false,
         thinkingLevel: ThinkingLevel = .medium,
@@ -171,15 +228,13 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         confirmScriptRuns: Bool = false,
         saveMemories: Bool = true,
         allowOtherApps: Bool = false,
-        recentModelIds: [String] = [],
+        recentModels: [ModelChoice] = [],
         webSearchProvider: WebSearchProvider = .exa,
         assistantModelId: String = "",
-        otherAccountModels: [ModelAccount: AccountModel] = [:],
         onDeviceModelUse: OnDeviceModelUse = .whenOffline
     ) {
         self.account = account
-        self.preset = preset
-        self.baseURL = baseURL ?? preset.baseURL
+        self.servers = servers
         self.modelId = modelId
         self.reasoning = reasoning
         self.thinkingLevel = thinkingLevel
@@ -188,81 +243,173 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         self.confirmScriptRuns = confirmScriptRuns
         self.saveMemories = saveMemories
         self.allowOtherApps = allowOtherApps
-        self.recentModelIds = recentModelIds
+        self.recentModels = recentModels
         self.webSearchProvider = webSearchProvider
         self.assistantModelId = assistantModelId
-        self.otherAccountModels = otherAccountModels
         self.onDeviceModelUse = onDeviceModelUse
     }
 
     private enum CodingKeys: String, CodingKey {
-        case account, otherAccountModels, preset, baseURL, modelId, reasoning, thinkingLevel, acceptsImages, confirmFileChanges, confirmScriptRuns, saveMemories, allowOtherApps, recentModelIds, webSearchProvider, assistantModelId, onDeviceModelUse
+        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, confirmFileChanges, confirmScriptRuns, saveMemories, allowOtherApps, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse
+        // Before accounts were a list: one server, and recent model ids per account.
+        case preset, baseURL, recentModelIds, otherAccountModels
+    }
+
+    /// A model chosen on an account that wasn't in use, as saved before accounts were a list.
+    private struct LegacyAccountModel: Decodable {
+        var modelId: String
+        var recentModelIds: [String]
+        var reasoning: Bool
+        var acceptsImages: Bool
+    }
+
+    /// `otherAccountModels` was a dictionary keyed by the account enum, which JSONEncoder writes as a flat array of
+    /// keys and values (`["openRouter", {...}]`) rather than an object.
+    private static func decodeLegacyAccountModels(_ container: KeyedDecodingContainer<CodingKeys>) throws -> [String: LegacyAccountModel] {
+        guard container.contains(.otherAccountModels), try !container.decodeNil(forKey: .otherAccountModels) else { return [:] }
+        if let object = try? container.decode([String: LegacyAccountModel].self, forKey: .otherAccountModels) { return object }
+        var pairs = try container.nestedUnkeyedContainer(forKey: .otherAccountModels)
+        var models: [String: LegacyAccountModel] = [:]
+        while !pairs.isAtEnd {
+            let key = try pairs.decode(String.self)
+            models[key] = try pairs.decode(LegacyAccountModel.self)
+        }
+        return models
     }
 
     // Settings saved before a field existed decode with its default, so an update keeps them.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let preset = try container.decode(ProviderPreset.self, forKey: .preset)
+        // Settings from before accounts existed are a custom server and key.
+        let account = try container.decodeIfPresent(ModelAccount.self, forKey: .account) ?? .server(ModelAccount.legacyServerId)
+        let modelId = try container.decodeIfPresent(String.self, forKey: .modelId) ?? ""
+        let reasoning = try container.decodeIfPresent(Bool.self, forKey: .reasoning) ?? false
+        let acceptsImages = try container.decodeIfPresent(Bool.self, forKey: .acceptsImages) ?? false
+        var servers = try container.decodeIfPresent([ServerAccount].self, forKey: .servers)
+        var recentModels = try container.decodeIfPresent([ModelChoice].self, forKey: .recentModels)
+        if servers == nil || recentModels == nil {
+            // One server (the custom account), and each account's recent model ids.
+            let legacyServer = ModelAccount.server(ModelAccount.legacyServerId)
+            let others = try Self.decodeLegacyAccountModels(container)
+            if servers == nil {
+                if account == legacyServer || others["custom"] != nil, let preset = try container.decodeIfPresent(ProviderPreset.self, forKey: .preset) {
+                    let baseURL = try container.decodeIfPresent(String.self, forKey: .baseURL)
+                    servers = [ServerAccount(id: ModelAccount.legacyServerId, preset: preset, baseURL: baseURL)]
+                } else {
+                    servers = []
+                }
+            }
+            if recentModels == nil {
+                // Only the chosen model's abilities were saved; the others are detected again when chosen.
+                let current = (try container.decodeIfPresent([String].self, forKey: .recentModelIds) ?? []).map {
+                    ModelChoice(account: account, modelId: $0, reasoning: $0 == modelId && reasoning, acceptsImages: $0 == modelId && acceptsImages)
+                }
+                let legacyAccounts: [String: ModelAccount] = ["chatGPT": .chatGPT, "openRouter": .openRouter, "custom": legacyServer]
+                let other = others.sorted { $0.key < $1.key }.flatMap { key, saved -> [ModelChoice] in
+                    guard let other = legacyAccounts[key] else { return [] }
+                    return saved.recentModelIds.map {
+                        ModelChoice(account: other, modelId: $0, reasoning: $0 == saved.modelId && saved.reasoning, acceptsImages: $0 == saved.modelId && saved.acceptsImages)
+                    }
+                }
+                recentModels = Array((current + other).prefix(Self.recentLimit))
+            }
+        }
         self.init(
-            // Settings from before accounts existed are a custom server and key.
-            account: try container.decodeIfPresent(ModelAccount.self, forKey: .account) ?? .custom,
-            preset: preset,
-            baseURL: try container.decodeIfPresent(String.self, forKey: .baseURL),
-            modelId: try container.decodeIfPresent(String.self, forKey: .modelId) ?? "",
-            reasoning: try container.decodeIfPresent(Bool.self, forKey: .reasoning) ?? false,
+            account: account,
+            servers: servers ?? [],
+            modelId: modelId,
+            reasoning: reasoning,
             thinkingLevel: try container.decodeIfPresent(ThinkingLevel.self, forKey: .thinkingLevel) ?? .medium,
-            acceptsImages: try container.decodeIfPresent(Bool.self, forKey: .acceptsImages) ?? false,
+            acceptsImages: acceptsImages,
             confirmFileChanges: try container.decodeIfPresent(Bool.self, forKey: .confirmFileChanges) ?? true,
             confirmScriptRuns: try container.decodeIfPresent(Bool.self, forKey: .confirmScriptRuns) ?? false,
             saveMemories: try container.decodeIfPresent(Bool.self, forKey: .saveMemories) ?? true,
             allowOtherApps: try container.decodeIfPresent(Bool.self, forKey: .allowOtherApps) ?? false,
-            recentModelIds: try container.decodeIfPresent([String].self, forKey: .recentModelIds) ?? [],
+            recentModels: recentModels ?? [],
             webSearchProvider: try container.decodeIfPresent(WebSearchProvider.self, forKey: .webSearchProvider) ?? .exa,
             assistantModelId: try container.decodeIfPresent(String.self, forKey: .assistantModelId) ?? "",
-            otherAccountModels: try container.decodeIfPresent([ModelAccount: AccountModel].self, forKey: .otherAccountModels) ?? [:],
             onDeviceModelUse: try container.decodeIfPresent(OnDeviceModelUse.self, forKey: .onDeviceModelUse) ?? .whenOffline
         )
     }
 
-    /// Switches accounts, keeping the model chosen on the one being left and restoring the one chosen before on the
-    /// new one. An account used for the first time starts with its defaults.
-    public mutating func switchAccount(to account: ModelAccount) {
-        guard account != self.account else { return }
-        otherAccountModels[self.account] = AccountModel(modelId: modelId, recentModelIds: recentModelIds, reasoning: reasoning, acceptsImages: acceptsImages)
-        self.account = account
-        let restored = otherAccountModels.removeValue(forKey: account)
-        modelId = restored?.modelId ?? ""
-        recentModelIds = restored?.recentModelIds ?? []
-        // GPT models on ChatGPT reason and see images; elsewhere it depends on the model.
-        reasoning = restored?.reasoning ?? (account == .chatGPT)
-        acceptsImages = restored?.acceptsImages ?? (account == .chatGPT)
-        assistantModelId = ""
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(account, forKey: .account)
+        try container.encode(servers, forKey: .servers)
+        try container.encode(modelId, forKey: .modelId)
+        try container.encode(reasoning, forKey: .reasoning)
+        try container.encode(thinkingLevel, forKey: .thinkingLevel)
+        try container.encode(acceptsImages, forKey: .acceptsImages)
+        try container.encode(confirmFileChanges, forKey: .confirmFileChanges)
+        try container.encode(confirmScriptRuns, forKey: .confirmScriptRuns)
+        try container.encode(saveMemories, forKey: .saveMemories)
+        try container.encode(allowOtherApps, forKey: .allowOtherApps)
+        try container.encode(recentModels, forKey: .recentModels)
+        try container.encode(webSearchProvider, forKey: .webSearchProvider)
+        try container.encode(assistantModelId, forKey: .assistantModelId)
+        try container.encode(onDeviceModelUse, forKey: .onDeviceModelUse)
     }
 
-    /// The base URL requests go to.
-    public var resolvedBaseURL: String {
+    // MARK: Accounts
+
+    /// The server behind a server account, if it hasn't been removed.
+    public func server(for account: ModelAccount) -> ServerAccount? {
+        guard case let .server(id) = account else { return nil }
+        return servers.first { $0.id == id }
+    }
+
+    /// The chosen model's server, when it's on one.
+    public var currentServer: ServerAccount? { server(for: account) }
+
+    /// An account's name: ChatGPT, OpenRouter or the server's.
+    public func name(of account: ModelAccount) -> String {
         switch account {
-        case .chatGPT: ChatGPTAuth.baseURL
-        case .openRouter: ProviderPreset.openRouter.baseURL
-        case .custom: baseURL.trimmingCharacters(in: .whitespaces)
+        case .chatGPT: "ChatGPT"
+        case .openRouter: "OpenRouter"
+        case .server: server(for: account)?.name ?? "Removed Server"
         }
     }
 
-    /// The provider id swift pi uses for compatibility detection.
-    public var providerId: String {
-        account == .custom ? preset.providerId : account.providerId
+    /// Forgets an account: its recent models go, and so does the chosen model when it was on it.
+    public mutating func remove(account: ModelAccount) {
+        if case let .server(id) = account { servers.removeAll { $0.id == id } }
+        recentModels.removeAll { $0.account == account }
+        if self.account == account, !usesOnDeviceModel {
+            modelId = ""
+            reasoning = false
+            acceptsImages = false
+            assistantModelId = ""
+        }
     }
+
+    /// The base URL requests go to.
+    public func baseURL(for account: ModelAccount) -> String {
+        switch account {
+        case .chatGPT: ChatGPTAuth.baseURL
+        case .openRouter: ProviderPreset.openRouter.baseURL
+        case .server: server(for: account)?.resolvedBaseURL ?? ""
+        }
+    }
+
+    public var resolvedBaseURL: String { baseURL(for: account) }
+
+    /// The provider id swift pi uses for compatibility detection.
+    public func providerId(for account: ModelAccount) -> String {
+        server(for: account)?.preset.providerId ?? account.providerId
+    }
+
+    public var providerId: String { providerId(for: account) }
 
     /// Whether requests go through OpenRouter, which wants to know which app sends them.
     public var isOpenRouter: Bool {
-        account == .openRouter || (account == .custom && preset == .openRouter)
+        account == .openRouter || currentServer?.preset == .openRouter
     }
 
     /// A model on this account's server.
     func makeModel(id: String, reasoning: Bool, input: [InputModality]) -> Model {
         Model(
             id: id,
-            api: account == .chatGPT ? OpenAIResponses.api : account == .custom ? preset.api : OpenAICompletions.api,
+            api: account == .chatGPT ? OpenAIResponses.api : currentServer?.preset.api ?? OpenAICompletions.api,
             provider: providerId,
             baseURL: resolvedBaseURL,
             reasoning: reasoning,
@@ -270,39 +417,69 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         )
     }
 
+    // MARK: The chosen model
+
+    /// The chosen model with what it supports.
+    public var currentChoice: ModelChoice {
+        ModelChoice(account: account, modelId: modelId, reasoning: reasoning, acceptsImages: acceptsImages)
+    }
+
     /// Switches to a model and puts it first among the recent ones.
-    public mutating func select(modelId: String) {
-        let id = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
+    public mutating func select(_ choice: ModelChoice) {
+        let id = choice.modelId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { return }
-        // The model being left stays in the menu, even when it was set before recent models were kept.
+        // The model being left stays in the menu.
         rememberModel()
-        self.modelId = id
+        // The on-device model has no account: the account stays for the fast model and the keyboard.
+        if !OnDeviceModel.isOnDevice(id) {
+            // The fast model was set for the account being left.
+            if choice.account != account { assistantModelId = "" }
+            account = choice.account
+        }
+        modelId = id
+        reasoning = choice.reasoning
+        acceptsImages = choice.acceptsImages
         rememberModel()
     }
 
-    /// Puts the current model first among the recent ones, such as after it was set in Settings.
+    /// Switches to the downloaded on-device model, keeping the account.
+    public mutating func selectOnDeviceModel() {
+        select(ModelChoice(account: account, modelId: OnDeviceModel.current.modelId, reasoning: false, acceptsImages: false))
+    }
+
+    /// Puts the chosen model first among the recent ones.
     public mutating func rememberModel() {
-        let id = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !id.isEmpty else { return }
-        recentModelIds = Array(([id] + recentModelIds.filter { $0 != id }).prefix(Self.recentLimit))
+        let current = currentChoice
+        guard !current.modelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        recentModels = Array(([current] + recentModels.filter { !$0.isSameModel(as: current) }).prefix(Self.recentLimit))
     }
 
-    /// The recent models with the current one among them, most recent first.
-    public var menuModelIds: [String] {
-        let current = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !current.isEmpty, !recentModelIds.contains(current) else { return recentModelIds }
-        return [current] + recentModelIds
+    /// Updates what a model was detected to support, wherever it's kept.
+    public mutating func update(capabilitiesOf choice: ModelChoice) {
+        if currentChoice.isSameModel(as: choice) {
+            reasoning = choice.reasoning
+            acceptsImages = choice.acceptsImages
+        }
+        recentModels = recentModels.map { $0.isSameModel(as: choice) ? choice : $0 }
     }
 
-    /// Whether enough is set to send a request. `hasCredential`: whether the account is signed in, or for the custom
-    /// account whether a key is saved.
+    /// The recent models with the chosen one among them, most recent first.
+    public var menuModels: [ModelChoice] {
+        let current = currentChoice
+        guard !current.modelId.trimmingCharacters(in: .whitespaces).isEmpty, !recentModels.contains(where: { $0.isSameModel(as: current) }) else { return recentModels }
+        return [current] + recentModels
+    }
+
+    /// Whether enough is set to send a request. `hasCredential`: whether the account is signed in, or for a server
+    /// whether a key is saved.
     public func isComplete(hasCredential: Bool) -> Bool {
         guard !modelId.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         switch account {
         case .chatGPT, .openRouter:
             return hasCredential
-        case .custom:
-            return URL(string: resolvedBaseURL)?.scheme?.hasPrefix("http") == true && (!preset.needsAPIKey || hasCredential)
+        case .server:
+            guard let server = currentServer else { return false }
+            return server.hasValidURL && (!server.preset.needsAPIKey || hasCredential)
         }
     }
 
@@ -328,9 +505,11 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         let set = assistantModelId.trimmingCharacters(in: .whitespaces)
         if !set.isEmpty { return set }
         if isOpenRouter { return KeyboardAssistant.defaultOpenRouterModel }
-        if account == .custom, let fast = preset.fastModelId { return fast }
-        // The keyboard can't run the on-device model: it uses the most recent online one instead.
-        if usesOnDeviceModel { return recentModelIds.first { !OnDeviceModel.isOnDevice($0) } ?? "" }
+        if let fast = currentServer?.preset.fastModelId { return fast }
+        // The keyboard can't run the on-device model: it uses the most recent online one on the same account instead.
+        if usesOnDeviceModel {
+            return recentModels.first { !OnDeviceModel.isOnDevice($0.modelId) && $0.account == account }?.modelId ?? ""
+        }
         return modelId.trimmingCharacters(in: .whitespaces)
     }
 
@@ -363,7 +542,8 @@ public let appGroupIdentifier = "group.net.stupidtech.StupidAgent"
 /// Settings persisted in user defaults, keys and tokens in the Keychain.
 public struct SettingsStore: Sendable {
     private static let settingsKey = "modelSettings"
-    /// The custom account's key. Its name predates accounts, so existing keys stay where they are.
+    /// The legacy server's key. Its name predates accounts, so existing keys stay where they are; other servers' keys
+    /// are `apiKey.<server id>`.
     private static let apiKeyAccount = "apiKey"
     private static let openRouterKeyAccount = "openRouterKey"
     private static let chatGPTTokensAccount = "chatGPTTokens"
@@ -434,10 +614,14 @@ public struct SettingsStore: Sendable {
 
     // MARK: Keys and tokens
 
-    /// The custom account's pasted key.
-    public func apiKey() -> String? { secret(Self.apiKeyAccount) }
+    /// A server's pasted key.
+    public func apiKey(server id: String) -> String? { secret(Self.keyAccount(server: id)) }
 
-    public func setAPIKey(_ key: String?) throws { try setSecret(key, account: Self.apiKeyAccount) }
+    public func setAPIKey(_ key: String?, server id: String) throws { try setSecret(key, account: Self.keyAccount(server: id)) }
+
+    private static func keyAccount(server id: String) -> String {
+        id == ModelAccount.legacyServerId ? apiKeyAccount : "\(apiKeyAccount).\(id)"
+    }
 
     /// The key OpenRouter issued when the user signed in.
     public func openRouterKey() -> String? { secret(Self.openRouterKeyAccount) }
@@ -471,12 +655,12 @@ public struct SettingsStore: Sendable {
         return id
     }
 
-    /// Whether the account can send requests: signed in, or for the custom account a key is saved.
+    /// Whether the account can send requests: signed in, or for a server whether a key is saved.
     public func hasCredential(for account: ModelAccount) -> Bool {
         switch account {
         case .chatGPT: chatGPTTokens() != nil
         case .openRouter: !(openRouterKey() ?? "").isEmpty
-        case .custom: !(apiKey() ?? "").isEmpty
+        case let .server(id): !(apiKey(server: id) ?? "").isEmpty
         }
     }
 
@@ -514,11 +698,11 @@ public actor Credentials {
         self.session = session
     }
 
-    /// The bearer for `account`, or nil for a custom server without a key.
+    /// The bearer for `account`, or nil for a server without a key.
     public func bearer(for account: ModelAccount) async throws -> String? {
         switch account {
-        case .custom:
-            return store.apiKey()
+        case let .server(id):
+            return store.apiKey(server: id)
         case .openRouter:
             guard let key = store.openRouterKey(), !key.isEmpty else { throw AssistantError("Sign in to OpenRouter in Settings.") }
             return key
@@ -577,53 +761,3 @@ public func authorizing(_ base: @escaping StreamFunction = defaultStreamFunction
     }
 }
 
-// MARK: - Model lists
-
-/// The model ids the account offers. ChatGPT lists the models on the user's plan (`visibility == "list"`, by `slug`);
-/// other servers list `GET {baseURL}/models`.
-public func fetchModelIds(settings: ModelSettings, bearer: String?, session: URLSession = .shared) async throws -> [String] {
-    let headers = settings.account == .custom ? settings.preset.modelListHeaders(apiKey: bearer) : nil
-    let json = try await fetchModelList(baseURL: settings.resolvedBaseURL, apiKey: headers == nil ? bearer : nil, headers: headers, session: session)
-    let items = json["data"]?.arrayValue ?? json["models"]?.arrayValue ?? []
-    let ids: [String]
-    if settings.account == .chatGPT {
-        ids = items.compactMap { item in
-            if let visibility = item["visibility"]?.stringValue, visibility != "list" { return nil }
-            return item["slug"]?.stringValue ?? item["id"]?.stringValue
-        }
-    } else {
-        ids = items.compactMap { $0["id"]?.stringValue }
-    }
-    return ids.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-}
-
-/// The model ids a server lists at `GET {baseURL}/models`.
-public func fetchModelIds(baseURL: String, apiKey: String?, session: URLSession = .shared) async throws -> [String] {
-    let json = try await fetchModelList(baseURL: baseURL, apiKey: apiKey, headers: nil, session: session)
-    let ids = (json["data"]?.arrayValue ?? json["models"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
-    return ids.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-}
-
-private func fetchModelList(baseURL: String, apiKey: String?, headers: [String: String]?, session: URLSession) async throws -> JSONValue {
-    var base = baseURL.trimmingCharacters(in: .whitespaces)
-    while base.hasSuffix("/") { base.removeLast() }
-    guard let url = URL(string: base + "/models") else { throw URLError(.badURL) }
-    var request = URLRequest(url: url)
-    request.timeoutInterval = 20
-    if let apiKey, !apiKey.isEmpty {
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-    }
-    for (name, value) in headers ?? [:] {
-        request.setValue(value, forHTTPHeaderField: name)
-    }
-    let (data, response) = try await session.data(for: request)
-    if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
-        throw ModelListError(status: http.statusCode)
-    }
-    return try JSONValue.parse(String(decoding: data, as: UTF8.self))
-}
-
-public struct ModelListError: Error, LocalizedError {
-    public let status: Int
-    public var errorDescription: String? { "The server answered \(status) when listing models." }
-}

@@ -1,11 +1,12 @@
 // The app is iOS-only; the guard lets `swift test` build the package on macOS for the core tests.
 #if os(iOS)
+import PiAI
 import StupidAgentCore
 import StupidChatKit
 import SwiftUI
 
-/// A conversation with the agent: stupid chatkit's chat screen, with Stop while the agent works and the alert that
-/// asks before a file changes or a script runs.
+/// A conversation with the agent: stupid chatkit's chat screen, with Stop while the agent works, the model menu and
+/// the alert that asks before a file changes or a script runs.
 struct AgentChatView: View {
     @Bindable var session: AgentSession
     @Environment(AppModel.self) private var app
@@ -13,8 +14,13 @@ struct AgentChatView: View {
 
     var body: some View {
         // The adapter is made once for the chat; the state it sets lives as long as this view does.
-        NetworkChatView(viewModel: AdapterChatViewModel(adapter: AgentChatAdapter(session: session, app: app, chooseModel: { choosingModel = true }), accountId: "local"))
+        NetworkChatView(viewModel: AdapterChatViewModel(adapter: AgentChatAdapter(session: session, app: app), accountId: "local"))
             .id(session.conversation.id)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ModelMenu(chooseModel: { choosingModel = true }, onError: { session.notice = $0 })
+                }
+            }
             .sheet(isPresented: $choosingModel) {
                 ModelPickerView()
             }
@@ -35,6 +41,88 @@ struct AgentChatView: View {
             } message: {
                 Text(session.notice ?? "")
             }
+    }
+}
+
+/// The brain at the top right: the recent models across accounts, every model, and how hard the model thinks when
+/// it can. A choice applies to every conversation and is saved, so the next chat starts on it.
+struct ModelMenu: View {
+    @Environment(AppModel.self) private var app
+    let chooseModel: () -> Void
+    let onError: (String) -> Void
+
+    var body: some View {
+        let settings = app.settings
+        Menu {
+            Section {
+                ForEach(menuModels, id: \.self) { choice in
+                    Button {
+                        select(choice)
+                    } label: {
+                        let selected = choice.isSameModel(as: settings.currentChoice)
+                        if selected {
+                            Label(modelDisplayName(choice.modelId), systemImage: "checkmark")
+                        } else {
+                            Text(modelDisplayName(choice.modelId))
+                        }
+                        Text(subtitle(for: choice))
+                    }
+                }
+            } header: {
+                if !settings.modelId.isEmpty {
+                    Text(settings.usesOnDeviceModel ? modelDisplayName(settings.modelId) : settings.modelId)
+                }
+            }
+            Button("Choose Model…", systemImage: "magnifyingglass", action: chooseModel)
+            if settings.reasoning, !settings.usesOnDeviceModel {
+                Picker("Thinking", systemImage: "brain", selection: Binding(get: { settings.thinkingLevel }, set: setThinking)) {
+                    ForEach(ThinkingLevel.allCases, id: \.self) { level in
+                        Text(level.rawValue.capitalized).tag(level)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+        } label: {
+            Image(systemName: "brain")
+        }
+        .accessibilityLabel("Model")
+    }
+
+    /// The recent models, plus the on-device one once it's downloaded, whatever the On-Device Model setting.
+    private var menuModels: [ModelChoice] {
+        var models = app.settings.menuModels
+        if app.onDeviceModel.state == .ready, !models.contains(where: { OnDeviceModel.isOnDevice($0.modelId) }) {
+            models.append(ModelChoice(account: app.settings.account, modelId: OnDeviceModel.current.modelId, reasoning: false, acceptsImages: false))
+        }
+        // A removed account's models can't be used.
+        return models.filter { OnDeviceModel.isOnDevice($0.modelId) || app.accounts.contains($0.account) }
+    }
+
+    /// The account, and the full id where the name shortens it.
+    private func subtitle(for choice: ModelChoice) -> String {
+        if OnDeviceModel.isOnDevice(choice.modelId) { return "On This iPhone" }
+        let account = app.settings.name(of: choice.account)
+        return modelDisplayName(choice.modelId) == choice.modelId ? account : "\(account) · \(choice.modelId)"
+    }
+
+    private func select(_ choice: ModelChoice) {
+        do {
+            if OnDeviceModel.isOnDevice(choice.modelId) {
+                try app.selectOnDeviceModel()
+            } else {
+                try app.selectRecentModel(choice)
+            }
+        } catch {
+            onError("Couldn't switch models: \(error.localizedDescription)")
+        }
+    }
+
+    private func setThinking(_ level: ThinkingLevel) {
+        do {
+            try app.update { $0.thinkingLevel = level }
+        } catch {
+            onError("Couldn't save: \(error.localizedDescription)")
+        }
     }
 }
 #endif

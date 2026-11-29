@@ -7,6 +7,7 @@ struct ConversationsView: View {
     @Environment(AppModel.self) private var model
     @State private var path: [UUID] = []
     @State private var showSettings = false
+    @State private var choosingModel = false
     @State private var pendingDelete: ConversationSummary?
     @State private var query = ""
 
@@ -23,10 +24,18 @@ struct ConversationsView: View {
         NavigationStack(path: $path) {
             List {
                 if !model.isConfigured {
-                    Section {
-                        Button("Set Up a Model") { showSettings = true }
-                    } footer: {
-                        Text("Bring your own model: an API key from OpenAI, OpenRouter or another OpenAI-compatible server, or a model running on your computer.")
+                    if model.accounts.contains(where: model.isUsable) {
+                        Section {
+                            Button("Choose a Model") { choosingModel = true }
+                        } footer: {
+                            Text("Pick the model the agent answers with from your accounts.")
+                        }
+                    } else {
+                        Section {
+                            Button("Add an Account") { showSettings = true }
+                        } footer: {
+                            Text("Bring your own model: sign in with ChatGPT or OpenRouter, or add an API key from OpenAI, Anthropic or another OpenAI-compatible server, or a model running on your computer.")
+                        }
                     }
                 }
                 ForEach(shownConversations) { conversation in
@@ -74,6 +83,9 @@ struct ConversationsView: View {
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
+            }
+            .sheet(isPresented: $choosingModel) {
+                ModelPickerView()
             }
             .alert(
                 "Delete \u{201C}\(pendingDelete?.title ?? "")\u{201D}?",

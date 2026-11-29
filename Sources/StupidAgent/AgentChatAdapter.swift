@@ -17,11 +17,9 @@ extension ChatNetwork {
 /// message's id, and `render` looks it up. Messages that no longer exist (a streaming placeholder, a queued message
 /// the agent took in) leave the catalog and so aren't drawn, though their records stay stored.
 @MainActor
-final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatComposerMenus, ChatStoppable {
+final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable {
     let session: AgentSession
     let app: AppModel
-    /// Opens the list of every model the server has.
-    let chooseModel: () -> Void
     let network = ChatNetwork.agent
     let canReply = false
     let acceptsAttachments = false
@@ -46,10 +44,9 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     static let system = ChatUser(id: "system", name: nil, avatarURL: nil, isSystem: true)
     static let retryButton = ChatMessageButton(id: "retry", title: "Retry", action: .press)
 
-    init(session: AgentSession, app: AppModel, chooseModel: @escaping () -> Void) {
+    init(session: AgentSession, app: AppModel) {
         self.session = session
         self.app = app
-        self.chooseModel = chooseModel
         refresh()
     }
 
@@ -57,41 +54,6 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
 
     var info: ChatInfo {
         ChatInfo(title: session.conversation.title, subtitle: modelDisplayName(app.settings.modelId), showsSenderNames: false)
-    }
-
-    private static let chooseItemId = "choose"
-    private static let modelItemPrefix = "model:"
-
-    /// The model the agent answers with: the recent ones, then the server's full list.
-    var composerMenu: ChatComposerMenu? {
-        let settings = app.settings
-        let onDevice = OnDeviceModel.current.modelId
-        let downloaded = app.onDeviceModel.state == .ready
-        // With no account the downloaded model can still be chosen.
-        guard !settings.modelId.isEmpty || downloaded else { return nil }
-        // The on-device model is always offered once downloaded, whatever the On-Device Model setting.
-        var ids = settings.menuModelIds
-        if downloaded, !ids.contains(onDevice) { ids.append(onDevice) }
-        let models = ids.map { id in
-            let name = modelDisplayName(id)
-            return ChatComposerMenuItem(id: Self.modelItemPrefix + id, title: name, subtitle: name == id || id == onDevice ? nil : id, isSelected: id == settings.modelId)
-        }
-        let choose = ChatComposerMenuItem(id: Self.chooseItemId, title: "Choose Model…", systemImage: "magnifyingglass")
-        // A brain at the end of the text row; the menu is headed by the full model id.
-        let title = settings.usesOnDeviceModel ? modelDisplayName(settings.modelId) : settings.modelId
-        return ChatComposerMenu(title: title.isEmpty ? "Model" : title, accessibilityLabel: "Model", systemImage: "brain", sections: [models, [choose]])
-    }
-
-    func selectComposerMenuItem(_ itemId: String) {
-        if itemId == Self.chooseItemId {
-            chooseModel()
-        } else if itemId.hasPrefix(Self.modelItemPrefix) {
-            do {
-                try app.selectModel(String(itemId.dropFirst(Self.modelItemPrefix.count)))
-            } catch {
-                session.notice = "Couldn't switch models: \(error.localizedDescription)"
-            }
-        }
     }
 
     var typingNames: [String] {
@@ -185,7 +147,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
                 onError?(error)
             }
         }
-        // Busy, typing, the title and the model menu aren't in the records.
+        // Busy, typing and the title (with the model) aren't in the records.
         onChange?()
     }
 

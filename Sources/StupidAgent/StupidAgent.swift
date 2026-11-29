@@ -1,6 +1,7 @@
 // The app is iOS-only; the guard lets `swift test` build the package on macOS for the core tests.
 #if os(iOS)
 import Observation
+import OSLog
 import PiAI
 import PiTools
 import StupidAgentCore
@@ -47,12 +48,14 @@ struct StupidAgentApp: App {
     }
 }
 
+private let modelsLog = Logger(subsystem: "net.stupidtech.StupidAgent", category: "models")
+
 /// App-wide state: the model settings, the workspace and the conversation list.
 @MainActor @Observable
 final class AppModel {
     private(set) var settings: ModelSettings
-    /// The custom account's pasted key.
-    private(set) var apiKey: String?
+    /// The servers with a saved key, by id.
+    private(set) var serversWithKeys: Set<String> = []
     /// Who is signed in to ChatGPT (their email), when someone is.
     private(set) var chatGPTSignedIn = false
     private(set) var chatGPTEmail: String?
@@ -112,6 +115,11 @@ final class AppModel {
         seedAgentFiles(documents)
         // Index other apps' containers in the background so the list is ready (and up to date) when the agent asks.
         if settings.allowOtherApps { containerIndex.start() }
+        // What the model supports may have been set by hand before it was detected, or changed since.
+        if isConfiguredOnline, !settings.usesOnDeviceModel {
+            let current = settings.currentChoice
+            Task { await refreshCapabilities(of: current) }
+        }
     }
 
     /// Whether the account can list and run its models: signed in, or a server (and key) set.
@@ -127,27 +135,38 @@ final class AppModel {
         switch account {
         case .chatGPT: chatGPTSignedIn
         case .openRouter: openRouterSignedIn
-        case .custom: !(apiKey ?? "").isEmpty
+        case let .server(id): serversWithKeys.contains(id)
+        }
+    }
+
+    /// The accounts models can come from: ChatGPT and OpenRouter while signed in, and every server added.
+    var accounts: [ModelAccount] {
+        (chatGPTSignedIn ? [.chatGPT] : []) + (openRouterSignedIn ? [.openRouter] : []) + settings.servers.map(\.account)
+    }
+
+    /// Whether an account can list and run models: signed in, or a server with its key when it needs one.
+    func isUsable(_ account: ModelAccount) -> Bool {
+        switch account {
+        case .chatGPT, .openRouter: return hasCredential(for: account)
+        case .server:
+            guard let server = settings.server(for: account) else { return false }
+            return server.hasValidURL && (!server.preset.needsAPIKey || hasCredential(for: account))
         }
     }
 
     private func reloadCredentials() {
-        apiKey = settingsStore.apiKey()
+        serversWithKeys = Set(settings.servers.map(\.id).filter { settingsStore.hasCredential(for: .server($0)) })
         let tokens = settingsStore.chatGPTTokens()
         chatGPTSignedIn = tokens != nil
         chatGPTEmail = tokens?.email
         openRouterSignedIn = settingsStore.hasCredential(for: .openRouter)
     }
 
-    /// Saves the settings and, for the custom account, its key.
-    func save(settings: ModelSettings, apiKey: String?) throws {
-        var settings = settings
-        settings.rememberModel()
-        // The key first: if it can't be stored, nothing changes.
-        try settingsStore.setAPIKey(apiKey)
+    /// Saves the settings and applies them to the open conversations.
+    func save(settings: ModelSettings) throws {
+        guard settings != self.settings else { return }
         try settingsStore.save(settings)
         self.settings = settings
-        self.apiKey = apiKey
         for session in sessions.values {
             session.update(settings: settings)
         }
@@ -155,11 +174,127 @@ final class AppModel {
         if settings.allowOtherApps { containerIndex.start() }
     }
 
-    /// Switches every conversation to a model, as the composer's model menu does.
-    func selectModel(_ modelId: String) throws {
+    /// Changes the saved settings, starting from what's saved now.
+    func update(_ change: (inout ModelSettings) -> Void) throws {
         var settings = settings
-        settings.select(modelId: modelId)
-        try save(settings: settings, apiKey: apiKey)
+        change(&settings)
+        try save(settings: settings)
+    }
+
+    /// Switches every conversation to a model, as the chat's model menu does.
+    func selectModel(_ choice: ModelChoice) throws {
+        try update { $0.select(choice) }
+    }
+
+    /// Switches to a model from the chat's menu with what it was found to support then, and checks again in the
+    /// background: the model may have changed, or been chosen before abilities were detected.
+    func selectRecentModel(_ choice: ModelChoice) throws {
+        try selectModel(choice)
+        guard !OnDeviceModel.isOnDevice(choice.modelId) else { return }
+        Task { await refreshCapabilities(of: choice) }
+    }
+
+    func selectOnDeviceModel() throws {
+        try update { $0.selectOnDeviceModel() }
+    }
+
+    // MARK: Models
+
+    /// Each account's model list, kept for this launch.
+    private var listedModels: [ModelAccount: [ListedModel]] = [:]
+    private let catalogStore = ModelCatalogStore.appDefault()
+
+    /// The models an account offers, from the list fetched earlier this launch unless `reload`.
+    func models(on account: ModelAccount, reload: Bool = false) async throws -> [ListedModel] {
+        if !reload, let listed = listedModels[account] { return listed }
+        let bearer = try await credentials.bearer(for: account)
+        let listed = try await fetchModels(settings: settings, account: account, bearer: bearer)
+        listedModels[account] = listed
+        return listed
+    }
+
+    /// models.dev's catalog, for models whose list doesn't say what they support.
+    func modelCatalog() async throws -> ModelCatalog {
+        try await catalogStore.catalog()
+    }
+
+    /// A listed model with what it supports: from the list where it says, else from models.dev. The catalog is only
+    /// fetched when the list doesn't say.
+    func choice(for listed: ListedModel, on account: ModelAccount) async throws -> ModelChoice {
+        guard listed.reasoning == nil || listed.acceptsImages == nil else { return listed.choice(on: account, catalog: nil) }
+        let catalog = try await modelCatalog()
+        let entry = catalog.entry(provider: ModelCatalog.provider(for: account, settings: settings), modelId: listed.id)
+        return listed.choice(on: account, catalog: entry)
+    }
+
+    /// Detects what a model supports again and saves it. Failures leave what was saved: it was detected (or set)
+    /// before, and requests still work with it.
+    private func refreshCapabilities(of choice: ModelChoice) async {
+        do {
+            let listed = try await models(on: choice.account).first { $0.id == choice.modelId } ?? ListedModel(id: choice.modelId)
+            let detected = try await self.choice(for: listed, on: choice.account)
+            guard detected != choice else { return }
+            try update { $0.update(capabilitiesOf: detected) }
+        } catch {
+            modelsLog.error("couldn't detect what \(choice.modelId, privacy: .public) supports: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// After signing in: when no model can be used yet, start on the account's usual one (OpenRouter's router, the
+    /// first of the few on the ChatGPT plan) so there's nothing to choose. Servers list too many models to guess.
+    func startOnDefaultModel(of account: ModelAccount) async throws {
+        guard !isConfiguredOnline, !settings.usesOnDeviceModel else { return }
+        let listed = try await models(on: account, reload: true)
+        let pick: ListedModel? = switch account {
+        case .openRouter: listed.first { $0.id == "openrouter/auto" } ?? ListedModel(id: "openrouter/auto")
+        case .chatGPT: listed.first
+        case .server: nil
+        }
+        guard let pick else { return }
+        try selectModel(try await choice(for: pick, on: account))
+    }
+
+    // MARK: Servers
+
+    /// Adds a server after listing its models with the key, so a wrong URL or key fails here rather than in a chat.
+    @discardableResult
+    func addServer(preset: ProviderPreset, baseURL: String, apiKey: String) async throws -> ServerAccount {
+        let server = ServerAccount(preset: preset, baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard server.hasValidURL else { throw AssistantError("Enter the server's URL, starting with http:// or https://.") }
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if preset.needsAPIKey, key.isEmpty { throw AssistantError("Enter an API key.") }
+        var trial = settings
+        trial.servers.append(server)
+        listedModels[server.account] = try await fetchModels(settings: trial, account: server.account, bearer: key.isEmpty ? nil : key)
+        // The key first: if it can't be stored, the server isn't added.
+        try settingsStore.setAPIKey(key.isEmpty ? nil : key, server: server.id)
+        try update { $0.servers.append(server) }
+        reloadCredentials()
+        return server
+    }
+
+    /// Changes a server's URL or key; the next request uses them.
+    func updateServer(_ server: ServerAccount, apiKey: String?) throws {
+        let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        try settingsStore.setAPIKey(key?.isEmpty == false ? key : nil, server: server.id)
+        try update { settings in
+            settings.servers = settings.servers.map { $0.id == server.id ? server : $0 }
+        }
+        listedModels[server.account] = nil
+        reloadCredentials()
+    }
+
+    /// The key saved for a server, for its settings.
+    func apiKey(server: ServerAccount) -> String {
+        settingsStore.apiKey(server: server.id) ?? ""
+    }
+
+    /// Signs out of ChatGPT or OpenRouter, or removes a server and its key. Its models leave the menu.
+    func remove(_ account: ModelAccount) async throws {
+        try await signOut(of: account)
+        try update { $0.remove(account: account) }
+        listedModels[account] = nil
+        reloadCredentials()
     }
 
     // MARK: Accounts
@@ -201,17 +336,10 @@ final class AppModel {
             try settingsStore.setChatGPTTokens(nil)
         case .openRouter:
             try settingsStore.setOpenRouterKey(nil)
-        case .custom:
-            try settingsStore.setAPIKey(nil)
+        case let .server(id):
+            try settingsStore.setAPIKey(nil, server: id)
         }
         reloadCredentials()
-    }
-
-    /// The models an account offers, listed with its current credential. `custom` lists the given server with the
-    /// given key, as typed in Settings before saving.
-    func modelIds(for settings: ModelSettings, customKey: String? = nil) async throws -> [String] {
-        let bearer = settings.account == .custom ? customKey ?? apiKey : try await credentials.bearer(for: settings.account)
-        return try await fetchModelIds(settings: settings, bearer: bearer)
     }
 
     func newConversation() -> UUID {

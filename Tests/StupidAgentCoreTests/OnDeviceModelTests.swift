@@ -263,7 +263,7 @@ import Testing
     @Test func choosingTheModelUsesItWhateverTheSetting() {
         var settings = ModelSettings(account: .chatGPT, modelId: "gpt-6", onDeviceModelUse: .off)
         #expect(!settings.routesToOnDevice(isOnline: false, isDownloaded: true))
-        settings.select(modelId: OnDeviceModel.current.modelId)
+        settings.selectOnDeviceModel()
         #expect(settings.usesOnDeviceModel)
         #expect(settings.routesToOnDevice(isOnline: true, isDownloaded: true))
         // It can send without an account once downloaded, and not before.

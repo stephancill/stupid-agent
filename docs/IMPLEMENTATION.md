@@ -218,7 +218,7 @@
 ## On-device model
 
 - **What:** a model the app downloads and runs with llama.cpp, so conversations and the Action Button work without a connection. Settings → On-Device Model downloads it and picks when it's used: Off, When Offline (the default) or Always. Routing is per request (`routing(online:onDevice:useOnDevice:)` in `OnDeviceModel.swift`): Always sends everything to it, When Offline only when `NWPathMonitor` reports no connection and the file is there. Always without the file fails saying to download it rather than going online. With Always and the model downloaded, the app can be used with no account (`ModelSettings.canSend`). The keyboard can't run it (a keyboard extension gets tens of MB; the model needs over 1 GB), so it always uses the account.
-- **Choosing it:** once downloaded it's in the composer's model menu and at the top of Choose Model… ("On This iPhone"), whatever the On-Device Model setting says. Its id is `on-device/lfm3-1.7b-q4_k_m` (`OnDeviceModel.modelId`), stored in `modelId` like any model; chosen, every conversation and Action Button request goes to it (`ModelSettings.routesToOnDevice`), with no account needed. The keyboard can't run it, so with it chosen the keyboard uses the most recent online model (`resolvedAssistantModelId`). Before it's downloaded the picker shows it disabled, pointing to Settings.
+- **Choosing it:** once downloaded it's in the chat's model menu and at the top of Choose Model… ("On This iPhone"), whatever the On-Device Model setting says. Its id is `on-device/lfm3-1.7b-q4_k_m` (`OnDeviceModel.modelId`), stored in `modelId` like any model; chosen, every conversation and Action Button request goes to it (`ModelSettings.routesToOnDevice`), with no account needed. The keyboard can't run it, so with it chosen the keyboard uses the most recent online model (`resolvedAssistantModelId`). Before it's downloaded the picker shows it disabled, pointing to Settings.
 - **Model:** LiquidAI's LFM3 1.7B at Q4_K_M (1.1 GB, `OnDeviceModel.lfm3`), from LiquidAI's Hugging Face repository, under the LFM Open License v1.0. Chosen by running the keyboard benchmark on this Mac with llama.cpp: LFM3 got 80–84% right at 0.7 s a request with the prompt cached; Qwen3.5 4B (2.7 GB) 72–84% at 2.0 s; Gemma 4 E2B (2.8 GB) 73–77% at 0.7 s, with wrong actions (a 90 s timer for "an hour and a half", a timer for "type running late"); Apple's on-device model (Foundation Models) 63% at 3–4 s, often taking extra actions after the first call and twice running out of its 4,096-token context. LFM3 with thinking on was 89% but 3.4 s median and 9.6 s p90, so thinking stays off unless the conversation asks for it.
 - **Runtime:** `LlamaRunner` (`StupidAgentLocalModel`, iOS only, app only) on llama.cpp's C API, one request at a time on its own queue; `onDeviceStreamFunction` wraps it as a swift pi `StreamFunction`. Sampling is Liquid's recommendation for tool use: temperature 0.1, top-k 50, repetition penalty 1.1. Context 16,384 tokens; a longer conversation fails with a message to start a new one.
 - **llama.cpp build:** llama.cpp's release XCFramework has no simulator slice, and stupid-app refuses a binary target without one, so `scripts/build-llama-xcframework.sh` builds b12774 for iOS devices and the simulator, strips the debug symbols (260 MB → 42 MB, a 13 MB zip) and the zip is attached to this repo's `llama-b12774-dotprod` release, which `Package.swift`'s `llama` binary target downloads. The device slice is built for ARMv8.2 with FP16 and dot product (`GGML_CPU_ARM_ARCH`): llama.cpp's script builds it for generic arm64, whose CPU path had no dot-product instructions at all (the first release, `llama-b12774`, was built that way and is no longer used). That needs an A13 or later, so the app checks `hw.optional.arm.FEAT_DotProd` and on an A12 (iPhone XS and XR, which run iOS 18) shows the model as not available. It's a dynamic framework, about 14 MB in the app. The target is iOS-only through a platform condition, so `swift test` on macOS builds without it.
@@ -238,9 +238,14 @@
 
 ## Accounts
 
-Settings start with an account: **ChatGPT** (Sign in with ChatGPT, the user's ChatGPT plan), **OpenRouter** (OAuth,
-a key on the user's OpenRouter account) or **Custom** (the earlier setup: a provider preset or any OpenAI-compatible
-base URL, with a pasted key). Settings saved before accounts existed decode as Custom, so nothing changes for them.
+Settings → Accounts lists every account, as stupid social does: **ChatGPT** (Sign in with ChatGPT, the user's ChatGPT
+plan) and **OpenRouter** (OAuth, a key on the user's OpenRouter account) while signed in, and any number of **servers**
+(`ServerAccount`: a provider preset or any OpenAI-compatible base URL, with a pasted key). "Add Account" opens a sheet:
+Sign In (ChatGPT, OpenRouter, each hidden once signed in) and API Key (OpenAI, Anthropic, Groq, DeepSeek, Ollama,
+LM Studio, Other Server). A server is added only after its models list with the key, so a wrong URL or key fails
+there, not in a chat. Tapping an account shows who is signed in or the server's URL and key (saved when a field is
+left), with Sign Out or Remove Account behind a centered confirmation; its models leave the model menu, and the chosen
+model with them if it was on it.
 Claude subscription sign-in is deliberately absent: Anthropic's terms (Feb 2026) limit Free/Pro/Max OAuth tokens to
 Claude Code and Claude.ai, so Claude is reached through OpenRouter or the Custom account's Anthropic preset with an
 API key.
@@ -259,7 +264,7 @@ API key.
   to either address, so its listener binds `127.0.0.1` and `::1`. The app stays in the foreground while the sheet is
   up, so the listener can answer. When the callback arrives the sheet is cancelled. Ports start at 1455 (ChatGPT)
   and 3000 (OpenRouter) and move up to nine higher if taken; only the port may change between ChatGPT sign-ins.
-  The callback's `state` is checked before anything else; a mismatch shows an error in the Account section.
+  The callback's `state` is checked before anything else; a mismatch shows an error on the sign-in screen.
 - **Sign in with ChatGPT** (developers.openai.com/siwc, open-source/local-app flow): PKCE + OIDC public client.
   The first sign-in registers with `client_id=dynamic_agent_client`, `agent_name_hint=stupid agent` and this
   install's `ext_agent_host_id` (`urn:uuid:…`, made once and kept in shared defaults); the callback issues the
@@ -282,25 +287,58 @@ API key.
   wraps the stream function and sets each request's bearer from the account in the saved settings, read when the
   request starts, so a switch in Settings applies to open conversations. A missing credential ends the request with
   an error saying where to sign in.
-- **Switching accounts** keeps the model, recent models, reasoning and image settings of the account being left
-  (`otherAccountModels`) and restores them when it's chosen again. A first ChatGPT model is marked as reasoning and
-  accepting images.
+- **The model's account:** `ModelSettings.account` is the account of the chosen model (`ModelAccount`: `.chatGPT`,
+  `.openRouter` or `.server(id)`), so choosing a model on another account switches requests, the fast model and the
+  keyboard to it. The fast model resets when the account changes, since it was set for the other one. The on-device
+  model keeps the account.
+- **Starting model:** signing in with no usable model chosen starts on OpenRouter's `openrouter/auto` or the first
+  model on the ChatGPT plan. Servers list too many models to guess; the chat list then offers "Choose a Model".
+- **Saved before accounts were a list:** `ModelSettings.init(from:)` reads the old shape: `preset`/`baseURL` become
+  one server with id `custom` (only when the custom account was used, so a signed-in user doesn't get a server made
+  from the default preset), whose key stays under `apiKey`; `recentModelIds` and `otherAccountModels` become
+  `recentModels` on their accounts. `otherAccountModels` was a dictionary keyed by an enum, which JSONEncoder writes
+  as a flat `[key, value, …]` array, so both shapes decode. New settings encode only the new keys.
+
+## Choosing the model
+
+- **Where:** a brain button at the top right of a chat (`ModelMenu` in `AgentChatView.swift`, a SwiftUI `Menu` in
+  the navigation bar; it used to be chatkit's composer menu). The menu is headed by the model id and lists the recent
+  models across accounts (`ModelSettings.recentModels`, up to six, each with its account and the full id), the
+  downloaded on-device model, "Choose Model…" and, when the model thinks, a Thinking submenu (Off, Minimal, Low,
+  Medium, High; Medium by default). The choice is app-wide and saved, so open chats use it from their next request
+  and new chats start on it. Settings has no Model section any more.
+- **Choose Model…** (`ModelPickerView`): every usable account's `GET /models`, loaded together and kept for the
+  launch, in a section per account (the chosen model's first), searchable, with a brain and a photo icon on models
+  that think or see images, and "Use …" for a typed id on each account.
+- **Detection, no toggles:** a model's `reasoning` and `acceptsImages` are set when it's chosen
+  (`ListedModel` in `ModelCapabilities.swift`). The model list says first where it can: OpenRouter's
+  `supported_parameters` (`reasoning`) and `architecture.input_modalities`, Anthropic's `capabilities.thinking` and
+  `capabilities.image_input`, Codex-style `supported_reasoning_levels` and `input_modalities`. Where it doesn't
+  (OpenAI, ChatGPT's list as far as known, Groq, DeepSeek, local servers), models.dev's catalog fills in (opencode's
+  source): `reasoning` and `modalities.input`, by the account's provider key, else the same id or short name under any
+  provider. A model nobody describes gets neither. `ModelCatalogStore` downloads `https://models.dev/api.json`
+  (7 MB, about 700 KB gzipped) at most once a day, keeps the cut-down catalog (about 650 KB) in Caches, and uses the
+  saved copy when a fetch fails; without one, choosing such a model fails with the error rather than guessing.
+- **Kept up to date:** recent models store what was detected; choosing one from the menu applies that at once and
+  detects again in the background, as does launch for the chosen model, so settings from before detection (set by
+  hand) and changed models correct themselves. Those background failures are only logged, since the saved values
+  still work.
 
 ## Settings
 
 - **Shared with the keyboard:** `SettingsStore.shared()` keeps settings in the App Group's user defaults (`group.net.stupidtech.StupidAgent`) and the key in the Keychain with the App Group as its access group, so the keyboard reads both. `migrate()` runs at launch: settings, and the key, saved by earlier versions in standard defaults and the app's own Keychain group move over; the shared key is written before the old copy is deleted. A failed migration shows in Settings. The keyboard extension has the same App Group entitlement (`Keyboard.entitlements`) and capability in `stupid-app.yml`; the group must be associated with the extension's bundle ID in the Developer Portal before `signing setup`.
-- `ModelSettings` is stored in user defaults. Secrets go in the Keychain (`net.stupidtech.StupidAgent`, after first unlock, this device only): the custom key as `apiKey`, the OpenRouter key as `openRouterKey`, the ChatGPT tokens as JSON in `chatGPTTokens`.
+- `ModelSettings` is stored in user defaults. Secrets go in the Keychain (`net.stupidtech.StupidAgent`, after first unlock, this device only): each server's key as `apiKey.<server id>` (the server migrated from before accounts were a list keeps `apiKey`), the OpenRouter key as `openRouterKey`, the ChatGPT tokens as JSON in `chatGPTTokens`.
 - **Simulator exception:** stupid-app ad-hoc signs simulator builds without Keychain access, so Keychain writes fail with -34018 (`errSecMissingEntitlement`). In simulator builds (and in tests, through `secretsInDefaults`) secrets are stored in user defaults. Device builds only use the Keychain.
 - **Save order:** the key is stored before the settings, so a failed key write changes nothing.
 - **Keys:** OpenAI, Anthropic, OpenRouter, Groq and DeepSeek need one; Ollama, LM Studio and Custom don't.
 - **OpenRouter:** requests carry `HTTP-Referer` and `X-Title` so OpenRouter shows the app's name.
 - **Local servers:** ATS allows local networking (`NSAllowsLocalNetworking`), with a local network usage description, for models on a computer on the same network.
-- **Saving:** changes save as they're made; the form has only Done. Toggles and pickers save at once. Text fields (base URL, API key, model ID, fast model) save when they're left (Return, focus moving away, Done, or the sheet being swiped away), so a half-typed URL or key never reaches the open conversations. Nothing blocks saving an incomplete account: the Account section says what's missing ("Needs an API key."), and the chat list asks to set up a model while nothing can send. There used to be Cancel and Save, with Save disabled until the account could send; toggles and pickers were lost if the sheet was swiped away, while sign-in, the on-device model and browser data applied at once.
-- **Form loading:** the settings form loads the saved settings once. `onAppear` runs again when the model picker pops back and used to discard edits. The provider picker sets the base URL through its binding only when the user picks; an `onChange` used to also fire while the saved settings loaded.
+- **Saving:** changes save as they're made; the form has only Done. Toggles and pickers write through `AppModel.update`, which starts from the saved settings, so the form never holds a stale copy that would undo a model chosen in a chat or an account added in the sheet (it used to copy the settings once and save the whole copy). Text fields (a server's URL and key, the fast model) save when they're left (Return, focus moving away, Done, or the sheet being swiped away), so a half-typed URL or key never reaches the open conversations. The chat list offers "Add an Account" with no usable account, and "Choose a Model" with one but no model chosen.
 
 ## Conversation list
 
 - **Rows:** laid out like Messages: a gray avatar with the brain, the title (semibold) with the time and a chevron (the navigation link's own chevron is hidden), and two lines of the last message. The time reads as Messages shows it: the time today, "Yesterday", the weekday within a week, else the date. The list is plain, with separators starting at the text and none above the first row.
+- **New chat on open:** as in the ChatGPT app, the app opens a new chat when it's launched and when it comes back after 10 minutes or more in the background; a quicker switch back keeps the screen. `StupidAgentApp` tracks the scene phase and asks through `AppModel.requestNewChat`; `ConversationsView` pushes the chat, unless no model is set up or the chat on screen is already empty. It remembers the last request it handled: its `onChange(initial:)` runs again whenever the list reappears, and going back from a chat opened another new chat. A launch in the background (the Action Button's intent) counts at the first activation.
 - **Search and compose:** as in Messages on iOS 26, the search field and the compose button share the bottom toolbar (`DefaultToolbarItem(kind: .search, placement: .bottomBar)` beside the button). Search matches titles and previews, not whole transcripts, and shows "No Results" when nothing matches. Before iOS 26 the field sits under the title and compose in the top bar.
 - **Previews:** `ConversationSummary.preview` is the agent's last reply (its Markdown rendered to plain text), else the user's last message, on one line, up to 200 characters. It's kept in `index.json`. Entries saved before previews get one from their conversation the first time the list reads them, and the index is rewritten.
 
@@ -317,7 +355,7 @@ API key.
 - **Updates:** the adapter is `ChatLiveUpdating`. It observes the session with `withObservationTracking`, writes the changed records and calls `onChange` (for busy, typing, the title and the model menu, which aren't in the records); there is no polling.
 - **Typing:** while the agent works and nothing of its reply shows yet, it appears as typing (`ChatTyping`).
 - **Sending:** `send` hands the text to the session and returns nil. The session shows the message as sending (`queued`) until the agent takes it in: at once for a new prompt, after the current tool calls for one that steers a run. A message sent after the agent last checked for steering starts the next run when the current one ends.
-- **Model menu:** the adapter adopts chatkit's `ChatComposerMenus`. A brain icon at the end of the composer's text row opens a menu headed by the current model id, with the recent models (`ModelSettings.recentModelIds`, up to six, most recent first, checkmark on the current) and "Choose Model…". That opens `ModelPickerView`: the server's `GET /models`, searchable, and any typed id ("Use …"). Choosing switches the app-wide model (`AppModel.selectModel`), the same setting Settings changes, so every conversation uses it from its next request. Switching keeps the model being left in the recents, including one set before recents were kept. Settings saved before `recentModelIds` existed decode with defaults (`ModelSettings.init(from:)`).
+- **Model menu:** at the top right of the chat, not in the composer (see Choosing the model). The title's subtitle is still the model's short name.
 - **Stop:** the adapter adopts chatkit's `ChatStoppable` (`isBusy` = `session.isRunning`, `stop()` = `session.stop()`), so while the agent works the composer's send button becomes a stop button in its place; tapping it stops the run. (`observe()` already tracks `isRunning`, so the change reaches the composer through `onChange`.)
 - **Toolbar:** the screen adds alerts for file changes and failed sends.
 - **Kit settings:** the kit's `ChatKit` launch settings (network icon, events) are left at their defaults.
