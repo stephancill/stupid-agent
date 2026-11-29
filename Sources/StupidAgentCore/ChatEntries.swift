@@ -236,3 +236,66 @@ func browserSummary(_ arguments: JSONObject) -> String {
     if let ref = arguments["ref"]?.intValue ?? arguments["ref"]?.stringValue.flatMap({ Int($0) }) { return "\(action) \(ref)" }
     return action
 }
+
+/// A run of steps in a line, the way a collapsed group reads: "Thought, read 2 files, ran code (1 failed)". Kinds keep
+/// the order they first appear in.
+public func stepsSummary(_ steps: [ChatStep]) -> String {
+    var order: [StepKind] = []
+    var counts: [StepKind: Int] = [:]
+    for step in steps {
+        let kind = StepKind(step)
+        if counts[kind] == nil { order.append(kind) }
+        counts[kind, default: 0] += 1
+    }
+    let text = order.map { $0.phrase(count: counts[$0] ?? 0) }.joined(separator: ", ")
+    let failed = steps.count(where: {
+        if case let .tool(call) = $0 { call.status == .failed || call.status == .interrupted } else { false }
+    })
+    let line = text.prefix(1).uppercased() + text.dropFirst()
+    return failed > 0 ? "\(line) (\(failed) failed)" : line
+}
+
+private enum StepKind: Hashable {
+    case thought, read, change, memory, explore, webSearch, webPage, code, apiLookup, browser, query, view, apps, other
+
+    init(_ step: ChatStep) {
+        guard case let .tool(call) = step else {
+            self = .thought
+            return
+        }
+        self = switch call.name {
+        case "read": .read
+        case "write", "edit": WritePolicy(path: call.summary) == .memory ? .memory : .change
+        case "ls", "find", "grep": .explore
+        case "web_search": .webSearch
+        case "web_fetch": .webPage
+        case "javascript", iosToolName: .code
+        case "ios_api": .apiLookup
+        case browserToolName: .browser
+        case "sqlite": .query
+        case showViewToolName: .view
+        case "apps": .apps
+        default: .other
+        }
+    }
+
+    func phrase(count: Int) -> String {
+        let one = count == 1
+        return switch self {
+        case .thought: "thought"
+        case .read: one ? "read a file" : "read \(count) files"
+        case .change: one ? "changed a file" : "changed \(count) files"
+        case .memory: one ? "saved a memory" : "saved \(count) memories"
+        case .explore: "looked through files"
+        case .webSearch: one ? "searched the web" : "searched the web \(count) times"
+        case .webPage: one ? "read a web page" : "read \(count) web pages"
+        case .code: one ? "ran code" : "ran code \(count) times"
+        case .apiLookup: one ? "looked up an iOS API" : "looked up \(count) iOS APIs"
+        case .browser: "used the browser"
+        case .query: one ? "queried a database" : "ran \(count) queries"
+        case .view: one ? "showed a view" : "showed \(count) views"
+        case .apps: "looked at other apps"
+        case .other: one ? "used a tool" : "used \(count) tools"
+        }
+    }
+}

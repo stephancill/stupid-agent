@@ -187,14 +187,26 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         case .agent:
             return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: entry.text, isMarkdown: true, isOwn: false)
         case .steps:
-            // Chips only, so the kit draws them without a bubble.
-            return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: nil, embeds: entry.steps.map { .activity(activity(for: $0)) }, isOwn: false)
+            // Activities only, so the kit draws them without a bubble.
+            return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: nil, embeds: [.activity(group(for: entry.steps))], isOwn: false)
         case .notice where entry.isError:
             // A bubble from the agent, since the kit draws system captions without their buttons.
             return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: entry.text, isOwn: false, isNotice: true, buttons: offersRetry ? [[Self.retryButton]] : [])
         case .notice:
             return ChatMessage(id: entry.id, sender: Self.system, timestamp: entry.timestamp, text: entry.text, isOwn: false, isNotice: true)
         }
+    }
+
+    /// One step as its own row; several as a row that sums them up and opens to list them. While one runs, the row
+    /// shows it, so the user sees what is happening without opening the group.
+    private func group(for steps: [ChatStep]) -> ChatActivity {
+        let activities = steps.map { activity(for: $0) }
+        if activities.count == 1 { return activities[0] }
+        if let running = activities.last(where: { $0.state == .running }) {
+            return ChatActivity(title: running.title, systemImage: running.systemImage, state: .running, steps: activities)
+        }
+        let failed = activities.contains { $0.state == .failed }
+        return ChatActivity(title: stepsSummary(steps), systemImage: "list.bullet", state: failed ? .failed : .done, steps: activities)
     }
 
     private func activity(for step: ChatStep) -> ChatActivity {
@@ -240,8 +252,8 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
 
     private static func title(for call: ToolCallItem) -> String {
         switch call.status {
-        case .preparing, .running, .succeeded: call.title
-        case .failed: "\(call.title) · Failed"
+        // A failed row has a warning beside its title.
+        case .preparing, .running, .succeeded, .failed: call.title
         case .interrupted: "\(call.title) · Stopped"
         }
     }

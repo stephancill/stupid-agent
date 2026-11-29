@@ -682,3 +682,13 @@ extension ModelSettings {
         )
     }
 }
+
+@Suite struct StepsSummaryTests {
+    @Test func sumsUpARunOfSteps() {
+        func tool(_ name: String, _ path: String = "", _ status: ToolCallItem.Status = .succeeded) -> ChatStep {
+            .tool(ToolCallItem(id: UUID().uuidString, name: name, summary: path, arguments: [:], status: status))
+        }
+        #expect(stepsSummary([.thinking("hm", isActive: false), tool("read", "a.md"), tool("read", "b.md"), tool("javascript", "", .failed)]) == "Thought, read 2 files, ran code (1 failed)")
+        #expect(stepsSummary([tool("write", "memory/runs.md"), tool("ls"), tool("grep")]) == "Saved a memory, looked through files")
+    }
+}
