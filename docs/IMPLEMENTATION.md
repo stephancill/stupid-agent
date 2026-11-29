@@ -344,5 +344,6 @@ API key.
 - Build 5 (1.0.0, 2026-11-28) adds the Anthropic preset on swift pi 0.5.0's Claude Messages provider. Shipped locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
 - Build 6 (1.0.0, 2026-11-29) adds the in-app browser, the on-device model (llama.framework embedded, built with dot product) and the Action Button's widget extension, and leaves the keyboard extension out. The widget's distribution profile was made for this build (`signing setup --kind distribution --bundle-id net.stupidtech.StupidAgent.widget`). Shipped locally: a 15.5 MB IPA, `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
 - Build 7 (1.0.0, 2026-11-29) adds the minimized browser bar, settings that save as they change, the keyboard put away before the browser sheet opens, and stupid chatkit 0.10.9. Shipped locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
+- Build 8 (1.0.0, 2026-11-29) moves to stupid chatkit 0.10.10, whose typing row no longer jumps the list at each tool round. Shipped locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
 - **Risk:** `SandboxBridge` looks up private `container_query_*` and sandbox-extension functions by name. App Store Connect's upload checks may flag those names even for internal TestFlight.
 
