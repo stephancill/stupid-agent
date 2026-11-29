@@ -692,3 +692,15 @@ extension ModelSettings {
         #expect(stepsSummary([tool("write", "memory/runs.md"), tool("ls"), tool("grep")]) == "Saved a memory, looked through files")
     }
 }
+
+@Suite struct StreamingTextTests {
+    @Test func showsTextOnlyOnceWritten() {
+        var streaming = AssistantMessage(content: [.text(TextContent(text: "Looking"))], api: "x", provider: "x", model: "x", stopReason: .stop, timestamp: 1)
+        #expect(chatEntries(messages: [], streaming: streaming, runningToolCalls: [], isRunning: true).isEmpty)
+        streaming.content.append(.toolCall(ToolCall(id: "c1", name: "ls", arguments: [:])))
+        let entries = chatEntries(messages: [], streaming: streaming, runningToolCalls: [], isRunning: true)
+        #expect(entries.map(\.kind) == [.agent, .steps])
+        #expect(entries[0].text == "Looking")
+        #expect(entries[1].hasStepInProgress)
+    }
+}

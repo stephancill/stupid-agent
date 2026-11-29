@@ -60,8 +60,9 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     }
 
     var typingNames: [String] {
-        // The agent "types" while it works and nothing of its reply shows yet.
-        guard session.isRunning, session.streamingMessage == nil, session.runningToolCalls.isEmpty else { return [] }
+        // The agent "types" while it works, except while a step row glimmers: replies arrive whole, so typing stands in
+        // for the text being written.
+        guard session.isRunning, session.entries.last?.hasStepInProgress != true else { return [] }
         return [Self.agentUser.name ?? "stupid agent"]
     }
 

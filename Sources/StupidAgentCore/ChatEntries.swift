@@ -131,7 +131,10 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
                 if !text.isEmpty || isActive { addStep(.thinking(text, isActive: isActive), at: index) }
             case let .text(block):
                 let text = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { continue }
+                // Text isn't shown as it streams: it arrives whole once the model moves past it (a later block, or the
+                // response's end), and the chat shows typing meanwhile.
+                let isBeingWritten = streaming && index == message.content.count - 1
+                guard !text.isEmpty, !isBeingWritten else { continue }
                 if !steps.isEmpty {
                     appendSteps(steps, id: "\(id)-s\(stepsStart)", timestamp: timestamp, streaming: streaming)
                     steps = []
@@ -296,6 +299,18 @@ private enum StepKind: Hashable {
         case .view: one ? "showed a view" : "showed \(count) views"
         case .apps: "looked at other apps"
         case .other: one ? "used a tool" : "used \(count) tools"
+        }
+    }
+}
+
+public extension ChatEntry {
+    /// A run of steps with one still going: thinking being written, or a tool call being prepared or running.
+    var hasStepInProgress: Bool {
+        steps.contains { step in
+            switch step {
+            case let .thinking(_, isActive): isActive
+            case let .tool(call): call.status == .preparing || call.status == .running
+            }
         }
     }
 }
