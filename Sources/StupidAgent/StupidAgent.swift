@@ -15,6 +15,11 @@ struct StupidAgentApp: App {
     @State private var model = AppModel()
     @State private var alarms = AlarmScheduler.shared
     @Environment(\.scenePhase) private var scenePhase
+    /// Whether the app has been in the foreground since it launched, and when it last went to the background: the
+    /// first activation, and coming back after `freshStartAfter`, open a new chat.
+    @State private var hasBeenActive = false
+    @State private var backgroundedAt: Date?
+    private static let freshStartAfter: TimeInterval = 10 * 60
 
     var body: some Scene {
         WindowGroup {
@@ -23,7 +28,9 @@ struct StupidAgentApp: App {
                 // full-bleed, so it's told the bar's height to keep its composer above it.
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if model.webBrowser.bar.isShown {
-                        BrowserBarView(host: model.webBrowser)
+                        // Rises from the bottom as the browser sheet goes down over it (`BrowserHost`).
+                        BrowserBarView(host: model.webBrowser, aboveToolbar: model.barFloatsAboveToolbar)
+                            .transition(.move(edge: .bottom))
                     }
                 }
                 .environment(\.chatBottomInset, model.webBrowser.bar.isShown ? BrowserBarView.height : 0)
@@ -37,7 +44,15 @@ struct StupidAgentApp: App {
                     #endif
                 }
                 .onChange(of: scenePhase, initial: true) { _, phase in
-                    if phase == .active { Task { await alarms.runPending() } }
+                    if phase == .background { backgroundedAt = Date() }
+                    guard phase == .active else { return }
+                    Task { await alarms.runPending() }
+                    // As the ChatGPT app does: a launch, or a return after a while, starts a new chat; a quick switch
+                    // back keeps the screen the user left.
+                    let awayLong = backgroundedAt.map { Date().timeIntervalSince($0) >= Self.freshStartAfter } ?? false
+                    if !hasBeenActive || awayLong { model.requestNewChat() }
+                    hasBeenActive = true
+                    backgroundedAt = nil
                 }
                 .alert("Alarms", isPresented: Binding(get: { alarms.outcome != nil }, set: { if !$0 { alarms.outcome = nil } })) {
                     Button("OK") {}
@@ -340,6 +355,22 @@ final class AppModel {
             try settingsStore.setAPIKey(nil, server: id)
         }
         reloadCredentials()
+    }
+
+    /// The Chats list, not a chat, is on screen (`ConversationsView`).
+    var showsChatList = true
+
+    /// The browser bar floats above the Chats list's bottom toolbar, which iOS 26 has.
+    var barFloatsAboveToolbar: Bool {
+        guard #available(iOS 26.0, *) else { return false }
+        return showsChatList
+    }
+
+    /// Bumped to ask the chat list to open a new chat (`ConversationsView`).
+    private(set) var newChatRequest = 0
+
+    func requestNewChat() {
+        newChatRequest += 1
     }
 
     func newConversation() -> UUID {

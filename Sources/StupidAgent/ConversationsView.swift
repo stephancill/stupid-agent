@@ -10,6 +10,9 @@ struct ConversationsView: View {
     @State private var choosingModel = false
     @State private var pendingDelete: ConversationSummary?
     @State private var query = ""
+    /// The last new-chat request handled: the list's `onChange(initial:)` runs again whenever the list reappears, such
+    /// as on going back from a chat, which opened a new chat each time.
+    @State private var handledNewChatRequest = 0
 
     /// The chats whose title or last message has the search text.
     private var shownConversations: [ConversationSummary] {
@@ -99,7 +102,24 @@ struct ConversationsView: View {
                 Text("This deletes the conversation. Files the agent made stay in your workspace.")
             }
             .onChange(of: path) { model.refresh() }
+            // The browser bar floats above this screen's bottom toolbar and docks on a chat, moving as screens change.
+            .onChange(of: path.isEmpty, initial: true) { _, isEmpty in
+                withAnimation(.smooth(duration: 0.35)) { model.showsChatList = isEmpty }
+            }
+            .onChange(of: model.newChatRequest, initial: true) { _, request in
+                openNewChat(request: request)
+            }
         }
+    }
+
+    /// Opens a new chat when the app asks (at launch, or back after a while), unless no model is set up or the chat
+    /// on screen is already an empty one.
+    private func openNewChat(request: Int) {
+        guard request > handledNewChatRequest else { return }
+        handledNewChatRequest = request
+        guard model.isConfigured else { return }
+        if let current = path.last, model.session(for: current)?.messages.isEmpty == true { return }
+        path = [model.newConversation()]
     }
 
     private var newChatButton: some View {
