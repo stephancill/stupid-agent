@@ -45,7 +45,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     var key: String { "agent:\(session.conversation.id.uuidString)" }
 
     var info: ChatInfo {
-        ChatInfo(title: session.conversation.title, subtitle: app.settings.modelId, showsSenderNames: false)
+        ChatInfo(title: session.conversation.title, subtitle: modelDisplayName(app.settings.modelId), showsSenderNames: false)
     }
 
     private static let chooseItemId = "choose"
@@ -54,14 +54,21 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     /// The model the agent answers with: the recent ones, then the server's full list.
     var composerMenu: ChatComposerMenu? {
         let settings = app.settings
-        guard !settings.modelId.isEmpty else { return nil }
-        let models = settings.menuModelIds.map { id in
-            let name = shortModelName(id)
-            return ChatComposerMenuItem(id: Self.modelItemPrefix + id, title: name, subtitle: name == id ? nil : id, isSelected: id == settings.modelId)
+        let onDevice = OnDeviceModel.current.modelId
+        let downloaded = app.onDeviceModel.state == .ready
+        // With no account the downloaded model can still be chosen.
+        guard !settings.modelId.isEmpty || downloaded else { return nil }
+        // The on-device model is always offered once downloaded, whatever the On-Device Model setting.
+        var ids = settings.menuModelIds
+        if downloaded, !ids.contains(onDevice) { ids.append(onDevice) }
+        let models = ids.map { id in
+            let name = modelDisplayName(id)
+            return ChatComposerMenuItem(id: Self.modelItemPrefix + id, title: name, subtitle: name == id || id == onDevice ? nil : id, isSelected: id == settings.modelId)
         }
         let choose = ChatComposerMenuItem(id: Self.chooseItemId, title: "Choose Model…", systemImage: "magnifyingglass")
         // A brain at the end of the text row; the menu is headed by the full model id.
-        return ChatComposerMenu(title: settings.modelId, accessibilityLabel: "Model", systemImage: "brain", sections: [models, [choose]])
+        let title = settings.usesOnDeviceModel ? modelDisplayName(settings.modelId) : settings.modelId
+        return ChatComposerMenu(title: title.isEmpty ? "Model" : title, accessibilityLabel: "Model", systemImage: "brain", sections: [models, [choose]])
     }
 
     func selectComposerMenuItem(_ itemId: String) {

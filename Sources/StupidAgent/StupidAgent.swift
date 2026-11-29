@@ -4,6 +4,7 @@ import Observation
 import PiAI
 import PiTools
 import StupidAgentCore
+import StupidAgentLocalModel
 import StupidAgentNative
 import StupidChatKit
 import SwiftUI
@@ -63,8 +64,11 @@ final class AppModel {
     private let scriptRuntime: NativeScriptRuntime
     /// Shows saved views, for the agent's show_view, chat cards and Settings → Views.
     let viewHost: ViewHost
+    /// The downloadable on-device model, for conversations and the Action Button.
+    let onDeviceModel = OnDeviceModelStore()
 
     init() {
+        Connectivity.start()
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         workspace = Workspace(root: documents)
         scriptRuntime = NativeScriptRuntime(workspace: documents)
@@ -97,7 +101,14 @@ final class AppModel {
         if settings.allowOtherApps { containerIndex.start() }
     }
 
-    var isConfigured: Bool { settings.isComplete(hasCredential: hasCredential(for: settings.account)) }
+    /// Whether the account can list and run its models: signed in, or a server (and key) set.
+    var isConfiguredOnline: Bool {
+        settings.isComplete(hasCredential: hasCredential(for: settings.account))
+    }
+
+    var isConfigured: Bool {
+        settings.canSend(hasCredential: hasCredential(for: settings.account), onDeviceModelDownloaded: onDeviceModel.state == .ready)
+    }
 
     func hasCredential(for account: ModelAccount) -> Bool {
         switch account {
@@ -220,8 +231,14 @@ final class AppModel {
         return AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
             containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewHost,
-            // The account is read per request, so a session follows a switch made in Settings.
-            streamFunction: authorizing(credentials: credentials, account: { settingsStore.load().account }))
+            // The account and the on-device setting are read per request, so a session follows Settings and the
+            // connection as they change.
+            streamFunction: OnDevice.streamFunction(
+                online: authorizing(credentials: credentials, account: { settingsStore.load().account }),
+                useOnDevice: { OnDevice.routes(settingsStore.load()) }
+            ),
+            // The runner generates on its own thread, which the agent's abort doesn't reach.
+            onStop: { LlamaRunner.shared.cancel() })
     }
 
     /// A first file, so the workspace folder shows in the Files app and the agent has something to read.

@@ -30,12 +30,14 @@ Sources/
     SandboxBridge.swift   # Sandbox extensions for other apps' containers (worse_query technique)
     SandboxContainers.swift # Container discovery and grants, as AppContainerAccess; background inode-scan index
     ContainerIndex.swift  # @Observable over the background index, for the Settings progress UI
-  StupidAgentKeyboard/    # Keyboard extension (iOS only): the voice assistant
+    OnDeviceModelStore.swift # Downloading the on-device model, connectivity, routing requests to it
+  StupidAgentKeyboard/    # Keyboard extension (iOS only): the voice assistant. Switched off: not in stupid-app.yml, Features.keyboard false
     KeyboardViewController.swift # Listen, auto-stop on silence, run the assistant, show the reply
     WebAudioCapture.swift # Microphone through a hidden WKWebView (from ios-keyboard-dictation)
   StupidAgentWidget/      # Widget extension (iOS only): the Action Button control and the voice Live Activity
   StupidAgentActivity/    # The voice Live Activity's attributes, shared by the app and the widget extension
   StupidAgentNative/      # iOS only, app only: NativeScriptRuntime (the ios tool's runtime) and ViewLibrary (views' ui helpers); empty on macOS
+  StupidAgentLocalModel/  # iOS only, app only: LlamaRunner (llama.cpp) and the on-device stream function; empty on macOS
   NativeScriptShim/       # Objective-C shim exposing NativeScript's header to Swift (no module map upstream)
   StupidAgentCore/        # No UI; tested with `swift test` on macOS
     ModelSettings.swift   # Accounts, provider presets, ModelSettings, SettingsStore (shared with the keyboard), Credentials, model listing
@@ -54,7 +56,10 @@ Sources/
     ViewTools.swift       # ViewPresenter, SavedView (views/*.js) and the show_view tool
     IOSAPITool.swift      # ios_api: Objective-C runtime lookup with NativeScript's JavaScript names
     TitleGenerator.swift  # Short conversation titles from the first message
+    OnDeviceModel.swift   # The on-device model, when it's used, LFM3's chat format and output parsing
 Tests/StupidAgentCoreTests/
+scripts/
+  build-llama-xcframework.sh # Builds the llama.cpp XCFramework release the `llama` binary target downloads
 ```
 
 Keep this section in sync when files are added, moved or renamed.
@@ -70,6 +75,9 @@ Keep this section in sync when files are added, moved or renamed.
   - NativeScript's iOS runtime (`https://github.com/NativeScript/ios-spm`, exact version): three dynamic frameworks,
     linked by the app only. stupid-app 0.0.34 or later embeds them; extensions can't embed dynamic frameworks yet, so
     the keyboard must never depend on `StupidAgentNative`
+  - llama.cpp (the `llama` binary target): a dynamic XCFramework with iOS device (dot product, A13 and later) and
+    simulator slices, built by `scripts/build-llama-xcframework.sh` and attached to a `llama-<tag>-dotprod` release of
+    this repo (upstream's has no simulator slice and no dot product). App only, like NativeScript: the keyboard must never depend on `StupidAgentLocalModel`
 - The chat screen is chatkit's: extend it through the adapter, and change chatkit itself in `../stupid-chatkit` (see its
   AGENTS.md). While working on a dependency, point at a local checkout with `.package(path:)`, but never commit that.
 - Follow the stupid iOS design rules: native components, no monospaced fonts, at most two font sizes per group,

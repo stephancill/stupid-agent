@@ -22,12 +22,14 @@ struct SettingsView: View {
     @State private var signingIn = false
     @State private var signInError: String?
     @State private var confirmSignOut = false
+    @State private var confirmDeleteModel = false
 
     var body: some View {
         NavigationStack {
             Form {
                 accountSection
                 modelSection
+                onDeviceSection
 
                 Section {
                     Toggle("Ask Before Changing Files", isOn: $settings.confirmFileChanges)
@@ -65,19 +67,28 @@ struct SettingsView: View {
                     TextField("Fast Model", text: $settings.assistantModelId, prompt: Text(assistantModelPlaceholder))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    NavigationLink("Set Up Keyboard") { KeyboardSetupView() }
+                    if Features.keyboard {
+                        NavigationLink("Set Up Keyboard") { KeyboardSetupView() }
+                    }
                 } header: {
-                    Text("Keyboard")
+                    Text(Features.keyboard ? "Keyboard" : "Fast Model")
                 } footer: {
-                    Text("Ask for reminders, events, alarms, timers and writing from the stupid agent keyboard in any app. It uses this account with a fast model, which also names conversations; leave it empty for \(assistantModelPlaceholder).")
+                    if Features.keyboard {
+                        Text("Ask for reminders, events, alarms, timers and writing from the stupid agent keyboard in any app. It uses this account with a fast model, which also names conversations; leave it empty for \(assistantModelPlaceholder).")
+                    } else {
+                        Text("The Action Button and conversation titles use this account with a fast model; leave it empty for \(assistantModelPlaceholder).")
+                    }
                 }
 
                 Section {
+                    if !Features.keyboard {
+                        NavigationLink("Permissions") { KeyboardSetupView() }
+                    }
                     NavigationLink("Voice Request Log") { VoiceAskLogView() }
                 } header: {
                     Text("Action Button")
                 } footer: {
-                    Text("Add the \u{201C}Ask stupid agent\u{201D} control to the Action Button in Settings → Action Button → Controls. It listens without opening the app and shows what it heard in a Live Activity. It uses the microphone and speech permissions from Set Up Keyboard.")
+                    Text("Add the \u{201C}Ask stupid agent\u{201D} control to the Action Button in Settings → Action Button → Controls. It listens without opening the app and shows what it heard in a Live Activity. It uses the microphone and speech permissions from \(Features.keyboard ? "Set Up Keyboard" : "Permissions").")
                 }
 
                 if let error = saveError ?? model.settingsStorageError {
@@ -94,7 +105,10 @@ struct SettingsView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
-                        .disabled(!settings.isComplete(hasCredential: settings.account == .custom ? !apiKey.isEmpty : signedIn))
+                        .disabled(!settings.canSend(
+                            hasCredential: settings.account == .custom ? !apiKey.isEmpty : signedIn,
+                            onDeviceModelDownloaded: model.onDeviceModel.state == .ready
+                        ))
                 }
             }
             .onAppear {
@@ -104,14 +118,60 @@ struct SettingsView: View {
                 apiKey = model.apiKey ?? ""
                 if signedIn { loadModels() }
             }
+            .alert("Delete the On-Device Model?", isPresented: $confirmDeleteModel) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) { model.onDeviceModel.delete() }
+            } message: {
+                Text("This frees \(model.onDeviceModel.totalSize). Conversations and the Action Button won't work offline until you download it again.")
+            }
             .alert("Sign Out of \(settings.account.name)?", isPresented: $confirmSignOut) {
                 Button("Cancel", role: .cancel) {}
                 Button("Sign Out", role: .destructive) { signOut() }
             } message: {
                 Text(settings.account == .chatGPT
-                    ? "stupid agent stops using your ChatGPT plan on this iPhone, including in the keyboard."
+                    ? "stupid agent stops using your ChatGPT plan on this iPhone\(Features.keyboard ? ", including in the keyboard" : "")."
                     : "stupid agent forgets its OpenRouter key on this iPhone. Delete the key at openrouter.ai/settings/keys to revoke it.")
             }
+        }
+    }
+
+    /// The downloadable model that runs on this iPhone, and when it's used.
+    @ViewBuilder private var onDeviceSection: some View {
+        let store = model.onDeviceModel
+        Section {
+            switch store.state {
+            case .unsupported:
+                LabeledContent(OnDevice.model.name, value: "Not Available")
+                Text("Needs iPhone 11 or later.").foregroundStyle(.secondary)
+            case .absent:
+                LabeledContent(OnDevice.model.name, value: "Not Downloaded")
+                Button("Download (\(store.totalSize))") { store.download() }
+            case let .downloading(fraction):
+                ProgressView(value: fraction) {
+                    Text("Downloading \(OnDevice.model.name)")
+                } currentValueLabel: {
+                    Text(fraction.formatted(.percent.precision(.fractionLength(0))))
+                }
+                Button("Cancel Download") { store.cancel() }
+            case .verifying:
+                LabeledContent(OnDevice.model.name, value: "Checking…")
+            case .ready:
+                LabeledContent(OnDevice.model.name, value: "Downloaded")
+                Button("Delete Model", role: .destructive) { confirmDeleteModel = true }
+            case let .failed(message):
+                LabeledContent(OnDevice.model.name, value: "Not Downloaded")
+                Text(message).foregroundStyle(.red)
+                Button("Download (\(store.totalSize))") { store.download() }
+            }
+            Picker("Use", selection: $settings.onDeviceModelUse) {
+                ForEach(OnDeviceModelUse.allCases, id: \.self) { use in
+                    Text(use.title).tag(use)
+                }
+            }
+        } header: {
+            Text("On-Device Model")
+        } footer: {
+            Text("Runs on this iPhone, without a connection, in conversations and from the Action Button.\(Features.keyboard ? " The keyboard always uses the account." : "") Liquid AI's LFM3 1.7B, under the LFM Open License.")
         }
     }
 
@@ -161,7 +221,7 @@ struct SettingsView: View {
         }
     }
 
-    /// The model the keyboard uses when its field is empty.
+    /// The fast model used when its field is empty.
     private var assistantModelPlaceholder: String {
         var defaults = settings
         defaults.assistantModelId = ""

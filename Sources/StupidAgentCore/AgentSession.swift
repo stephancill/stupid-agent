@@ -158,6 +158,8 @@ public final class AgentSession {
     nonisolated static let alertDismissal: Duration = .milliseconds(700)
     @ObservationIgnored private var settings: ModelSettings
     @ObservationIgnored private let streamFunction: StreamFunction
+    /// Called on Stop, for work the agent's abort doesn't reach: the on-device model generates on its own thread.
+    @ObservationIgnored private let onStop: (@Sendable () -> Void)?
     @ObservationIgnored private var titleTask: Task<Void, Never>?
 
     /// The model this conversation talks to.
@@ -179,9 +181,11 @@ public final class AgentSession {
         containers: (any AppContainerAccess)? = nil,
         scriptRuntime: (any ScriptRuntime)? = nil,
         viewPresenter: (any ViewPresenter)? = nil,
-        streamFunction: @escaping StreamFunction = defaultStreamFunction
+        streamFunction: @escaping StreamFunction = defaultStreamFunction,
+        onStop: (@Sendable () -> Void)? = nil
     ) {
         self.conversation = conversation
+        self.onStop = onStop
         self.settings = settings
         self.streamFunction = streamFunction
         self.store = store
@@ -379,6 +383,8 @@ public final class AgentSession {
 
     public func stop() {
         resolveApproval(.deny)
+        // Only while running: an idle conversation's Stop (or delete) mustn't cut off another's request.
+        if isRunning { onStop?() }
         Task { await agent.abort() }
     }
 

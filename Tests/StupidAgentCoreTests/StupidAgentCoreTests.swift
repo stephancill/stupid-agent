@@ -420,9 +420,22 @@ private func makeDatabase(in directory: URL) throws -> URL {
     @Test func spellsOutTheComingWeek() throws {
         let now = try #require(LocalTime.parse("2026-11-26T14:05", calendar: calendar)).date
         let prompt = KeyboardAssistant.systemPrompt(now: now, calendar: calendar)
-        #expect(prompt.contains("Now is Thursday 2026-11-26T14:05."))
-        #expect(prompt.contains("Friday 2026-11-27, Saturday 2026-11-28"))
-        #expect(prompt.contains("Thursday 2026-12-03."))
+        #expect(prompt.contains("Today is Thursday 2026-11-26 and the time is 14:05"))
+        #expect(prompt.contains("\n- today: Thursday 2026-11-26\n- tomorrow: Friday 2026-11-27\n- Saturday 2026-11-28\n"))
+        #expect(prompt.contains("\n- Wednesday 2026-12-02\n"))
+        // Six days out: the next Thursday is a week away and isn't listed, so "Thursday" can't be read as today + 7.
+        #expect(!prompt.contains("2026-12-03"))
+        #expect(prompt.contains("full local date and time like 2026-11-26T14:05, never a bare time like 14:05"))
+        #expect(prompt.contains("at 14:05, \"7\" is 19:00 today and \"7 am\" is 07:00 tomorrow"))
+    }
+
+    @Test func worksTheBareHourRuleThroughForTheTime() throws {
+        let example = { (time: String) in
+            KeyboardAssistant.bareHourExample(now: try #require(LocalTime.parse(time, calendar: self.calendar)).date, calendar: self.calendar)
+        }
+        #expect(try example("2026-11-26T06:15") == "at 06:15, \"7\" is 07:00 today and \"7 am\" is 07:00 today")
+        #expect(try example("2026-11-26T07:00") == "at 07:00, \"7\" is 19:00 today and \"7 am\" is 07:00 tomorrow")
+        #expect(try example("2026-11-26T21:30") == "at 21:30, \"7\" is 07:00 tomorrow and \"7 am\" is 07:00 tomorrow")
     }
 
     @Test func leavesTypingOutOfTheActionButton() throws {
@@ -433,7 +446,7 @@ private func makeDatabase(in directory: URL) throws -> URL {
         #expect(keyboard.contains("in the user's iPhone keyboard"))
         #expect(!actionButton.contains("insert_text"))
         #expect(actionButton.contains("Action Button"))
-        #expect(actionButton.contains("Now is Thursday 2026-11-26T14:05."))
+        #expect(actionButton.contains("Today is Thursday 2026-11-26 and the time is 14:05"))
         let names = { (surface: AssistantSurface) in
             KeyboardAssistant.tools(actions: RecordingActions(), surface: surface, calendar: self.calendar).map(\.name)
         }
@@ -511,7 +524,7 @@ private func makeDatabase(in directory: URL) throws -> URL {
     }
 }
 
-private actor RecordingActions: AssistantActions {
+actor RecordingActions: AssistantActions {
     private(set) var calls: [String] = []
 
     private func record(_ call: String) -> String {

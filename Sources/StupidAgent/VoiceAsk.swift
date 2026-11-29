@@ -8,6 +8,7 @@ import Speech
 import Synchronization
 import StupidAgentActivity
 import StupidAgentCore
+import StupidAgentLocalModel
 import SwiftUI
 
 /// Ask by voice from the Action Button, Control Center or Shortcuts without opening the app. The widget extension's
@@ -45,7 +46,9 @@ enum VoiceAskError: Error, CustomLocalizedStringResourceConvertible {
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case let .couldNotListen(reason): "Couldn't listen: \(reason)"
-        case .notAllowed: "Allow the microphone and speech recognition in stupid agent → Settings → Keyboard."
+        case .notAllowed: Features.keyboard
+            ? "Allow the microphone and speech recognition in stupid agent → Settings → Keyboard."
+            : "Allow the microphone and speech recognition in stupid agent → Settings → Action Button → Permissions."
         case .recognizerUnavailable: "Speech recognition is unavailable right now."
         }
     }
@@ -80,9 +83,17 @@ final class VoiceAskRecorder {
     /// Ends the shown reply's activity after `replyShown`; cancelled by a new request.
     private var pendingEnd: Task<Void, Never>?
     private var replyBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+    /// Set when an on-device request was stopped because background time was running out.
+    private var outOfBackgroundTime = false
+    /// The time the on-device model's system turn was prepared for, which the request then uses as now.
+    private var preparedAt: Date?
+    /// Seconds of background time left at which an on-device request is stopped, so the reply can still be shown.
+    private static let backgroundReserve: TimeInterval = 6
 
     func toggle() async throws {
         if !isListening, !isFinishing, !isWorking { VoiceAskLog.origin = .now }
+        // The route is decided when the request is sent, seconds from now: the connection must be known by then.
+        Connectivity.start()
         VoiceAskLog.append("intent: app state \(Self.describe(UIApplication.shared.applicationState)), protected data \(UIApplication.shared.isProtectedDataAvailable ? "available (unlocked)" : "unavailable (locked)"), listening \(isListening), working \(isWorking)")
         if isListening {
             VoiceAskLog.append("second press: stopping")
@@ -135,6 +146,7 @@ final class VoiceAskRecorder {
         lastTranscriptChange = Date()
         isListening = true
         isFinishing = false
+        prepareOnDeviceModel()
         // @Sendable: the recognizer calls back on its own queue, so the closure mustn't inherit the main actor.
         recognition = recognizer.recognitionTask(with: request) { @Sendable result, error in
             let text = result?.bestTranscription.formattedString
@@ -288,6 +300,32 @@ final class VoiceAskRecorder {
         replyBackgroundTask = .invalid
     }
 
+    /// Loads the on-device model and processes the request's system prompt and tools while the user speaks, when the
+    /// request will run on the device: in the background on the CPU that's most of a request's time, and it has to
+    /// fit in the background time left after recording. Waits half a second first, so the connection is known.
+    private func prepareOnDeviceModel() {
+        preparedAt = nil
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard isListening, let store = try? SettingsStore.shared(), OnDevice.routes(store.load()) else { return }
+            let now = Date()
+            preparedAt = now
+            let actions = DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) })
+            let prefix = KeyboardAssistant.promptPrefix(actions: actions, surface: .actionButton, now: now)
+            let segments = LFM3Prompt.segments(context: TranscriptContext(normalizing: prefix), thinking: false)
+            let settings = await OnDevice.runnerSettings()
+            VoiceAskLog.append("preparing the on-device model on the \(settings.gpu ? "GPU" : "CPU")")
+            LlamaRunner.shared.prewarm(settings: settings, segments: segments) { result in
+                Task { @MainActor in
+                    switch result {
+                    case let .success(seconds): VoiceAskLog.append(String(format: "on-device model prepared in %.1f s", seconds))
+                    case let .failure(error): VoiceAskLog.append("preparing the on-device model failed: \(error.localizedDescription)")
+                    }
+                }
+            }
+        }
+    }
+
     /// Runs the keyboard's assistant on `heard` and shows the reply; returns the state to end the activity with.
     private func answer(_ heard: String) async -> VoiceAskAttributes.ContentState {
         guard let id = activityID else { return .init(phase: .failed, text: "The Live Activity ended.", request: heard) }
@@ -298,14 +336,39 @@ final class VoiceAskRecorder {
         do {
             let store = try SettingsStore.shared()
             let settings = store.load()
-            guard settings.isComplete(hasCredential: store.hasCredential(for: settings.account)) else {
+            guard settings.canSend(hasCredential: store.hasCredential(for: settings.account), onDeviceModelDownloaded: OnDevice.isDownloaded) else {
                 throw AssistantError("Set up a model in stupid agent first.")
             }
             let actions = DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) })
             let options = StreamOptions(headers: settings.requestHeaders, timeout: 30)
             // The key or ChatGPT token is read per request; a ChatGPT token is refreshed here when it's about to expire.
-            let streamFunction = Self.timed(authorizing(credentials: Credentials(store: store), account: { settings.account }))
-            VoiceAskLog.append("settings loaded, model \(settings.assistantModel.id)")
+            // With the on-device model chosen, offline or with Always set, the request runs on the downloaded model,
+            // on the CPU while the app is in the background.
+            // Decided once, so the log names the route the request takes.
+            let onDevice = OnDevice.routes(settings)
+            let streamFunction = Self.timed(OnDevice.streamFunction(
+                online: authorizing(credentials: Credentials(store: store), account: { settings.account }),
+                useOnDevice: { onDevice }
+            ))
+            VoiceAskLog.append("settings loaded, model \(onDevice ? OnDevice.model.id + " (on device)" : settings.assistantModel.id), \(Connectivity.shared.isOnline ? "online" : "offline")")
+            // In the background the model runs on the CPU, which can take longer than iOS gives (about 30 s after
+            // recording stops). Stop it with time to spare, so the activity says so instead of staying on working.
+            outOfBackgroundTime = false
+            let watchdog = onDevice ? Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    let app = UIApplication.shared
+                    guard app.applicationState != .active, app.backgroundTimeRemaining < Self.backgroundReserve else { continue }
+                    if self?.outOfBackgroundTime == false {
+                        VoiceAskLog.append(String(format: "stopping the on-device model: %.1f s of background time left", app.backgroundTimeRemaining))
+                    }
+                    self?.outOfBackgroundTime = true
+                    // Again until the request ends: a cancel can land on the preparation, and the request queued
+                    // behind it then starts afresh.
+                    LlamaRunner.shared.cancel()
+                }
+            } : nil
+            defer { watchdog?.cancel() }
             let reply = try await KeyboardAssistant.run(
                 request: heard,
                 fieldText: nil,
@@ -313,13 +376,18 @@ final class VoiceAskRecorder {
                 options: options,
                 actions: actions,
                 surface: .actionButton,
+                // The time the system prompt was prepared for, so the request reuses that work.
+                now: onDevice ? preparedAt ?? Date() : Date(),
                 streamFunction: streamFunction
             )
             VoiceAskLog.append(String(format: "answered in %.1f s", Date().timeIntervalSince(started)))
             state = .init(phase: .replied, text: reply.isEmpty ? "Done." : reply, request: heard)
         } catch {
             VoiceAskLog.append("assistant failed: \(Self.describe(error))")
-            state = .init(phase: .failed, text: error.localizedDescription, request: heard)
+            let text = outOfBackgroundTime
+                ? "The on-device model needed more time than iOS allows in the background. Ask with stupid agent open, or use an online model."
+                : error.localizedDescription
+            state = .init(phase: .failed, text: text, request: heard)
         }
         await Self.updateActivity(id: id, state: state, alert: true)
         VoiceAskLog.append("activity shows the reply")

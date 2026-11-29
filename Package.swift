@@ -27,6 +27,7 @@ let package = Package(
         .target(name: "StupidAgent", dependencies: [
             "StupidAgentCore",
             "StupidAgentNative",
+            "StupidAgentLocalModel",
             "StupidAgentActivity",
             .product(name: "PiAI", package: "swift-pi"),
             .product(name: "PiTools", package: "swift-pi"),
@@ -47,6 +48,19 @@ let package = Package(
             "StupidAgentCore",
             "NativeScriptShim",
         ]),
+        // The on-device model's runtime: llama.cpp through its C API. iOS-only: on macOS it compiles empty.
+        .target(name: "StupidAgentLocalModel", dependencies: [
+            "StupidAgentCore",
+            .product(name: "PiAI", package: "swift-pi"),
+            .target(name: "llama", condition: .when(platforms: [.iOS])),
+        ]),
+        // llama.cpp b12774 built for iOS devices (with dot product: A13 and later) and the simulator (upstream's
+        // release has no simulator slice): scripts/build-llama-xcframework.sh. A dynamic framework, about 14 MB.
+        .binaryTarget(
+            name: "llama",
+            url: "https://github.com/stephancill/stupid-agent/releases/download/llama-b12774-dotprod/llama-b12774-ios-dotprod.xcframework.zip",
+            checksum: "65e63350202fa39f0c1a40e30510c94a982c8b4e2eb46e7c80376c7350562ba8"
+        ),
         // NativeScript's Objective-C API for Swift: its framework ships no module map.
         .target(name: "NativeScriptShim", dependencies: [
             .product(name: "NativeScriptSDK", package: "ios-spm", condition: .when(platforms: [.iOS])),

@@ -153,6 +153,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     public var assistantModelId: String
     /// Each other account's model, restored when it's chosen again.
     public var otherAccountModels: [ModelAccount: AccountModel]
+    /// When conversations and the Action Button use the downloaded on-device model. The keyboard can't run it.
+    public var onDeviceModelUse: OnDeviceModelUse
 
     /// How many models the model menu keeps.
     public static let recentLimit = 6
@@ -172,7 +174,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         recentModelIds: [String] = [],
         webSearchProvider: WebSearchProvider = .exa,
         assistantModelId: String = "",
-        otherAccountModels: [ModelAccount: AccountModel] = [:]
+        otherAccountModels: [ModelAccount: AccountModel] = [:],
+        onDeviceModelUse: OnDeviceModelUse = .whenOffline
     ) {
         self.account = account
         self.preset = preset
@@ -189,10 +192,11 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         self.webSearchProvider = webSearchProvider
         self.assistantModelId = assistantModelId
         self.otherAccountModels = otherAccountModels
+        self.onDeviceModelUse = onDeviceModelUse
     }
 
     private enum CodingKeys: String, CodingKey {
-        case account, otherAccountModels, preset, baseURL, modelId, reasoning, thinkingLevel, acceptsImages, confirmFileChanges, confirmScriptRuns, saveMemories, allowOtherApps, recentModelIds, webSearchProvider, assistantModelId
+        case account, otherAccountModels, preset, baseURL, modelId, reasoning, thinkingLevel, acceptsImages, confirmFileChanges, confirmScriptRuns, saveMemories, allowOtherApps, recentModelIds, webSearchProvider, assistantModelId, onDeviceModelUse
     }
 
     // Settings saved before a field existed decode with its default, so an update keeps them.
@@ -215,7 +219,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
             recentModelIds: try container.decodeIfPresent([String].self, forKey: .recentModelIds) ?? [],
             webSearchProvider: try container.decodeIfPresent(WebSearchProvider.self, forKey: .webSearchProvider) ?? .exa,
             assistantModelId: try container.decodeIfPresent(String.self, forKey: .assistantModelId) ?? "",
-            otherAccountModels: try container.decodeIfPresent([ModelAccount: AccountModel].self, forKey: .otherAccountModels) ?? [:]
+            otherAccountModels: try container.decodeIfPresent([ModelAccount: AccountModel].self, forKey: .otherAccountModels) ?? [:],
+            onDeviceModelUse: try container.decodeIfPresent(OnDeviceModelUse.self, forKey: .onDeviceModelUse) ?? .whenOffline
         )
     }
 
@@ -301,12 +306,31 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         }
     }
 
+    /// Whether conversations and the Action Button can send: the account is complete, or every request goes to the
+    /// downloaded on-device model. The keyboard can't run that model, so it still needs the account.
+    public func canSend(hasCredential: Bool, onDeviceModelDownloaded: Bool) -> Bool {
+        if usesOnDeviceModel { return onDeviceModelDownloaded }
+        return isComplete(hasCredential: hasCredential) || (onDeviceModelUse == .always && onDeviceModelDownloaded)
+    }
+
+    /// Whether the conversation model chosen in the model picker is the on-device one. It's used whatever
+    /// `onDeviceModelUse` says.
+    public var usesOnDeviceModel: Bool { modelId == OnDeviceModel.current.modelId }
+
+    /// Whether a conversation or Action Button request goes to the on-device model: it's the chosen model, or the
+    /// On-Device Model setting says so for this connection.
+    public func routesToOnDevice(isOnline: Bool, isDownloaded: Bool) -> Bool {
+        usesOnDeviceModel || onDeviceModelUse.usesOnDevice(isOnline: isOnline, isDownloaded: isDownloaded)
+    }
+
     /// The keyboard assistant's model id: the one set for it, else the preset's fast model, else the chat model.
     public var resolvedAssistantModelId: String {
         let set = assistantModelId.trimmingCharacters(in: .whitespaces)
         if !set.isEmpty { return set }
         if isOpenRouter { return KeyboardAssistant.defaultOpenRouterModel }
         if account == .custom, let fast = preset.fastModelId { return fast }
+        // The keyboard can't run the on-device model: it uses the most recent online one instead.
+        if usesOnDeviceModel { return recentModelIds.first { !OnDeviceModel.isOnDevice($0) } ?? "" }
         return modelId.trimmingCharacters(in: .whitespaces)
     }
 

@@ -10,13 +10,14 @@ capabilities:
     type: APP_GROUPS
 iconPath: Resources/AppIcon.png
 extensions:
-  - product: StupidAgentKeyboard
-    bundleID: net.stupidtech.StupidAgent.keyboard
-    infoPath: KeyboardInfo.plist
-    entitlementsPath: Keyboard.entitlements
-    capabilities:
-      - entitlementKey: com.apple.security.application-groups
-        type: APP_GROUPS
+  # The keyboard assistant is switched off (Features.keyboard in the app); its code stays in StupidAgentKeyboard.
+  # - product: StupidAgentKeyboard
+  #   bundleID: net.stupidtech.StupidAgent.keyboard
+  #   infoPath: KeyboardInfo.plist
+  #   entitlementsPath: Keyboard.entitlements
+  #   capabilities:
+  #     - entitlementKey: com.apple.security.application-groups
+  #       type: APP_GROUPS
   - product: StupidAgentWidget
     bundleID: net.stupidtech.StupidAgent.widget
     infoPath: WidgetInfo.plist

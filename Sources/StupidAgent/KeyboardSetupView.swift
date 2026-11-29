@@ -6,7 +6,15 @@ import EventKit
 import Speech
 import SwiftUI
 
+/// Features switched off without removing their code.
+enum Features {
+    /// The keyboard assistant. Off: the extension isn't built (it's commented out in stupid-app.yml) and Settings
+    /// shows only the permissions the Action Button needs. To turn it back on, set this and restore the extension.
+    static let keyboard = false
+}
+
 /// Permissions and setup for the keyboard assistant. The keyboard can't show permission prompts, so the app asks.
+/// With the keyboard off, only the permissions, which the Action Button uses.
 struct KeyboardSetupView: View {
     @State private var statuses = PermissionStatuses.current()
     @State private var requestError: String?
@@ -29,34 +37,41 @@ struct KeyboardSetupView: View {
                 if let requestError {
                     Text(requestError).foregroundStyle(.red)
                 } else {
-                    Text("The keyboard uses what you allow here. If you denied something before, change it in the Settings app.")
+                    Text("\(Features.keyboard ? "The keyboard" : "The Action Button") uses what you allow here. If you denied something before, change it in the Settings app.")
                 }
             }
 
-            Section {
-                Text("In the Settings app, go to General → Keyboard → Keyboards → Add New Keyboard, choose stupid agent, then tap it and turn on Allow Full Access.")
-                Button("Open Settings") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                }
-            } header: {
-                Text("Add the Keyboard")
-            } footer: {
-                Text("Full Access lets the keyboard reach your model and read the settings saved here.")
-            }
-
-            Section {
-                TextField("Switch to the stupid agent keyboard here", text: $tryText, axis: .vertical)
-                    .lineLimit(2 ... 6)
-            } header: {
-                Text("Try It")
-            } footer: {
-                Text("Tap Ask and say something like “remind me to call Mom tomorrow at 6”, “wake me up at 6:30”, “set a timer for 10 minutes” or “reply that I'm running late”. Listening stops when you pause.")
+            if Features.keyboard {
+                keyboardSections
             }
         }
-        .navigationTitle("Keyboard")
+        .navigationTitle(Features.keyboard ? "Keyboard" : "Permissions")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { statuses = PermissionStatuses.current() }
+        }
+    }
+
+    /// Adding the keyboard and trying it.
+    @ViewBuilder private var keyboardSections: some View {
+        Section {
+            Text("In the Settings app, go to General → Keyboard → Keyboards → Add New Keyboard, choose stupid agent, then tap it and turn on Allow Full Access.")
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+        } header: {
+            Text("Add the Keyboard")
+        } footer: {
+            Text("Full Access lets the keyboard reach your model and read the settings saved here.")
+        }
+
+        Section {
+            TextField("Switch to the stupid agent keyboard here", text: $tryText, axis: .vertical)
+                .lineLimit(2 ... 6)
+        } header: {
+            Text("Try It")
+        } footer: {
+            Text("Tap Ask and say something like “remind me to call Mom tomorrow at 6”, “wake me up at 6:30”, “set a timer for 10 minutes” or “reply that I'm running late”. Listening stops when you pause.")
         }
     }
 

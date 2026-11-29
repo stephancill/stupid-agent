@@ -41,6 +41,9 @@ struct ModelPickerView: View {
                         Text(selectError).foregroundStyle(.red)
                     }
                 }
+                if OnDevice.isSupported, trimmedQuery.isEmpty || OnDevice.model.name.localizedCaseInsensitiveContains(trimmedQuery) {
+                    onDeviceSection
+                }
                 Section {
                     ForEach(matches, id: \.self) { id in
                         Button {
@@ -70,7 +73,7 @@ struct ModelPickerView: View {
             .overlay {
                 if loading {
                     ProgressView()
-                } else if matches.isEmpty, trimmedQuery.isEmpty, loadError == nil {
+                } else if matches.isEmpty, trimmedQuery.isEmpty, loadError == nil, app.isConfiguredOnline {
                     ContentUnavailableView("No Models", systemImage: "cpu", description: Text("The server listed no models. Type a model ID to use it."))
                 }
             }
@@ -88,7 +91,41 @@ struct ModelPickerView: View {
         }
     }
 
+    /// The downloaded model, offered whatever the On-Device Model setting says.
+    private var onDeviceSection: some View {
+        let ready = app.onDeviceModel.state == .ready
+        let id = OnDevice.model.modelId
+        return Section {
+            Button {
+                select(id)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(OnDevice.model.name)
+                            .foregroundStyle(ready ? Color.primary : Color.secondary)
+                        Text(ready ? "Runs on this iPhone, also offline" : "Download it in Settings → On-Device Model")
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
+                    }
+                    Spacer()
+                    if id == app.settings.modelId {
+                        Image(systemName: "checkmark")
+                            .foregroundStyle(.tint)
+                    }
+                }
+            }
+            .disabled(!ready)
+        } header: {
+            Text("On This iPhone")
+        }
+    }
+
     private func load() async {
+        // Without an account there's no server to list; the on-device model is still offered.
+        guard app.isConfiguredOnline else {
+            loading = false
+            return
+        }
         loading = true
         defer { loading = false }
         do {
