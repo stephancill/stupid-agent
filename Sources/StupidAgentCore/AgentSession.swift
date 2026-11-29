@@ -168,9 +168,12 @@ public final class AgentSession {
 
     /// Messages sent that the agent hasn't taken in yet, shown as sending.
     public private(set) var queued: [QueuedMessage] = []
+    /// The queued message each user message of this session's run came from, by its place in `messages`, so its row
+    /// keeps its id when the agent takes it in rather than being replaced by a new one.
+    private var queuedIds: [Int: UUID] = [:]
 
     public var entries: [ChatEntry] {
-        chatEntries(messages: messages, streaming: streamingMessage, runningToolCalls: runningToolCalls, isRunning: isRunning, queued: queued)
+        chatEntries(messages: messages, streaming: streamingMessage, runningToolCalls: runningToolCalls, isRunning: isRunning, queued: queued, queuedIds: queuedIds)
     }
 
     public init(
@@ -307,19 +310,22 @@ public final class AgentSession {
     }
 
     /// Sends a message. While the agent works, the message steers it: it's read after the current tool calls.
-    public func send(_ text: String) {
+    /// Sends a message, returning the chat entry id it shows under from now on.
+    @discardableResult
+    public func send(_ text: String) -> String? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else { return nil }
         notice = nil
         // The first message names the chat right away, not when the run ends.
         if conversation.title == "New chat", let title = Conversation.title(for: [.user(text)]) {
             conversation.title = title
             generateTitle(firstMessage: text, fallback: title)
         }
-        queued.append(QueuedMessage(text: text))
+        let message = QueuedMessage(text: text)
+        queued.append(message)
         if isRunning {
             Task { await agent.steer(.user(text)) }
-            return
+            return message.entryId
         }
         isRunning = true
         runTask = Task {
@@ -337,6 +343,7 @@ public final class AgentSession {
                 finishRun()
             }
         }
+        return message.entryId
     }
 
     /// Asks the model for a short title, beside the run, and uses it unless the title changed meanwhile. A failure
@@ -473,6 +480,7 @@ public final class AgentSession {
             streamingMessage = nil
             messages.append(message)
             if case let .llm(.user(user)) = message, let index = queued.firstIndex(where: { $0.text == contentText(user.content) }) {
+                queuedIds[messages.count - 1] = queued[index].id
                 queued.remove(at: index)
             }
         case let .toolExecutionStart(id, _, _):

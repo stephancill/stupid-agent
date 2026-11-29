@@ -704,3 +704,14 @@ extension ModelSettings {
         #expect(entries[1].hasStepInProgress)
     }
 }
+
+@Suite struct SentMessageIdTests {
+    @Test func keepsTheQueuedIdOnceTakenIn() {
+        let queued = QueuedMessage(text: "Test")
+        let before = chatEntries(messages: [], streaming: nil, runningToolCalls: [], isRunning: true, queued: [queued])
+        let after = chatEntries(messages: [.user("Test")], streaming: nil, runningToolCalls: [], isRunning: true, queuedIds: [0: queued.id])
+        #expect(before.map(\.id) == [queued.entryId])
+        #expect(after.map(\.id) == [queued.entryId])
+        #expect(before[0].isSending && !after[0].isSending)
+    }
+}

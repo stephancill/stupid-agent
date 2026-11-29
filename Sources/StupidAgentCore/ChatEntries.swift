@@ -92,7 +92,7 @@ public struct ToolCallItem: Hashable, Sendable {
 }
 
 /// The entries for a transcript, the response streaming now, and the messages still queued.
-public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, runningToolCalls: Set<String>, isRunning: Bool, queued: [QueuedMessage] = []) -> [ChatEntry] {
+public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, runningToolCalls: Set<String>, isRunning: Bool, queued: [QueuedMessage] = [], queuedIds: [Int: UUID] = [:]) -> [ChatEntry] {
     var results: [String: ToolResultMessage] = [:]
     for case let .llm(.toolResult(result)) in messages {
         results[result.toolCallId] = result
@@ -175,7 +175,9 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
         switch message {
         case let .llm(.user(user)):
             let text = contentText(user.content).trimmingCharacters(in: .whitespacesAndNewlines)
-            entries.append(ChatEntry(id: "u\(index)-\(user.timestamp)", kind: .user, text: text, timestamp: date(user.timestamp)))
+                        // A message sent in this session keeps the id it was queued under.
+            let id = queuedIds[index].map(QueuedMessage.entryId(for:)) ?? "u\(index)-\(user.timestamp)"
+            entries.append(ChatEntry(id: id, kind: .user, text: text, timestamp: date(user.timestamp)))
         case let .llm(.assistant(assistant)):
             appendAssistant(assistant, id: "a\(index)-\(assistant.timestamp)", streaming: false)
         default:
@@ -186,7 +188,7 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
         appendAssistant(streaming, id: "a\(messages.count)-\(streaming.timestamp)", streaming: true)
     }
     for message in queued {
-        entries.append(ChatEntry(id: "q-\(message.id)", kind: .user, text: message.text, timestamp: message.date, isSending: true))
+        entries.append(ChatEntry(id: message.entryId, kind: .user, text: message.text, timestamp: message.date, isSending: true))
     }
     return entries
 }
@@ -202,6 +204,15 @@ public struct QueuedMessage: Identifiable, Hashable, Sendable {
         self.id = id
         self.text = text
         self.date = date
+    }
+
+    /// The chat entry id it shows under, while queued and after the agent takes it in.
+    public var entryId: String {
+        Self.entryId(for: id)
+    }
+
+    static func entryId(for id: UUID) -> String {
+        "q-\(id)"
     }
 }
 

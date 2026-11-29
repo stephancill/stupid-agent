@@ -63,6 +63,9 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         // The agent "types" while it works, except while a step row glimmers: replies arrive whole, so typing stands in
         // for the text being written.
         guard session.isRunning, session.entries.last?.hasStepInProgress != true else { return [] }
+        // The final reply lands a moment before the run ends: typing ends with it, so the kit swaps the typing row for
+        // the reply instead of inserting the reply above it and then taking the row away.
+        if session.streamingMessage == nil, let last = session.messages.last?.assistant, last.stopReason == .stop { return [] }
         return [Self.agentUser.name ?? "stupid agent"]
     }
 
@@ -89,10 +92,11 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     }
 
     func send(_ message: ChatOutgoing) async throws -> String? {
-        session.send(message.text)
+        let id = session.send(message.text)
         refresh()
-        // The session shows the message as sending until the agent takes it in; nothing to wait for here.
-        return nil
+        // The session's row for the message, which keeps this id once the agent takes it in; the kit swaps its sending
+        // copy for it in place.
+        return id
     }
 
     func isAfterReadPosition(_: ChatMessage) -> Bool {
