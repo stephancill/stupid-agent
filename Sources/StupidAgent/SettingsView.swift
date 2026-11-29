@@ -25,6 +25,13 @@ struct SettingsView: View {
     @State private var confirmDeleteModel = false
     @State private var confirmClearBrowser = false
     @State private var browserCleared = false
+    /// The text field being edited. Changes save as they're made, except typing, which saves when the field is left,
+    /// so a half-typed URL or key never reaches the conversations.
+    @FocusState private var editing: TextSetting?
+
+    private enum TextSetting: Hashable {
+        case baseURL, apiKey, modelId, fastModel
+    }
 
     var body: some View {
         NavigationStack {
@@ -69,6 +76,8 @@ struct SettingsView: View {
                     TextField("Fast Model", text: $settings.assistantModelId, prompt: Text(assistantModelPlaceholder))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($editing, equals: .fastModel)
+                        .submitLabel(.done)
                     if Features.keyboard {
                         NavigationLink("Set Up Keyboard") { KeyboardSetupView() }
                     }
@@ -113,24 +122,30 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
-                        .disabled(!settings.canSend(
-                            hasCredential: settings.account == .custom ? !apiKey.isEmpty : signedIn,
-                            onDeviceModelDownloaded: model.onDeviceModel.state == .ready
-                        ))
+                    Button("Done") {
+                        editing = nil
+                        save()
+                        dismiss()
+                    }
                 }
             }
             .onAppear {
                 guard !loaded else { return }
-                loaded = true
                 settings = model.settings
                 apiKey = model.apiKey ?? ""
+                loaded = true
                 if signedIn { loadModels() }
             }
+            // Toggles and pickers save at once; typing saves when the field is left.
+            .onChange(of: settings) {
+                if editing == nil { save() }
+            }
+            .onChange(of: editing) { _, field in
+                if field == nil { save() }
+            }
+            // Swiping the sheet away doesn't leave the field first.
+            .onDisappear { save() }
             .alert("Delete the On-Device Model?", isPresented: $confirmDeleteModel) {
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) { model.onDeviceModel.delete() }
@@ -281,12 +296,19 @@ struct SettingsView: View {
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .focused($editing, equals: .baseURL)
+                    .submitLabel(.done)
                 SecureField(settings.preset.needsAPIKey ? "API Key" : "API Key (optional)", text: $apiKey)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .focused($editing, equals: .apiKey)
+                    .submitLabel(.done)
             }
             if let signInError {
                 Text(signInError).foregroundStyle(.red)
+            }
+            if let missing = missingForAccount {
+                Text(missing).foregroundStyle(.secondary)
             }
         } header: {
             Text("Account")
@@ -314,6 +336,8 @@ struct SettingsView: View {
                 TextField("Model ID", text: $settings.modelId)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .focused($editing, equals: .modelId)
+                    .submitLabel(.done)
             }
             if !availableModels.isEmpty {
                 Picker("Model", selection: $settings.modelId) {
@@ -352,6 +376,22 @@ struct SettingsView: View {
             } else if settings.account != .custom, !signedIn {
                 Text("Sign in to choose a model.")
             }
+        }
+    }
+
+    /// What the account still needs before conversations can use it, if anything. Saving isn't blocked: the chat
+    /// list asks to set up a model while nothing can send.
+    private var missingForAccount: String? {
+        guard !settings.usesOnDeviceModel else { return nil }
+        let noModel = settings.modelId.trimmingCharacters(in: .whitespaces).isEmpty
+        switch settings.account {
+        case .chatGPT, .openRouter:
+            // Signed out, the sign-in button says what's needed.
+            return signedIn && noModel ? "Choose a model below." : nil
+        case .custom:
+            if URL(string: settings.resolvedBaseURL)?.scheme?.hasPrefix("http") != true { return "Needs the server's URL." }
+            if settings.preset.needsAPIKey, apiKey.isEmpty { return "Needs an API key." }
+            return noModel ? "Needs a model ID." : nil
         }
     }
 
@@ -439,10 +479,16 @@ struct SettingsView: View {
         }
     }
 
+    /// Writes the form to the store and the open conversations; unchanged settings aren't written again.
     private func save() {
+        guard loaded else { return }
+        let key = apiKey.isEmpty ? nil : apiKey
+        var current = model.settings
+        current.rememberModel()
+        guard settings != current || key != model.apiKey else { return }
         do {
-            try model.save(settings: settings, apiKey: apiKey.isEmpty ? nil : apiKey)
-            dismiss()
+            try model.save(settings: settings, apiKey: key)
+            saveError = nil
         } catch {
             saveError = "Couldn't save: \(error.localizedDescription)"
         }

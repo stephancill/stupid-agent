@@ -11,6 +11,11 @@ extension ChatNetwork {
 
 /// One agent conversation as a stupid chatkit chat: translates the session's entries to chat messages and sends
 /// through the session. The session pushes changes, so there is no polling.
+///
+/// The kit draws chats from its store of records. The session is the source of truth, so the adapter keeps the
+/// messages it last made (`catalog`) and writes a record for each one that is new, changed or moved; a record is the
+/// message's id, and `render` looks it up. Messages that no longer exist (a streaming placeholder, a queued message
+/// the agent took in) leave the catalog and so aren't drawn, though their records stay stored.
 @MainActor
 final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatComposerMenus, ChatStoppable {
     let session: AgentSession
@@ -25,9 +30,15 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     var onConnectionLost: ((Error?) -> Void)?
     var onError: ((Error) -> Void)?
     var onCatchUp: (() -> Void)?
-    let reactions: [String: [ChatReaction]] = [:]
-    let hasEarlierMessages = false
-    private(set) var messages: [ChatMessage] = []
+    /// Set by the kit after `init`; the first write after it stores every message, since what the session added while
+    /// the chat was closed isn't in the store.
+    var history: ChatHistory? {
+        didSet { storedAll = false }
+    }
+    private var storedAll = false
+    /// The messages the session shows now, in order, by id with their position.
+    private var catalog: [String: (message: ChatMessage, position: Int)] = [:]
+    private var order: [String] = []
     private var following = false
 
     static let agentUser = ChatUser(id: "agent", name: "stupid agent", avatarURL: nil)
@@ -97,11 +108,15 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
 
     func draftDidChange(_: String) {}
 
-    func loadNewest() async throws {
-        refresh()
+    /// Every message, as one page: the conversation is all on the device.
+    func fetch(_: ChatPageRequest) async throws -> ChatPage {
+        refresh(writing: false)
+        return ChatPage(records: order.compactMap { id in catalog[id].map { record(id: id, position: $0.position) } }, earlier: nil)
     }
 
-    func loadEarlier() async throws {}
+    func render(_ records: [ChatRecord]) -> ChatRendering {
+        ChatRendering(messages: records.compactMap { catalog[$0.id]?.message })
+    }
 
     func send(_ message: ChatOutgoing) async throws -> String? {
         session.send(message.text)
@@ -113,11 +128,13 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     func isAfterReadPosition(_: ChatMessage) -> Bool { false }
     func markRead(upTo _: ChatMessage) -> (@MainActor () async throws -> Void)? { nil }
     func reactors(of _: String, on _: String) -> [ChatReactor] { [] }
-    func snapshot() -> Data? { nil }
-    func restore(snapshot _: Data) {}
+    func state() -> Data? { nil }
+    func restore(state _: Data) {}
 
     func startFollowing() async {
         following = true
+        // Stores what the session has that the store may not (the kit skips the fetch when the store looks current).
+        refresh()
         observe()
     }
 
@@ -146,11 +163,36 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         }
     }
 
-    private func refresh() {
+    /// Rebuilds the messages from the session and, with `writing`, stores the records of those that changed.
+    private func refresh(writing: Bool = true) {
         let entries = session.entries
         let lastErrorId = session.canRetry ? entries.last(where: \.isError)?.id : nil
-        messages = entries.flatMap { messages(for: $0, offersRetry: $0.id == lastErrorId) }
+        let messages = entries.flatMap { messages(for: $0, offersRetry: $0.id == lastErrorId) }
+        var changed: [ChatRecord] = []
+        var next: [String: (message: ChatMessage, position: Int)] = [:]
+        for (position, message) in messages.enumerated() {
+            next[message.id] = (message, position)
+            if storedAll, let old = catalog[message.id], old.message == message, old.position == position { continue }
+            changed.append(record(id: message.id, position: position))
+        }
+        catalog = next
+        order = messages.map(\.id)
+        if writing, let history, !changed.isEmpty {
+            do {
+                try history.write(changed)
+                storedAll = true
+            } catch {
+                onError?(error)
+            }
+        }
+        // Busy, typing, the title and the model menu aren't in the records.
         onChange?()
+    }
+
+    /// A message's record: its id, ordered by its place in the conversation. Version 0, so every write replaces the
+    /// stored copy, including after a relaunch.
+    private func record(id: String, position: Int) -> ChatRecord {
+        ChatRecord(id: id, sortKey: Int64(position), version: 0, data: Data(id.utf8))
     }
 
     /// One bubble per entry, except a response whose thinking came before its text: the kit draws embeds after a

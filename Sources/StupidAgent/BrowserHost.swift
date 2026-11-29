@@ -2,25 +2,37 @@
 #if os(iOS)
 import PiAI
 import PiTools
+import Observation
 import StupidAgentCore
+import SwiftUI
 import UIKit
 import WebKit
 
 /// The in-app browser the agent drives (`browser` tool): one `WKWebView` for the app's life, with the default website
 /// data store so logins persist. While the agent uses it, it shows in a sheet that stops at half height without
-/// dimming the chat, so the user sees both and can step in, such as to sign in. Closing the sheet keeps the page.
+/// dimming the chat, so the user sees both and can step in, such as to sign in.
+///
+/// Closing the sheet (its button or a swipe down) minimizes the browser, as Telegram does its in-app browser: a bar at
+/// the bottom of the app shows the page and stays across screens; the page keeps running, and the agent keeps using it
+/// without bringing the sheet back. Tapping the bar opens the sheet again; its × ends the session (the page stops,
+/// logins stay), and the agent's next action opens the sheet again.
 ///
 /// Page scripts run in their own content world (`BrowserScripts`); `evaluate` runs in the page's.
 @MainActor
-final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDelegate {
+final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDelegate, UIAdaptivePresentationControllerDelegate {
     private let world = WKContentWorld.world(name: "stupidagent")
     private lazy var webView: WKWebView = makeWebView()
     private var navigation: UINavigationController?
+    /// The user minimized the browser: actions run without the sheet, and the bar shows instead.
+    private var minimized = false
+    /// What the minimized bar shows; the app's root view draws it (`BrowserBarView`).
+    let bar = BrowserBarState()
+    private var barObservations: [NSKeyValueObservation] = []
     /// Why the last load failed, reported with the next result.
     private var loadError: String?
 
     func perform(_ action: BrowserAction) async throws -> BrowserResult {
-        show()
+        if !minimized { show() }
         var note: String?
         switch action {
         case let .open(url):
@@ -186,8 +198,9 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
     private func show() {
         if let navigation, navigation.presentingViewController != nil { return }
         guard UIApplication.shared.applicationState != .background, let top = ViewHost.topController() else { return }
-        let controller = BrowserViewController(webView: webView)
+        let controller = BrowserViewController(webView: webView) { [weak self] in self?.minimize() }
         let navigation = UINavigationController(rootViewController: controller)
+        navigation.presentationController?.delegate = self
         if let sheet = navigation.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.largestUndimmedDetentIdentifier = .medium
@@ -195,7 +208,59 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
             sheet.prefersScrollingExpandsWhenScrolledToEdge = false
         }
         self.navigation = navigation
+        // The chat's keyboard would cover the half-height sheet: put it away first.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         top.present(navigation, animated: true)
+    }
+
+    /// A swipe down minimizes, as the sheet's button does.
+    func presentationControllerDidDismiss(_: UIPresentationController) {
+        minimize()
+    }
+
+    // MARK: Minimized
+
+    /// Hides the sheet and shows the bar, while a page is open.
+    private func minimize() {
+        navigation = nil
+        guard webView.url.map({ $0.absoluteString != "about:blank" }) == true else { return }
+        minimized = true
+        showBar()
+    }
+
+    /// Opens the sheet again from the bar.
+    func expand() {
+        minimized = false
+        hideBar()
+        show()
+    }
+
+    /// The bar's ×: the page stops and the bar goes; cookies and logins stay.
+    func end() {
+        minimized = false
+        hideBar()
+        webView.stopLoading()
+        webView.load(URLRequest(url: URL(string: "about:blank")!))
+    }
+
+    private func showBar() {
+        barObservations = [
+            webView.observe(\.title) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshBar() } },
+            webView.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshBar() } },
+            webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshBar() } },
+        ]
+        refreshBar()
+        bar.isShown = true
+    }
+
+    private func hideBar() {
+        bar.isShown = false
+        barObservations = []
+    }
+
+    private func refreshBar() {
+        bar.title = webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? webView.url?.host() ?? "Browser"
+        bar.isLoading = webView.isLoading
     }
 
     // MARK: WKNavigationDelegate, WKUIDelegate
@@ -238,16 +303,65 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
     }
 }
 
-/// The browser sheet: the page under a bar with its title, back, forward and Close.
+/// What the minimized browser's bar shows.
+@MainActor @Observable
+final class BrowserBarState {
+    var isShown = false
+    var title = ""
+    var isLoading = false
+}
+
+/// The minimized browser, as Telegram shows its in-app browser: the page's title with a × that ends the session, at
+/// the bottom of the app over every screen. Tapping it opens the browser again. The app's root view places it with
+/// `safeAreaInset`, so the screens above it, the chat's composer included, end where it starts.
+struct BrowserBarView: View {
+    let host: BrowserHost
+    static let height: CGFloat = 52
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button {
+                host.end()
+            } label: {
+                Image(systemName: "xmark")
+                    .frame(width: 44, height: 44)
+            }
+            .tint(.primary)
+            .accessibilityLabel("Close Browser")
+            Text(host.bar.title)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel("Browser, \(host.bar.title)")
+                .accessibilityHint("Opens the browser.")
+                .accessibilityAddTraits(.isButton)
+            if host.bar.isLoading {
+                ProgressView()
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: Self.height)
+        .contentShape(Rectangle())
+        .onTapGesture { host.expand() }
+        .background {
+            UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20)
+                .fill(.bar)
+                .ignoresSafeArea(edges: .bottom)
+        }
+    }
+}
+
+/// The browser sheet: the page under a bar with its title, back, forward and a button that minimizes it.
 private final class BrowserViewController: UIViewController {
     private let webView: WKWebView
     private let progress = UIProgressView(progressViewStyle: .bar)
     private var observations: [NSKeyValueObservation] = []
     private var back: UIBarButtonItem?
     private var forward: UIBarButtonItem?
+    private let onMinimize: () -> Void
 
-    init(webView: WKWebView) {
+    init(webView: WKWebView, onMinimize: @escaping () -> Void) {
         self.webView = webView
+        self.onMinimize = onMinimize
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -278,7 +392,11 @@ private final class BrowserViewController: UIViewController {
         navigationItem.leftBarButtonItems = [back, forward]
         self.back = back
         self.forward = forward
-        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        let minimize = UIBarButtonItem(image: UIImage(systemName: "chevron.down"), primaryAction: UIAction { [weak self] _ in
+            self?.dismiss(animated: true) { self?.onMinimize() }
+        })
+        minimize.accessibilityLabel = "Minimize"
+        navigationItem.rightBarButtonItem = minimize
         observations = [
             webView.observe(\.title) { [weak self] _, _ in MainActor.assumeIsolated { self?.refresh() } },
             webView.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.refresh() } },

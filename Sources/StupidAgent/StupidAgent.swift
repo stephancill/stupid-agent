@@ -18,6 +18,14 @@ struct StupidAgentApp: App {
     var body: some Scene {
         WindowGroup {
             ConversationsView()
+                // The minimized browser, over every screen; the screens end where it starts. The chat screen is
+                // full-bleed, so it's told the bar's height to keep its composer above it.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if model.webBrowser.bar.isShown {
+                        BrowserBarView(host: model.webBrowser)
+                    }
+                }
+                .environment(\.chatBottomInset, model.webBrowser.bar.isShown ? BrowserBarView.height : 0)
                 .environment(model)
                 // The keyboard opens the app to schedule alarms; activation also catches a request queued earlier.
                 .onOpenURL { url in
