@@ -7,23 +7,40 @@ import SQLite3
 import Testing
 
 @Suite struct ChatEntryTests {
-    @Test func groupsAResponseWithItsThinkingAndTools() {
+    @Test func keepsAResponsesBlocksInOrder() {
         let call = ToolCall(id: "c1", name: "read", arguments: ["path": "notes.md"])
         let messages: [AgentMessage] = [
             .llm(.system(SystemMessage(content: "prompt", timestamp: 0))),
             .user("hi"),
             .llm(.assistant(AssistantMessage(content: [.thinking(ThinkingContent(thinking: "hmm")), .text(TextContent(text: "Looking")), .toolCall(call)], api: "x", provider: "x", model: "x", stopReason: .toolUse, timestamp: 1))),
             .llm(.toolResult(ToolResultMessage(toolCallId: "c1", toolName: "read", content: [.text(TextContent(text: "contents"))], isError: false))),
-            .llm(.assistant(AssistantMessage(content: [.text(TextContent(text: "Done"))], api: "x", provider: "x", model: "x", stopReason: .stop, timestamp: 2))),
+            .llm(.assistant(AssistantMessage(content: [.thinking(ThinkingContent(thinking: "ok")), .text(TextContent(text: "Done"))], api: "x", provider: "x", model: "x", stopReason: .stop, timestamp: 2))),
         ]
         let entries = chatEntries(messages: messages, streaming: nil, runningToolCalls: [], isRunning: false)
-        #expect(entries.map(\.kind) == [.user, .agent, .agent])
-        #expect(entries[1].text == "Looking")
-        #expect(entries[1].thinking == ["hmm"])
-        #expect(entries[1].toolCalls.first?.status == .succeeded)
-        #expect(entries[1].toolCalls.first?.title == "Read notes.md")
-        #expect(entries[1].toolCalls.first?.output == "contents")
-        #expect(entries[2].text == "Done")
+        #expect(entries.map(\.kind) == [.user, .steps, .agent, .steps, .agent])
+        #expect(entries[1].steps == [.thinking("hmm", isActive: false)])
+        #expect(entries[2].text == "Looking")
+        // The tool call and the next response's thinking have no text between them: one run of steps.
+        guard entries[3].steps.count == 2, case let .tool(item) = entries[3].steps[0] else {
+            Issue.record("expected a tool call then thinking")
+            return
+        }
+        #expect(item.status == .succeeded)
+        #expect(item.title == "Read notes.md")
+        #expect(item.output == "contents")
+        #expect(entries[3].steps[1] == .thinking("ok", isActive: false))
+        #expect(entries[4].text == "Done")
+        #expect(Set(entries.map(\.id)).count == entries.count)
+    }
+
+    @Test func keepsIdsWhileStreaming() {
+        var streaming = AssistantMessage(content: [.thinking(ThinkingContent(thinking: "hm"))], api: "x", provider: "x", model: "x", stopReason: .stop, timestamp: 1)
+        let first = chatEntries(messages: [], streaming: streaming, runningToolCalls: [], isRunning: true)
+        #expect(first.first?.steps == [.thinking("hm", isActive: true)])
+        streaming.content.append(.toolCall(ToolCall(id: "c1", name: "ls", arguments: [:])))
+        let second = chatEntries(messages: [], streaming: streaming, runningToolCalls: [], isRunning: true)
+        #expect(second.first?.id == first.first?.id)
+        #expect(second.first?.steps.first == .thinking("hm", isActive: false))
     }
 
     @Test func namesWhatToolCallsWorkOn() {
@@ -39,8 +56,8 @@ import Testing
     @Test func marksUnfinishedToolCalls() {
         let call = ToolCall(id: "c1", name: "write", arguments: ["path": "a.txt"])
         let messages: [AgentMessage] = [.llm(.assistant(AssistantMessage(content: [.toolCall(call)], api: "x", provider: "x", model: "x", stopReason: .toolUse)))]
-        #expect(chatEntries(messages: messages, streaming: nil, runningToolCalls: ["c1"], isRunning: true).first?.toolCalls.first?.status == .running)
-        #expect(chatEntries(messages: messages, streaming: nil, runningToolCalls: [], isRunning: false).first?.toolCalls.first?.status == .interrupted)
+        #expect(chatEntries(messages: messages, streaming: nil, runningToolCalls: ["c1"], isRunning: true).first?.steps.first == .tool(ToolCallItem(id: "c1", name: "write", summary: "a.txt", arguments: ["path": "a.txt"], status: .running)))
+        #expect(chatEntries(messages: messages, streaming: nil, runningToolCalls: [], isRunning: false).first?.steps.first == .tool(ToolCallItem(id: "c1", name: "write", summary: "a.txt", arguments: ["path": "a.txt"], status: .interrupted)))
     }
 
     @Test func showsErrorsAndQueuedMessages() {

@@ -33,6 +33,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     var history: ChatHistory? {
         didSet { storedAll = false }
     }
+
     private var storedAll = false
     /// The messages the session shows now, in order, by id with their position.
     private var catalog: [String: (message: ChatMessage, position: Int)] = [:]
@@ -50,7 +51,9 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         refresh()
     }
 
-    var key: String { "agent:\(session.conversation.id.uuidString)" }
+    var key: String {
+        "agent:\(session.conversation.id.uuidString)"
+    }
 
     var info: ChatInfo {
         ChatInfo(title: session.conversation.title, subtitle: modelDisplayName(app.settings.modelId), showsSenderNames: false)
@@ -64,9 +67,13 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
 
     /// While the agent is working, the composer's send button becomes a stop button. `observe()` already tracks
     /// `session.isRunning`, so a change here reaches the composer through `onChange`.
-    var isBusy: Bool { session.isRunning }
+    var isBusy: Bool {
+        session.isRunning
+    }
 
-    func stop() { session.stop() }
+    func stop() {
+        session.stop()
+    }
 
     func draftDidChange(_: String) {}
 
@@ -87,10 +94,22 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         return nil
     }
 
-    func isAfterReadPosition(_: ChatMessage) -> Bool { false }
-    func markRead(upTo _: ChatMessage) -> (@MainActor () async throws -> Void)? { nil }
-    func reactors(of _: String, on _: String) -> [ChatReactor] { [] }
-    func state() -> Data? { nil }
+    func isAfterReadPosition(_: ChatMessage) -> Bool {
+        false
+    }
+
+    func markRead(upTo _: ChatMessage) -> (@MainActor () async throws -> Void)? {
+        nil
+    }
+
+    func reactors(of _: String, on _: String) -> [ChatReactor] {
+        []
+    }
+
+    func state() -> Data? {
+        nil
+    }
+
     func restore(state _: Data) {}
 
     func startFollowing() async {
@@ -157,19 +176,8 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         ChatRecord(id: id, sortKey: Int64(position), version: 0, data: Data(id.utf8))
     }
 
-    /// One bubble per entry, except a response whose thinking came before its text: the kit draws embeds after a
-    /// bubble's text, so the thinking gets a bubble of its own ahead of it.
     private func messages(for entry: ChatEntry, offersRetry: Bool) -> [ChatMessage] {
-        guard entry.kind == .agent, entry.text != nil, !entry.thinking.isEmpty else {
-            return [message(for: entry, offersRetry: offersRetry)]
-        }
-        var thinking = entry
-        thinking.id = entry.id + "-thinking"
-        thinking.text = nil
-        thinking.toolCalls = []
-        var reply = entry
-        reply.thinking = []
-        return [message(for: thinking, offersRetry: false), message(for: reply, offersRetry: offersRetry)]
+        [message(for: entry, offersRetry: offersRetry)]
     }
 
     private func message(for entry: ChatEntry, offersRetry: Bool) -> ChatMessage {
@@ -177,9 +185,10 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         case .user:
             return ChatMessage(id: entry.id, sender: Self.user, timestamp: entry.timestamp, text: entry.text, isOwn: true, isSending: entry.isSending)
         case .agent:
-            let thinking = entry.thinking.map { ChatEmbed.message(title: entry.isStreaming && entry.text == nil && entry.toolCalls.isEmpty ? "Thinking…" : "Thought", text: $0, link: nil) }
-            let tools = entry.toolCalls.map { embed(for: $0) }
-            return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: entry.text, isMarkdown: true, embeds: thinking + tools, isOwn: false)
+            return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: entry.text, isMarkdown: true, isOwn: false)
+        case .steps:
+            // Chips only, so the kit draws them without a bubble.
+            return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: nil, embeds: entry.steps.map { .activity(activity(for: $0)) }, isOwn: false)
         case .notice where entry.isError:
             // A bubble from the agent, since the kit draws system captions without their buttons.
             return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: entry.text, isOwn: false, isNotice: true, buttons: offersRetry ? [[Self.retryButton]] : [])
@@ -188,14 +197,45 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         }
     }
 
-    /// A shown view is a card that opens it again; other calls show their title over their output.
-    private func embed(for call: ToolCallItem) -> ChatEmbed {
-        if call.name == showViewToolName, call.status == .succeeded, let link = ViewHost.link(for: call.summary) {
-            let title = (try? SavedView.source(name: call.summary, workspace: app.workspace))
-                .map { SavedView.title(name: call.summary, source: $0) } ?? call.summary
-            return .card(title: title, subtitle: "View · Tap to open", systemImage: "rectangle.portrait.on.rectangle.portrait", imageURL: nil, link: link)
+    private func activity(for step: ChatStep) -> ChatActivity {
+        switch step {
+        case let .thinking(text, isActive):
+            return ChatActivity(title: isActive ? "Thinking…" : "Thought", systemImage: "brain", detail: text.isEmpty ? nil : text, state: isActive ? .running : .done)
+        case let .tool(call):
+            // A shown view opens again from its chip.
+            if call.name == showViewToolName, call.status == .succeeded, let link = ViewHost.link(for: call.summary) {
+                let title = (try? SavedView.source(name: call.summary, workspace: app.workspace))
+                    .map { SavedView.title(name: call.summary, source: $0) } ?? call.summary
+                return ChatActivity(title: "Open \(title)", systemImage: Self.symbol(for: call), link: link)
+            }
+            let state: ChatActivity.State = switch call.status {
+            case .preparing, .running: .running
+            case .succeeded: .done
+            case .failed, .interrupted: .failed
+            }
+            return ChatActivity(title: Self.title(for: call), systemImage: Self.symbol(for: call), detail: state == .running ? nil : Self.body(for: call), state: state)
         }
-        return .message(title: Self.title(for: call), text: Self.body(for: call), link: nil)
+    }
+
+    private static func symbol(for call: ToolCallItem) -> String {
+        if call.name == "write" || call.name == "edit", WritePolicy(path: call.summary) == .memory { return "bookmark" }
+        return switch call.name {
+        case "read": "doc.text"
+        case "write": "square.and.pencil"
+        case "edit": "pencil"
+        case "ls": "folder"
+        case "find": "magnifyingglass"
+        case "grep": "text.magnifyingglass"
+        case "web_search": "globe"
+        case "web_fetch": "arrow.down.doc"
+        case "javascript": "curlybraces"
+        case "sqlite": "cylinder"
+        case "apps": "square.grid.2x2"
+        case iosToolName, "ios_api": "iphone"
+        case showViewToolName: "rectangle.portrait.on.rectangle.portrait"
+        case browserToolName: "safari"
+        default: "wrench.and.screwdriver"
+        }
     }
 
     private static func title(for call: ToolCallItem) -> String {

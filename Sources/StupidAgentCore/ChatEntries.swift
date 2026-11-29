@@ -2,20 +2,24 @@ import Foundation
 import PiAgent
 import PiAI
 
-/// One message of a conversation as the chat shows it: what the user sent, one agent response (its text with its
-/// thinking and tool calls), or a notice such as an error. The chat screen maps these to chat kit messages.
+/// One row of a conversation as the chat shows it: what the user sent, a piece of the agent's reply text, a run of
+/// the agent's steps (thinking and tool calls) between its texts, or a notice such as an error. A response's blocks
+/// keep their order, so text written between tool calls stands on its own. The chat screen maps these to chat kit
+/// messages.
 public struct ChatEntry: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable {
         case user
+        /// Reply text.
         case agent
+        /// Thinking and tool calls with no text between them, across responses.
+        case steps
         case notice
     }
 
     public var id: String
     public var kind: Kind
     public var text: String?
-    public var thinking: [String]
-    public var toolCalls: [ToolCallItem]
+    public var steps: [ChatStep]
     public var timestamp: Date
     /// A user message the agent hasn't taken in yet.
     public var isSending: Bool
@@ -23,6 +27,24 @@ public struct ChatEntry: Identifiable, Hashable, Sendable {
     public var isStreaming: Bool
     /// A notice for a failed response, which can be retried.
     public var isError: Bool
+
+    public init(id: String, kind: Kind, text: String? = nil, steps: [ChatStep] = [], timestamp: Date, isSending: Bool = false, isStreaming: Bool = false, isError: Bool = false) {
+        self.id = id
+        self.kind = kind
+        self.text = text
+        self.steps = steps
+        self.timestamp = timestamp
+        self.isSending = isSending
+        self.isStreaming = isStreaming
+        self.isError = isError
+    }
+}
+
+/// One step of the agent's work.
+public enum ChatStep: Hashable, Sendable {
+    /// Reasoning; `isActive` while the model is still writing it.
+    case thinking(String, isActive: Bool)
+    case tool(ToolCallItem)
 }
 
 public struct ToolCallItem: Hashable, Sendable {
@@ -81,18 +103,40 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
         Date(timeIntervalSince1970: Double(timestamp) / 1000)
     }
 
+    /// Adds steps to the run of steps that ends the entries, or starts one.
+    func appendSteps(_ steps: [ChatStep], id: String, timestamp: Date, streaming: Bool) {
+        if var last = entries.last, last.kind == .steps {
+            last.steps += steps
+            last.isStreaming = streaming
+            entries[entries.count - 1] = last
+        } else {
+            entries.append(ChatEntry(id: id, kind: .steps, steps: steps, timestamp: timestamp, isStreaming: streaming))
+        }
+    }
+
     func appendAssistant(_ message: AssistantMessage, id: String, streaming: Bool) {
-        var thinking: [String] = []
-        var texts: [String] = []
-        var toolCalls: [ToolCallItem] = []
-        for block in message.content {
+        let timestamp = date(message.timestamp)
+        var steps: [ChatStep] = []
+        // A run of steps is named by its first block, so its id holds while the response streams.
+        var stepsStart = 0
+        func addStep(_ step: ChatStep, at index: Int) {
+            if steps.isEmpty { stepsStart = index }
+            steps.append(step)
+        }
+        for (index, block) in message.content.enumerated() {
             switch block {
             case let .thinking(block):
                 let text = block.thinking.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty { thinking.append(text) }
+                let isActive = streaming && index == message.content.count - 1
+                if !text.isEmpty || isActive { addStep(.thinking(text, isActive: isActive), at: index) }
             case let .text(block):
                 let text = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty { texts.append(text) }
+                guard !text.isEmpty else { continue }
+                if !steps.isEmpty {
+                    appendSteps(steps, id: "\(id)-s\(stepsStart)", timestamp: timestamp, streaming: streaming)
+                    steps = []
+                }
+                entries.append(ChatEntry(id: "\(id)-t\(index)", kind: .agent, text: text, timestamp: timestamp, isStreaming: streaming))
             case let .toolCall(call):
                 let result = results[call.id]
                 let status: ToolCallItem.Status = if let result {
@@ -104,33 +148,23 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
                 } else {
                     .interrupted
                 }
-                toolCalls.append(ToolCallItem(
+                addStep(.tool(ToolCallItem(
                     id: call.id,
                     name: call.name,
                     summary: toolSummary(name: call.name, arguments: call.arguments),
                     arguments: call.arguments,
                     status: status,
                     output: result.map { contentText($0.content) }
-                ))
+                )), at: index)
             }
         }
-        if !thinking.isEmpty || !texts.isEmpty || !toolCalls.isEmpty {
-            entries.append(ChatEntry(
-                id: id,
-                kind: .agent,
-                text: texts.isEmpty ? nil : texts.joined(separator: "\n\n"),
-                thinking: thinking,
-                toolCalls: toolCalls,
-                timestamp: date(message.timestamp),
-                isSending: false,
-                isStreaming: streaming,
-                isError: false
-            ))
+        if !steps.isEmpty {
+            appendSteps(steps, id: "\(id)-s\(stepsStart)", timestamp: timestamp, streaming: streaming)
         }
         if message.stopReason == .error {
-            entries.append(ChatEntry(id: id + "-error", kind: .notice, text: message.errorMessage ?? "The response failed.", thinking: [], toolCalls: [], timestamp: date(message.timestamp), isSending: false, isStreaming: false, isError: true))
+            entries.append(ChatEntry(id: id + "-error", kind: .notice, text: message.errorMessage ?? "The response failed.", timestamp: timestamp, isError: true))
         } else if message.stopReason == .aborted {
-            entries.append(ChatEntry(id: id + "-stopped", kind: .notice, text: "Stopped", thinking: [], toolCalls: [], timestamp: date(message.timestamp), isSending: false, isStreaming: false, isError: false))
+            entries.append(ChatEntry(id: id + "-stopped", kind: .notice, text: "Stopped", timestamp: timestamp))
         }
     }
 
@@ -138,7 +172,7 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
         switch message {
         case let .llm(.user(user)):
             let text = contentText(user.content).trimmingCharacters(in: .whitespacesAndNewlines)
-            entries.append(ChatEntry(id: "u\(index)-\(user.timestamp)", kind: .user, text: text, thinking: [], toolCalls: [], timestamp: date(user.timestamp), isSending: false, isStreaming: false, isError: false))
+            entries.append(ChatEntry(id: "u\(index)-\(user.timestamp)", kind: .user, text: text, timestamp: date(user.timestamp)))
         case let .llm(.assistant(assistant)):
             appendAssistant(assistant, id: "a\(index)-\(assistant.timestamp)", streaming: false)
         default:
@@ -149,7 +183,7 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
         appendAssistant(streaming, id: "a\(messages.count)-\(streaming.timestamp)", streaming: true)
     }
     for message in queued {
-        entries.append(ChatEntry(id: "q-\(message.id)", kind: .user, text: message.text, thinking: [], toolCalls: [], timestamp: message.date, isSending: true, isStreaming: false, isError: false))
+        entries.append(ChatEntry(id: "q-\(message.id)", kind: .user, text: message.text, timestamp: message.date, isSending: true))
     }
     return entries
 }
