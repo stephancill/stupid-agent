@@ -101,6 +101,7 @@ Keep this section in sync when files are added, moved or renamed.
 - `swift test` runs the core tests.
 - `stupid-app build` after source changes; `stupid-app run --simulator` to install. Follow the simulator claim rules in
   the user's global instructions before using a simulator.
+- In a cloud session or on any Linux machine without a Mac, set up the toolchain, SDKs and simulator first by following [stupid-app's "Claude Code cloud sessions and CI" instructions](https://github.com/stephancill/stupid-app-cli#claude-code-cloud-sessions-and-ci), then check changes on the simulator with `stupidsim` (`stupidsim ui-tree booted`, `tap --verify`, `screenshot`).
 
 ## Before committing
 
