@@ -26,8 +26,6 @@ device. The tool set grows over time.
   library), saves them in `views/` and shows them; the user reopens them from the chat or Settings → Views.
 - An in-app browser the agent drives (open, read, click, type, screenshot) while the user watches in a sheet; it
   keeps sites signed in.
-- Other apps through Shortcuts and links: the agent runs the user's shortcuts and gets their output
-  (`run_shortcut`), and opens deep links, universal links, maps, messages and calls (`open_url`).
 - A keyboard assistant, a Siri replacement in any app: speak a request in the stupid agent keyboard and a fast, cheap
   model adds reminders and events, sets alarms and timers, answers questions or types text into the field.
 
@@ -39,6 +37,7 @@ device. The tool set grows over time.
 - More tools, each running in the app sandbox:
   - calendar, reminders and contacts with permission
   - photos as input
+  - Shortcuts
 - Attach images and files to messages.
 - Remote MCP servers over HTTP.
 - Compaction for long conversations.

@@ -48,12 +48,10 @@ struct StupidAgentApp: App {
                 .environment(model)
                 // The keyboard opens the app to schedule alarms; activation also catches a request queued earlier.
                 .onOpenURL { url in
-                    if model.appLinks.handle(url) { return }
                     if url == AlarmHandoff.url { Task { await alarms.runPending() } }
                     if let name = ViewHost.viewName(in: url) { model.viewHost.open(name: name) }
                     #if targetEnvironment(simulator)
                     model.webBrowser.runTestLink(url, workspace: model.workspace)
-                    model.appLinks.runTestLink(url, workspace: model.workspace)
                     #endif
                 }
                 .onChange(of: scenePhase, initial: true) { _, phase in
@@ -63,8 +61,7 @@ struct StupidAgentApp: App {
                     // As the ChatGPT app does: a launch, or a return after a while, starts a new chat; a quick switch
                     // back keeps the screen the user left.
                     let awayLong = backgroundedAt.map { Date().timeIntervalSince($0) >= Self.freshStartAfter } ?? false
-                    // Coming back from a shortcut the agent ran continues the chat, however long it took.
-                    if !hasBeenActive || (awayLong && !model.appLinks.isWaitingForShortcut) { model.requestNewChat() }
+                    if !hasBeenActive || awayLong { model.requestNewChat() }
                     hasBeenActive = true
                     backgroundedAt = nil
                 }
@@ -109,8 +106,6 @@ final class AppModel {
     let viewHost: ViewHost
     /// The in-app browser the agent drives, shared by every conversation so logins and the open page carry over.
     let webBrowser = BrowserHost()
-    /// Runs the user's shortcuts and opens links in other apps, for every conversation.
-    let appLinks = AppLinkHost()
     /// The downloadable on-device model, for conversations and the Action Button.
     let onDeviceModel = OnDeviceModelStore()
 
@@ -418,7 +413,7 @@ final class AppModel {
         let settingsStore = settingsStore
         return AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
-            containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewHost, browser: webBrowser, appLinks: appLinks,
+            containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewHost, browser: webBrowser,
             // The account and the on-device setting are read per request, so a session follows Settings and the
             // connection as they change.
             streamFunction: OnDevice.streamFunction(

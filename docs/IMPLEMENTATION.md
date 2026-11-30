@@ -26,7 +26,6 @@
 - `beforeToolCall` holds a call until the user answers a centered alert (`ApprovalRequest`, answered with `resolveApproval`). Which calls ask:
   - `write`/`edit`, by path (`WritePolicy`, decided on the path resolved inside the workspace): `memory/…` never asks (its card reads "Save memory …"); `AGENTS.md` and `tools/…` always ask, whatever the setting, and the alert says the file changes the agent for every conversation; anything else asks when "Ask Before Changing Files" is on. A container path into the app's own container always asks, so `tools/` can't be reached around the rule.
   - `ios` asks only when "Ask Before Running Code" is on (`ModelSettings.confirmScriptRuns`, off by default). The alert shows the model's `purpose` and the first 800 characters of the code, with "Allow for This Chat".
-  - `run_shortcut` asks under the same setting, showing the shortcut's name and input, with "Allow for This Chat".
 - Requests from parallel calls queue one at a time. swift pi prepares (approves) every call of a batch before executing any, so the queue matters. After an answer, the next request waits 700 ms for the alert to finish dismissing: presented sooner, SwiftUI didn't show it and the run hung.
 - A declined call returns an error result telling the model the user declined.
 
@@ -135,33 +134,6 @@
   `browser-test.txt` in the workspace; with it, on an iOS 27 simulator: Wikipedia (snapshot, opening search, typing a
   query and submitting it, a screenshot) and saucedemo.com (a React login, then the product list with its sort
   dropdown).
-
-## Shortcuts and links
-
-- **Why:** an app can't see or tap other apps on stock iOS (that needs private entitlements or XCTest). Shortcuts can
-  run other apps' App Intents, and links open other apps at a place, so the agent reaches other apps through them.
-- **run_shortcut {name, input}:** opens `shortcuts://x-callback-url/run-shortcut` with the name, the input as text
-  (`input=text&text=…`) and `x-success`/`x-error`/`x-cancel` links back to `stupidagent://shortcut/<token>/…`
-  (`ShortcutLink`). `&`, `=`, `+`, `?`, `/`, `:` and `#` are percent-encoded in values: URLComponents leaves them, and
-  Shortcuts would split on them. `AppLinkHost` keeps a continuation per token and the app's `onOpenURL` resumes it,
-  so the tool returns the shortcut's `result` (its output as text), its `errorMessage` (including "Could not find
-  the shortcut"), or a cancellation. Stop cancels the wait. While a run waits, returning to the app doesn't start a
-  new chat, however long it took. There's no API to list the user's shortcuts, so the description tells the model
-  to ask for names and remember them.
-- **open_url {url}:** `UIApplication.open`; fails when no app handles the scheme. `shortcuts:` links are refused (runs
-  go through run_shortcut, which can ask first) and so are the app's own links.
-- **Approval:** a shortcut can do anything it was built to, so a run asks under "Ask Before Running Code", with the
-  name and input and "Allow for This Chat" (`ApprovalRequest.shortcutRun`). Opening a link doesn't ask: the other app
-  shows what happens and the user finishes it there.
-- **Cards:** "Run shortcut <name>" and "Open <url>"; collapsed groups say "ran a shortcut" and "opened a link".
-- **Simulator test hook:** `stupidagent://app-link-test?tool=<run_shortcut|open_url>&args=<JSON>` runs the tool and
-  writes what the model would see to `app-link-test.txt` (simulator builds only).
-- **Verified** on the x86Sim iOS 27.2 simulator (Linux) through the hook, 2026-11-30: an unknown shortcut came back as
-  "Could not find the shortcut “Nope.”"; a shortcut made there (the simulator's Shortcuts lists only the control flow
-  actions, so it was a lone If) ran with input containing `&`, `=` and `+` and came back as finished without output,
-  with the app in front again; `maps://?q=coffee` opened Maps; an unknown scheme reported that no app opens it. Not
-  yet seen: a shortcut's text output coming back (covered by `ShortcutToolsTests`' parsing), and the approval alert
-  in a chat with a model. The core tests weren't run: `swift test` needs macOS.
 
 ## Workspace
 
