@@ -85,6 +85,8 @@ public struct ToolCallItem: Hashable, Sendable {
         case iosToolName: "Run on iPhone:"
         case showViewToolName: "Show view"
         case browserToolName: "Browser:"
+        case runShortcutToolName: "Run shortcut"
+        case openURLToolName: "Open"
         default: name
         }
         return summary.isEmpty ? verb : "\(verb) \(summary)"
@@ -236,6 +238,8 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
     case iosToolName: arguments["purpose"]?.stringValue ?? ""
     case showViewToolName: arguments["name"]?.stringValue ?? ""
     case browserToolName: browserSummary(arguments)
+    case runShortcutToolName: arguments["name"]?.stringValue ?? ""
+    case openURLToolName: arguments["url"]?.stringValue ?? ""
     default: arguments.keys.sorted().first.flatMap { arguments[$0]?.stringValue } ?? ""
     }
 }
@@ -270,7 +274,7 @@ public func stepsSummary(_ steps: [ChatStep]) -> String {
 }
 
 private enum StepKind: Hashable {
-    case thought, read, change, memory, explore, webSearch, webPage, code, apiLookup, browser, query, view, apps, other
+    case thought, read, change, memory, explore, webSearch, webPage, code, apiLookup, browser, shortcut, link, query, view, apps, other
 
     init(_ step: ChatStep) {
         guard case let .tool(call) = step else {
@@ -286,6 +290,8 @@ private enum StepKind: Hashable {
         case "javascript", iosToolName: .code
         case "ios_api": .apiLookup
         case browserToolName: .browser
+        case runShortcutToolName: .shortcut
+        case openURLToolName: .link
         case "sqlite": .query
         case showViewToolName: .view
         case "apps": .apps
@@ -306,6 +312,8 @@ private enum StepKind: Hashable {
         case .code: one ? "ran code" : "ran code \(count) times"
         case .apiLookup: one ? "looked up an iOS API" : "looked up \(count) iOS APIs"
         case .browser: "used the browser"
+        case .shortcut: one ? "ran a shortcut" : "ran \(count) shortcuts"
+        case .link: one ? "opened a link" : "opened \(count) links"
         case .query: one ? "queried a database" : "ran \(count) queries"
         case .view: one ? "showed a view" : "showed \(count) views"
         case .apps: "looked at other apps"
