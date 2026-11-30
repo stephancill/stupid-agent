@@ -284,6 +284,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         case "apps": "square.grid.2x2"
         case iosToolName, "ios_api": "iphone"
         case showViewToolName: "rectangle.portrait.on.rectangle.portrait"
+        case useViewToolName: "hand.tap"
         case browserToolName: "safari"
         default: "wrench.and.screwdriver"
         }

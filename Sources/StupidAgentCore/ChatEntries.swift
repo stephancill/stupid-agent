@@ -84,6 +84,7 @@ public struct ToolCallItem: Hashable, Sendable {
         case "javascript": "Run JavaScript"
         case iosToolName: "Run on iPhone:"
         case showViewToolName: "Show view"
+        case useViewToolName: "View:"
         case browserToolName: "Browser:"
         default: name
         }
@@ -236,6 +237,8 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
     case iosToolName: arguments["purpose"]?.stringValue ?? ""
     case showViewToolName: arguments["name"]?.stringValue ?? ""
     case browserToolName: browserSummary(arguments)
+    // The same few words as a browser call: "tap 3", "type 2".
+    case useViewToolName: browserSummary(arguments)
     default: arguments.keys.sorted().first.flatMap { arguments[$0]?.stringValue } ?? ""
     }
 }
@@ -270,7 +273,7 @@ public func stepsSummary(_ steps: [ChatStep]) -> String {
 }
 
 private enum StepKind: Hashable {
-    case thought, read, change, memory, explore, webSearch, webPage, code, apiLookup, browser, query, view, apps, other
+    case thought, read, change, memory, explore, webSearch, webPage, code, apiLookup, browser, query, view, viewUse, apps, other
 
     init(_ step: ChatStep) {
         guard case let .tool(call) = step else {
@@ -288,6 +291,7 @@ private enum StepKind: Hashable {
         case browserToolName: .browser
         case "sqlite": .query
         case showViewToolName: .view
+        case useViewToolName: .viewUse
         case "apps": .apps
         default: .other
         }
@@ -308,6 +312,7 @@ private enum StepKind: Hashable {
         case .browser: "used the browser"
         case .query: one ? "queried a database" : "ran \(count) queries"
         case .view: one ? "showed a view" : "showed \(count) views"
+        case .viewUse: "tried the view"
         case .apps: "looked at other apps"
         case .other: one ? "used a tool" : "used \(count) tools"
         }

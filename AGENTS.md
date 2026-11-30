@@ -28,7 +28,9 @@ Sources/
     KeyboardSetupView.swift # Keyboard assistant permissions and setup steps
     AlarmScheduler.swift  # Runs the keyboard's alarm requests with AlarmKit (stupidagent://alarms)
     VoiceAsk.swift        # Action Button voice request: the AudioRecordingIntent, recorder, Live Activity and its log
-    ViewHost.swift        # Presents saved views (views/*.js) over the app; Settings → Views
+    ViewHost.swift        # Presents saved views (views/*.js) over the app, and runs use_view on them; Settings → Views
+    ViewInspector.swift   # The shown view as text with numbered controls, and taps, typing and settings on them
+    BackgroundRuns.swift  # Keeps runs going when the user leaves the app (background and continued processing tasks), retries cut-off ones
     BrowserHost.swift     # The in-app browser: a WKWebView in a half-height sheet that the browser tool drives
     SandboxBridge.swift   # Sandbox extensions for other apps' containers (worse_query technique)
     SandboxContainers.swift # Container discovery and grants, as AppContainerAccess; background inode-scan index
@@ -57,7 +59,7 @@ Sources/
     AgentSession.swift    # One conversation: the swift pi Agent, approvals, workspace refresh, saving
     AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, tools/) and WritePolicy
     ScriptTools.swift     # ScriptRuntime, the ios tool and saved script tools (tools/*.js)
-    ViewTools.swift       # ViewPresenter, SavedView (views/*.js) and the show_view tool
+    ViewTools.swift       # ViewPresenter, SavedView (views/*.js), the show_view and use_view tools
     BrowserTools.swift    # BrowserDriver, BrowserAction and the browser tool
     BrowserScripts.swift  # The browser's page scripts: snapshot with refs, click, type, select, scroll
     IOSAPITool.swift      # ios_api: Objective-C runtime lookup with NativeScript's JavaScript names

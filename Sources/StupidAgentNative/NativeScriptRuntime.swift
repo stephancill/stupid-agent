@@ -33,6 +33,11 @@ public struct NativeScriptRuntime: ScriptRuntime {
     @MainActor public func closeView(id: String) {
         NotificationCenter.default.post(name: NativeScriptEngine.viewClosedName, object: nil, userInfo: ["id": id])
     }
+
+    /// What scripts logged outside a run since the last call, such as a view's handlers and their errors.
+    @MainActor public func takeLogs() -> [String] {
+        engine.takeStrayLogs()
+    }
 }
 
 /// A built view: the controller to present (nil if the script failed) and the run's log and result.
@@ -73,6 +78,9 @@ final class NativeScriptEngine {
     private var builtViews: [String: UIViewController] = [:]
     private var running = false
     private var current: (id: String, logs: [String], continuation: CheckedContinuation<ScriptRun, Error>)?
+    /// Logs that came while no run was going: a shown view's handlers. Kept for the agent's `use_view`, the newest.
+    private var strayLogs: [String] = []
+    private static let strayLogLimit = 100
 
     init(workspace: URL) {
         self.workspace = workspace
@@ -175,6 +183,11 @@ final class NativeScriptEngine {
         ns.runMainApplication()
     }
 
+    func takeStrayLogs() -> [String] {
+        defer { strayLogs = [] }
+        return strayLogs
+    }
+
     private func handle(raw: String) {
         guard
             let event = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
@@ -185,7 +198,13 @@ final class NativeScriptEngine {
         }
         switch type {
         case "log":
-            current?.logs.append(event["message"] as? String ?? "")
+            let message = event["message"] as? String ?? ""
+            if current != nil {
+                current?.logs.append(message)
+            } else {
+                strayLogs.append(message)
+                if strayLogs.count > Self.strayLogLimit { strayLogs.removeFirst(strayLogs.count - Self.strayLogLimit) }
+            }
         case "finish":
             guard let id = event["id"] as? String else { return }
             let value = event["value"] ?? NSNull()

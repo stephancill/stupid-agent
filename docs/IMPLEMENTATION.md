@@ -86,6 +86,61 @@
   (alert on the view); a script that fails to build shows "Couldn't Open the View" with the error; Settings → Views
   lists and opens views over Settings. The agent writing and showing a view, and the chat card, are still to check
   with a model on the device.
+- **The agent tries its views (`use_view`):** after `show_view`, the agent uses the view as the user would, to check
+  what it built. `show_view`'s result ends with the view's first snapshot. `use_view` actions: snapshot, tap, type
+  (with submit), set (switch, slider, stepper, segmented picker by index or title), scroll (a page, or to a ref),
+  wait (for timers, at most 30 s), screenshot (models that take images) and close. Like the browser, every action
+  returns the screen as text with numbered controls (`[3] button "Add"`, `[5] switch on`,
+  `[1] textbox "Item" value="Milk" focused`, `[7] row "Milk · ×3 · ✓"`), alerts last with their buttons, plus what
+  the view logged since the last action (`host.log` and handler errors).
+  - `ViewAction`, `ViewResult`, the tool and its argument parsing are in Core (`ViewTools.swift`); `ViewPresenter`
+    gained `perform(_:)`. The app's `ViewInspector` walks the shown controller's view tree (stacks by arranged
+    subviews, so `ui`'s columns read in order), skips hidden views, and names custom controls (`ui.list` rows, found
+    with `enumerateEventHandlers`, since `ui`'s `UIAction`s aren't in `allTargets`) by the text inside them. Refs are
+    weak, so a closed view isn't kept alive by its last snapshot.
+  - Actions send the control events a touch sends, so the view's own handlers run: a button made with an action gets
+    only `primaryActionTriggered` (UIKit also runs the primary action for `touchUpInside`, and sending both ran it
+    twice); other controls get `touchDown` then `touchUpInside`; fields get `editingChanged`, and
+    `editingDidEndOnExit` on submit. An alert's button runs the action's handler (read by key-value coding: UIKit has
+    no public way to trigger one) after the alert has finished dismissing; before, a confirmation presented right
+    after a Cancel was dropped because the first alert was still animating away. Bar buttons the view added run their
+    primary action or target-action; the host's Close isn't listed (use `close`).
+  - After an action the host waits 0.4 s for async handlers and animations, then reads the screen; a handler that
+    closed the view says so. The runtime keeps logs that arrive outside a run (`NativeScriptRuntime.takeLogs`), and
+    showing a view clears them first.
+  - The tool's description and the system prompt tell the agent to try a view after showing it and fix what fails
+    before saying it's done, and that its taps change the view's saved data as the user's would.
+  - **Simulator test hook:** in simulator builds only, `stupidagent://view-test?tool=show_view|use_view&args=<JSON>`
+    runs the tool as the agent would and writes its result to `view-test.txt` in the workspace.
+  - **Verified in a simulator (iOS 27, x86Sim on Linux)** with a shopping-list view: the first snapshot from
+    `show_view`; an empty Add showing its alert and OK dismissing it; typing (with and without submit); the stepper,
+    switch and picker (by title) with their handlers' logs; adding items and tapping a row (checkmark); a throwing
+    handler (logged, alert listed); a confirmation's Cancel, then presenting it again and Clear; a screenshot;
+    scrolling; close, and the error for an action with no view open. With a model on a device: still to check.
+
+
+## Running in the background
+
+- **Problem:** switching apps while the agent answered suspended the app after a few seconds; the request's
+  connection dropped and the reply ended with a network error.
+- **`BackgroundRuns` (app):** follows every session's runs through `AgentSession.onActivity` (`started`,
+  `progressed` on each agent event while running, `ended(failed:)` with whether the response can be retried).
+  - While any run is going it holds a UIKit background task (`beginBackgroundTask`), the usual half minute after the
+    app leaves.
+  - On iOS 26 and later, when the scene turns inactive (still in front: iOS takes a continued processing request only
+    from the foreground app) with a run going, it submits a `BGContinuedProcessingTaskRequest`
+    (`net.stupidtech.StupidAgent.run.<uuid>`, permitted as `net.stupidtech.StupidAgent.run.*` in
+    `BGTaskSchedulerPermittedIdentifiers`; the wildcard handler is registered once at launch), strategy `.fail`. iOS
+    shows it as a Live Activity ("Agent is working", the chat's title) where the user can stop it. Progress is
+    required (stalled tasks are expired), and a run's length isn't known, so streamed text and tool results move it
+    toward the end without reaching it, at most twice a second. It completes when the runs end, and when the app is
+    active again. Inactive also happens for Control Center or Notification Center, which briefly shows the activity.
+  - A run that was going when the app left and then fails (the connection dropped while suspended, often reported as
+    the app resumes) is retried once with `AgentSession.retry()`: right away if the app is active, else when it
+    becomes active.
+- **Not verified:** x86Sim can't run background tasks or show the Live Activity, so the change was only built and
+  launched there; how long iOS keeps a continued processing task, and the retry after a real suspension, still need
+  checking on an iPhone.
 
 
 ## Browser

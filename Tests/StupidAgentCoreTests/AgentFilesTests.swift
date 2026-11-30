@@ -38,6 +38,13 @@ import Testing
         shown.append((name, source))
         return result
     }
+
+    var actions: [ViewAction] = []
+
+    func perform(_ action: ViewAction) async throws -> ViewResult {
+        actions.append(action)
+        return ViewResult(name: shown.last?.name ?? "", snapshot: "Title: Water\n[1] button \"Add\"", logs: ["tapped"])
+    }
 }
 
 @Suite struct SavedViewTests {
@@ -75,6 +82,34 @@ import Testing
         let shown = await presenter.shown
         #expect(shown.map(\.name) == ["water"])
         #expect(shown.first?.source == "// view: Water\nreturn 1;")
+        // The view's first snapshot comes back with the show.
+        #expect(contentText(result.content).contains("[1] button \"Add\""))
+        #expect(await presenter.actions == [.snapshot])
+    }
+
+    @Test func usesTheViewOnScreen() async throws {
+        let presenter = await FakePresenter(result: ScriptRun(ok: true, json: "null", logs: []))
+        let tool = useViewTool(presenter: presenter, acceptsImages: false)
+        let result = try await tool.execute("t", ["action": "tap", "ref": "[1]"]) { _ in }
+        let text = contentText(result.content)
+        #expect(text.contains("Log:\ntapped"))
+        #expect(text.contains("[1] button \"Add\""))
+        _ = try await tool.execute("t", ["action": "set", "ref": 2, "value": "on"]) { _ in }
+        _ = try await tool.execute("t", ["action": "set", "ref": 3, "value": 4]) { _ in }
+        _ = try await tool.execute("t", ["action": "set", "ref": 4, "value": "Weekly"]) { _ in }
+        _ = try await tool.execute("t", ["action": "type", "ref": 5, "text": "Milk", "submit": true]) { _ in }
+        #expect(await presenter.actions == [
+            .tap(ref: 1), .set(ref: 2, value: .bool(true)), .set(ref: 3, value: .number(4)),
+            .set(ref: 4, value: .text("Weekly")), .type(ref: 5, text: "Milk", submit: true),
+        ])
+    }
+
+    @Test func refusesBadViewActions() throws {
+        #expect(throws: AssistantError.self) { try viewAction(from: ["action": "tap"], acceptsImages: true) }
+        #expect(throws: AssistantError.self) { try viewAction(from: ["action": "screenshot"], acceptsImages: false) }
+        #expect(throws: AssistantError.self) { try viewAction(from: ["action": "set", "ref": 1], acceptsImages: true) }
+        #expect(try viewAction(from: ["action": "wait", "seconds": 90], acceptsImages: true) == .wait(seconds: 30))
+        #expect(try viewAction(from: ["action": "scroll", "ref": 3], acceptsImages: true) == .scrollTo(ref: 3))
     }
 
     @Test func reportsAFailedViewToTheModel() async throws {
