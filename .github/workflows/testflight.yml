@@ -12,7 +12,12 @@ concurrency: testflight
 jobs:
   testflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # GitHub-hosted jobs run at most 6 hours. The approval wait takes 5.5 of them, leaving the rest for setup, the
+    # build, signing and upload (about 8 minutes).
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: stephancill/stupid-app-cli/.github/actions/testflight@e793a86b0d1319ce1c3a8944fe9cca846c9737e0
+        with:
+          # The vault keeps a release session's approval open for 6 hours, so the run can wait unattended.
+          approval-timeout-minutes: "330"
