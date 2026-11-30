@@ -110,6 +110,11 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
 
     func draftDidChange(_: String) {}
 
+    /// The agent's avatar on the typing row before its first reply, when no message of its own names it yet.
+    func typingUser(named name: String) -> ChatUser? {
+        name == Self.agentUser.name ? Self.agentUser : nil
+    }
+
     /// Every message, as one page: the conversation is all on the device.
     func fetch(_: ChatPageRequest) async throws -> ChatPage {
         refresh(writing: false)

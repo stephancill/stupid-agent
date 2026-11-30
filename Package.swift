@@ -16,7 +16,7 @@ let package = Package(
         .library(name: "StupidAgentWidget", targets: ["StupidAgentWidget"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/stephancill/stupid-chatkit", from: "0.10.12"),
+        .package(url: "https://github.com/stephancill/stupid-chatkit", from: "0.10.13"),
         .package(url: "https://github.com/stephancill/swift-pi", from: "0.5.0"),
         // NativeScript's iOS runtime (V8 with metadata for the whole iOS SDK), for the ios tool. Three dynamic
         // frameworks, about 49 MB; only the app links them (stupid-app embeds dynamic frameworks in the app only).
