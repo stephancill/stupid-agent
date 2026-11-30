@@ -83,7 +83,7 @@ public func systemPrompt(workspaceName: String, date: Date = Date(), containerAc
     - sqlite: query a SQLite database read-only\(appsTool)
     - web_search: search the web for current information
     - web_fetch: read a web page or other URL\(browser ? "\n- browser: use web pages in a browser the user sees, with their logins: click, type, read and screenshot" : "")
-    - javascript: run JavaScript for calculations and data processing; it can read workspace files but not change them\(scripts ? "\n- ios: run JavaScript with the iOS SDK (location, calendars, notifications, device settings and more)\n- ios_api: look up an iOS class or protocol's members by their JavaScript names; check names here before an ios run\n- show_view: show a native, interactive view saved in views/" : "")
+    - javascript: run JavaScript for calculations and data processing; it can read workspace files but not change them\(scripts ? "\n- ios: run JavaScript with the iOS SDK (location, calendars, notifications, device settings and more)\n- ios_api: look up an iOS class or protocol's members by their JavaScript names; check names here before an ios run\n- show_view: show a native, interactive view saved in views/\n- use_view: tap, type and read the view on screen to check it works" : "")
 
     Paths are relative to the workspace root. There is no shell: you can't run programs, but javascript covers \
     calculations, parsing and transforming data. Search the web for anything recent or that you're unsure of. Read a \
@@ -121,8 +121,18 @@ private let scriptsPrompt = """
     <name> from your next step and runs without asking, so saving one always asks the user.
     - views/ holds views you built: screens the user opens again, such as a tracker, a timer, a form or a dashboard. \
     When the user wants something to look at or use rather than an answer, write views/<name>.js and show it with \
-    show_view (its description says how). Views keep their own data, so update one rather than making another.
+    show_view (its description says how). Then try it with use_view and fix what doesn't work before you say it's \
+    done. Views keep their own data, so update one rather than making another.
     """
+
+/// What a session's run is doing, for the app to keep it going in the background.
+public enum RunActivity: Sendable, Equatable {
+    case started
+    /// The run streamed text or a tool call finished.
+    case progressed
+    /// `failed` when the response failed and can be retried.
+    case ended(failed: Bool)
+}
 
 /// A conversation with the agent: its transcript, the run in progress, and approvals for file changes.
 @MainActor @Observable
@@ -131,7 +141,14 @@ public final class AgentSession {
     public private(set) var messages: [AgentMessage]
     public private(set) var streamingMessage: AssistantMessage?
     public private(set) var runningToolCalls: Set<String> = []
-    public private(set) var isRunning = false
+    public private(set) var isRunning = false {
+        didSet {
+            guard isRunning != oldValue else { return }
+            onActivity?(isRunning ? .started : .ended(failed: canRetry))
+        }
+    }
+    /// Told when a run starts, makes progress and ends.
+    @ObservationIgnored public var onActivity: (@MainActor (RunActivity) -> Void)?
     /// Why the last send failed before the agent started, such as missing settings.
     public var notice: String?
     /// A file change or script run waiting for `resolveApproval`.
@@ -263,7 +280,9 @@ public final class AgentSession {
         if let browser { tools.append(browserTool(driver: browser, acceptsImages: settings.acceptsImages)) }
         guard let scriptRuntime else { return (tools, []) }
         tools += [iosTool(runtime: scriptRuntime), iosAPITool()]
-        if let viewPresenter { tools.append(showViewTool(workspace: workspace, presenter: viewPresenter)) }
+        if let viewPresenter {
+            tools += [showViewTool(workspace: workspace, presenter: viewPresenter), useViewTool(presenter: viewPresenter, acceptsImages: settings.acceptsImages)]
+        }
         let saved = savedScriptTools(workspace: workspace, runtime: scriptRuntime, reservedNames: Set(tools.map(\.name)))
         return (tools + saved.tools, saved.problems)
     }
@@ -473,6 +492,7 @@ public final class AgentSession {
     }
 
     private func handle(_ event: AgentEvent) {
+        if isRunning { onActivity?(.progressed) }
         switch event {
         case let .messageStart(message), let .messageUpdate(message, _):
             streamingMessage = message.assistant

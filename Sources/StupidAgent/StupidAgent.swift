@@ -52,9 +52,11 @@ struct StupidAgentApp: App {
                     if let name = ViewHost.viewName(in: url) { model.viewHost.open(name: name) }
                     #if targetEnvironment(simulator)
                     model.webBrowser.runTestLink(url, workspace: model.workspace)
+                    model.viewHost.runTestLink(url)
                     #endif
                 }
                 .onChange(of: scenePhase, initial: true) { _, phase in
+                    model.backgroundRuns.sceneChanged(to: phase)
                     if phase == .background { backgroundedAt = Date() }
                     guard phase == .active else { return }
                     Task { await alarms.runPending() }
@@ -106,6 +108,8 @@ final class AppModel {
     let viewHost: ViewHost
     /// The in-app browser the agent drives, shared by every conversation so logins and the open page carry over.
     let webBrowser = BrowserHost()
+    /// Keeps runs going when the user switches apps, and retries one that was cut off.
+    let backgroundRuns = BackgroundRuns()
     /// The downloadable on-device model, for conversations and the Action Button.
     let onDeviceModel = OnDeviceModelStore()
 
@@ -411,7 +415,7 @@ final class AppModel {
 
     private func makeSession(_ conversation: Conversation) -> AgentSession {
         let settingsStore = settingsStore
-        return AgentSession(
+        let session = AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
             containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewHost, browser: webBrowser,
             // The account and the on-device setting are read per request, so a session follows Settings and the
@@ -422,6 +426,8 @@ final class AppModel {
             ),
             // The runner generates on its own thread, which the agent's abort doesn't reach.
             onStop: { LlamaRunner.shared.cancel() })
+        backgroundRuns.observe(session, id: conversation.id)
+        return session
     }
 
     /// A first file, so the workspace folder shows in the Files app and the agent has something to read.
