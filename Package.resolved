@@ -1,5 +1,5 @@
 {
-  "originHash" : "26275fd7cd0ad7e3183c2e0cc1791809913ea2379173992671c6caa3dbce6fca",
+  "originHash" : "bfa7adaf4019f0432650d0933e345463a5133acf64e1a8b8dae41b37eba3d291",
   "pins" : [
     {
       "identity" : "ios-spm",
@@ -15,7 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/stephancill/stupid-chatkit",
       "state" : {
-        "revision" : "2ee19bbeb948dfd822aba7ac9c8308f3b16bc9ab"
+        "revision" : "2ee19bbeb948dfd822aba7ac9c8308f3b16bc9ab",
+        "version" : "0.10.16"
       }
     },
     {
