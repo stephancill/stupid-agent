@@ -130,7 +130,10 @@
   - On iOS 26 and later, when the scene turns inactive (still in front: iOS takes a continued processing request only
     from the foreground app) with a run going, it submits a `BGContinuedProcessingTaskRequest`
     (`net.stupidtech.StupidAgent.run.<uuid>`, permitted as `net.stupidtech.StupidAgent.run.*` in
-    `BGTaskSchedulerPermittedIdentifiers`; the wildcard handler is registered once at launch), strategy `.fail`. iOS
+    `BGTaskSchedulerPermittedIdentifiers`), strategy `.fail`. Each request's handler is registered under its own
+    identifier just before it's submitted (continued processing tasks may register after launch). Builds 11 and 12 registered
+    the handler as `…run.*` at launch instead: the submitted identifier had no handler, and iOS answered with an
+    assertion (`_handleSubmissionWithoutRegistrationForTaskRequest`) that aborted the app as it left mid-reply. iOS
     shows it as a Live Activity ("Agent is working", the chat's title) where the user can stop it. Progress is
     required (stalled tasks are expired), and a run's length isn't known, so streamed text and tool results move it
     toward the end without reaching it, at most twice a second. It completes when the runs end, and when the app is

@@ -18,7 +18,7 @@ private let log = Logger(subsystem: "net.stupidtech.StupidAgent", category: "bac
 ///   retried once, when the app is in front again.
 @MainActor
 final class BackgroundRuns {
-    /// Continued processing tasks are submitted as `<prefix>.<uuid>`; Info.plist permits `<prefix>.*`.
+    /// Continued processing tasks are registered and submitted as `<prefix>.<uuid>`; Info.plist permits `<prefix>.*`.
     static let taskPrefix = "net.stupidtech.StupidAgent.run"
 
     private struct Run {
@@ -35,10 +35,6 @@ final class BackgroundRuns {
     /// The continued processing task while iOS runs it (`BGContinuedProcessingTask`, iOS 26).
     private var continued: BGTask?
     private var lastProgress = Date.distantPast
-
-    init() {
-        if #available(iOS 26.0, *) { registerContinuedTask() }
-    }
 
     /// Follows a session's runs.
     func observe(_ session: AgentSession, id: UUID) {
@@ -120,23 +116,31 @@ final class BackgroundRuns {
         progress.completedUnitCount += max(1, (progress.totalUnitCount - progress.completedUnitCount) / 40)
     }
 
-    @available(iOS 26.0, *)
-    private func registerContinuedTask() {
-        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: "\(Self.taskPrefix).*", using: .main) { task in
-            nonisolated(unsafe) let task = task
-            MainActor.assumeIsolated { [weak self] in
-                guard let self, let task = task as? BGContinuedProcessingTask else { return }
-                began(task)
-            }
-        }
-        if !registered { log.error("continued processing isn't permitted: check BGTaskSchedulerPermittedIdentifiers") }
-    }
-
+    /// Registers a handler for this request's own identifier, then submits it. Info.plist permits `<prefix>.*`, but
+    /// the handler must be registered under the exact identifier submitted: one registered as `<prefix>.*` doesn't
+    /// match, and iOS answers such a submission with an assertion that aborts the app (builds 11 and 12 crashed on leaving
+    /// the app mid-reply). Continued processing tasks may register after launch, and each identifier is new, so it's
+    /// registered once.
     @available(iOS 26.0, *)
     private func submitContinued() {
         guard continued == nil else { return }
-        let request = BGContinuedProcessingTaskRequest(
-            identifier: "\(Self.taskPrefix).\(UUID().uuidString)", title: "Agent is working", subtitle: subtitle)
+        let identifier = "\(Self.taskPrefix).\(UUID().uuidString)"
+        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { [weak self] task in
+            nonisolated(unsafe) let task = task
+            MainActor.assumeIsolated {
+                guard let task = task as? BGContinuedProcessingTask else { return }
+                guard let self else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                self.began(task)
+            }
+        }
+        guard registered else {
+            log.error("continued processing isn't permitted for \(identifier, privacy: .public): check BGTaskSchedulerPermittedIdentifiers")
+            return
+        }
+        let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: "Agent is working", subtitle: subtitle)
         // Now or not at all: a run queued for later would be cut off anyway.
         request.strategy = .fail
         do {
