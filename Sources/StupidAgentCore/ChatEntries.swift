@@ -19,6 +19,8 @@ public struct ChatEntry: Identifiable, Hashable, Sendable {
     public var id: String
     public var kind: Kind
     public var text: String?
+    /// The workspace paths of the files a user message carries.
+    public var files: [String]
     public var steps: [ChatStep]
     public var timestamp: Date
     /// A user message the agent hasn't taken in yet.
@@ -28,10 +30,11 @@ public struct ChatEntry: Identifiable, Hashable, Sendable {
     /// A notice for a failed response, which can be retried.
     public var isError: Bool
 
-    public init(id: String, kind: Kind, text: String? = nil, steps: [ChatStep] = [], timestamp: Date, isSending: Bool = false, isStreaming: Bool = false, isError: Bool = false) {
+    public init(id: String, kind: Kind, text: String? = nil, files: [String] = [], steps: [ChatStep] = [], timestamp: Date, isSending: Bool = false, isStreaming: Bool = false, isError: Bool = false) {
         self.id = id
         self.kind = kind
         self.text = text
+        self.files = files
         self.steps = steps
         self.timestamp = timestamp
         self.isSending = isSending
@@ -175,10 +178,10 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
     for (index, message) in messages.enumerated() {
         switch message {
         case let .llm(.user(user)):
-            let text = contentText(user.content).trimmingCharacters(in: .whitespacesAndNewlines)
-                        // A message sent in this session keeps the id it was queued under.
+            let sent = SentMessage(user.content)
+            // A message sent in this session keeps the id it was queued under.
             let id = queuedIds[index].map(QueuedMessage.entryId(for:)) ?? "u\(index)-\(user.timestamp)"
-            entries.append(ChatEntry(id: id, kind: .user, text: text, timestamp: date(user.timestamp)))
+            entries.append(ChatEntry(id: id, kind: .user, text: sent.text, files: sent.files, timestamp: date(user.timestamp)))
         case let .llm(.assistant(assistant)):
             appendAssistant(assistant, id: "a\(index)-\(assistant.timestamp)", streaming: false)
         default:
@@ -189,7 +192,7 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
         appendAssistant(streaming, id: "a\(messages.count)-\(streaming.timestamp)", streaming: true)
     }
     for message in queued {
-        entries.append(ChatEntry(id: message.entryId, kind: .user, text: message.text, timestamp: message.date, isSending: true))
+        entries.append(ChatEntry(id: message.entryId, kind: .user, text: message.text, files: message.files, timestamp: message.date, isSending: true))
     }
     return entries
 }
@@ -199,12 +202,19 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
 public struct QueuedMessage: Identifiable, Hashable, Sendable {
     public let id: UUID
     public let text: String
+    /// The workspace paths of the files sent with it.
+    public let files: [String]
     public let date: Date
 
-    public init(id: UUID = UUID(), text: String, date: Date = Date()) {
+    public init(id: UUID = UUID(), text: String, files: [String] = [], date: Date = Date()) {
         self.id = id
         self.text = text
+        self.files = files
         self.date = date
+    }
+
+    var sent: SentMessage {
+        SentMessage(text: text, files: files)
     }
 
     /// The chat entry id it shows under, while queued and after the agent takes it in.

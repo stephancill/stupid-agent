@@ -715,3 +715,34 @@ extension ModelSettings {
         #expect(before[0].isSending && !after[0].isSending)
     }
 }
+
+@Suite struct AttachmentTests {
+    @Test func aSentMessageReadsBackFromItsContent() {
+        let sent = SentMessage(text: "What's this?", files: ["attachments/photo.jpg", "attachments/a b.pdf"])
+        let content = sent.content(images: [ImageContent(data: "AA==", mimeType: "image/jpeg")])
+        #expect(content.count == 3)
+        #expect(SentMessage(content) == sent)
+        #expect(SentMessage([.text(TextContent(text: "plain"))]) == SentMessage(text: "plain"))
+    }
+
+    @Test func filesAloneAreSummedUpByName() {
+        let sent = SentMessage(text: "", files: ["attachments/photo.jpg"])
+        #expect(SentMessage(sent.content(images: [])) == sent)
+        #expect(sent.summary == "photo.jpg")
+        #expect(Conversation.title(for: [.llm(.user(UserMessage(content: sent.content(images: []))))]) == "photo.jpg")
+    }
+
+    @Test func savesFilesUnderNamesNotYetTaken() throws {
+        let workspace = Workspace(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let photo = MessageAttachment(data: Data("1".utf8), mimeType: "image/jpeg", filename: "photo.jpg", isImage: true)
+        let odd = MessageAttachment(data: Data(), mimeType: "text/plain", filename: "../.notes", isImage: false)
+        #expect(try saveAttachments([photo, photo, odd], in: workspace) == ["attachments/photo.jpg", "attachments/photo 2.jpg", "attachments/-.notes"])
+    }
+
+    @Test func showsTheFilesOnTheUserEntry() {
+        let sent = SentMessage(text: "Look", files: ["attachments/photo.jpg"])
+        let entries = chatEntries(messages: [.llm(.user(UserMessage(content: sent.content(images: []))))], streaming: nil, runningToolCalls: [], isRunning: false)
+        #expect(entries.first?.text == "Look")
+        #expect(entries.first?.files == ["attachments/photo.jpg"])
+    }
+}

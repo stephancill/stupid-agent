@@ -1,6 +1,7 @@
 // The app is iOS-only; the guard lets `swift test` build the package on macOS for the core tests.
 #if os(iOS)
 import Foundation
+import ImageIO
 import Observation
 import StupidAgentCore
 import StupidChatKit
@@ -46,12 +47,13 @@ extension ChatNetwork {
 /// message's id, and `render` looks it up. Messages that no longer exist (a streaming placeholder, a queued message
 /// the agent took in) leave the catalog and so aren't drawn, though their records stay stored.
 @MainActor
-final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable {
+final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable, ChatAlbumSending {
     let session: AgentSession
     let app: AppModel
     let network = ChatNetwork.agent
     let canReply = false
-    let acceptsAttachments = false
+    /// Photos and files: saved in the workspace for the agent, images sent to the model too when it takes them.
+    let acceptsAttachments = true
     let pollInterval: Duration? = nil
     var onChange: (() -> Void)?
     var onConnectionLost: ((Error?) -> Void)?
@@ -126,7 +128,11 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     }
 
     func send(_ message: ChatOutgoing) async throws -> String? {
-        let id = session.send(message.text)
+        // Every file of the composer comes in one message (`ChatAlbumSending`), so the agent gets them together.
+        let attachments = message.attachments.map {
+            MessageAttachment(data: $0.data, mimeType: $0.mimeType, filename: $0.filename, isImage: $0.isImage)
+        }
+        let id = try session.send(message.text, attachments: attachments)
         refresh()
         // The session's row for the message, which keeps this id once the agent takes it in; the kit swaps its sending
         // copy for it in place.
@@ -222,7 +228,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     private func message(for entry: ChatEntry, offersRetry: Bool) -> ChatMessage {
         switch entry.kind {
         case .user:
-            return ChatMessage(id: entry.id, sender: Self.user, timestamp: entry.timestamp, text: entry.text, isOwn: true, isSending: entry.isSending)
+            return ChatMessage(id: entry.id, sender: Self.user, timestamp: entry.timestamp, text: entry.text?.isEmpty == false ? entry.text : nil, embeds: entry.files.map(embed(for:)), isOwn: true, isSending: entry.isSending)
         case .agent:
             return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: entry.text, isMarkdown: true, isOwn: false)
         case .steps:
@@ -234,6 +240,40 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         case .notice:
             return ChatMessage(id: entry.id, sender: Self.system, timestamp: entry.timestamp, text: entry.text, isOwn: false, isNotice: true)
         }
+    }
+
+    /// A sent file from the workspace: an image shows itself and opens full screen, anything else is a file row that
+    /// opens in Quick Look. A file deleted since shows as a file row, which says it can't be opened when tapped.
+    private func embed(for path: String) -> ChatEmbed {
+        let url = app.workspace.root.appending(path: path)
+        let name = url.lastPathComponent
+        if Self.imageExtensions.contains(url.pathExtension.lowercased()), let size = Self.imageSize(at: url) {
+            return .image(url: url, aspectRatio: size.width / size.height, alt: name, link: nil, opensViewer: true)
+        }
+        return .file(url: url, filename: name, subtitle: Self.fileSize(at: url), thumbnailURL: nil)
+    }
+
+    private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp", "heic"]
+    private static var imageSizes: [URL: CGSize] = [:]
+
+    /// The image's size in pixels, read from its header once.
+    private static func imageSize(at url: URL) -> CGSize? {
+        if let size = imageSizes[url] { return size }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Double,
+              let height = properties[kCGImagePropertyPixelHeight] as? Double, width > 0, height > 0
+        else { return nil }
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        // Orientations 5 to 8 are rotated a quarter turn.
+        let size = orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+        imageSizes[url] = size
+        return size
+    }
+
+    private static func fileSize(at url: URL) -> String? {
+        guard let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
     /// One step as its own row; several as a row that sums them up and opens to list them. While one runs, the row

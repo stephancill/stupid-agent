@@ -41,7 +41,7 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>The stupid agent keyboard adds events you ask for and reads your schedule when you ask about it.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>stupid agent uses the camera when you ask it to take a photo or scan something.</string>
+	<string>stupid agent uses the camera for photos you attach to a message, or when you ask it to take a photo or scan something.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>stupid agent reads and updates your contacts when you ask it to.</string>
 	<key>NSFaceIDUsageDescription</key>
@@ -61,7 +61,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>stupid agent saves images to your photos when you ask it to.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>stupid agent reads your photos when you ask it to.</string>
+	<string>stupid agent shows your photos so you can attach them to a message, and reads them when you ask it to.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>The stupid agent keyboard adds reminders you ask for and reads them when you ask about them.</string>
 	<key>NSSupportsLiveActivities</key>

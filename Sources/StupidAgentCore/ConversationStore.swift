@@ -39,7 +39,8 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
     /// A title from the first user message.
     public static func title(for messages: [AgentMessage]) -> String? {
         for case let .llm(.user(user)) in messages {
-            let text = contentText(user.content, separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            // The files' names when the message is only files.
+            let text = SentMessage(user.content).summary
             guard !text.isEmpty else { continue }
             let line = text.split(separator: "\n").first.map(String.init) ?? text
             return line.count > 60 ? String(line.prefix(60)) + "…" : line

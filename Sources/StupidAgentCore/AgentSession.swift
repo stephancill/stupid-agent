@@ -328,22 +328,41 @@ public final class AgentSession {
         return AgentLoopTurnUpdate(context: context, messages: update.map { [$0] })
     }
 
-    /// Sends a message. While the agent works, the message steers it: it's read after the current tool calls.
-    /// Sends a message, returning the chat entry id it shows under from now on.
+    /// Sends a message, returning the chat entry id it shows under from now on. While the agent works, the message
+    /// steers it: it's read after the current tool calls.
     @discardableResult
     public func send(_ text: String) -> String? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
+        return send(SentMessage(text: text), images: [])
+    }
+
+    /// Sends a message with files: they're saved in the workspace's `attachments` folder first, and images go to the
+    /// model too when it accepts them. Throws when a file can't be saved, and nothing is sent.
+    @discardableResult
+    public func send(_ text: String, attachments: [MessageAttachment]) throws -> String? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !attachments.isEmpty else { return nil }
+        let files = try saveAttachments(attachments, in: workspace)
+        let images = settings.acceptsImages
+            ? attachments.filter { $0.isImage && MessageAttachment.modelImageTypes.contains($0.mimeType) }
+            .map { ImageContent(data: $0.data.base64EncodedString(), mimeType: $0.mimeType) }
+            : []
+        return send(SentMessage(text: text, files: files), images: images)
+    }
+
+    private func send(_ sent: SentMessage, images: [ImageContent]) -> String? {
         notice = nil
         // The first message names the chat right away, not when the run ends.
-        if conversation.title == "New chat", let title = Conversation.title(for: [.user(text)]) {
+        if conversation.title == "New chat", let title = Conversation.title(for: [.user(sent.summary)]) {
             conversation.title = title
-            generateTitle(firstMessage: text, fallback: title)
+            if !sent.text.isEmpty { generateTitle(firstMessage: sent.text, fallback: title) }
         }
-        let message = QueuedMessage(text: text)
+        let message = QueuedMessage(text: sent.text, files: sent.files)
+        let prompt = AgentMessage.llm(.user(UserMessage(content: sent.content(images: images))))
         queued.append(message)
         if isRunning {
-            Task { await agent.steer(.user(text)) }
+            Task { await agent.steer(prompt) }
             return message.entryId
         }
         isRunning = true
@@ -355,9 +374,9 @@ public final class AgentSession {
                 // The workspace files may have changed since the last run, in the Files app or another conversation.
                 let (tools, update) = workspaceState(transcript: await agent.state.messages)
                 await agent.setTools(tools)
-                try await agent.prompt((update.map { [$0] } ?? []) + [.user(text)])
+                try await agent.prompt((update.map { [$0] } ?? []) + [prompt])
             } catch {
-                queued.removeAll { $0.text == text }
+                queued.removeAll { $0.id == message.id }
                 notice = error.localizedDescription
                 finishRun()
             }
@@ -499,7 +518,7 @@ public final class AgentSession {
         case let .messageEnd(message):
             streamingMessage = nil
             messages.append(message)
-            if case let .llm(.user(user)) = message, let index = queued.firstIndex(where: { $0.text == contentText(user.content) }) {
+            if case let .llm(.user(user)) = message, let index = queued.firstIndex(where: { $0.sent == SentMessage(user.content) }) {
                 queuedIds[messages.count - 1] = queued[index].id
                 queued.remove(at: index)
             }

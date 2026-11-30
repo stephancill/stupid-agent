@@ -54,6 +54,7 @@ Sources/
     Keychain.swift
     ConversationStore.swift
     ChatEntries.swift     # Transcript → chat entries (user, agent response with thinking and tools, notices)
+    Attachments.swift     # Files sent with a message: MessageAttachment, saving to attachments/, SentMessage
     AppContainers.swift   # AppContainer, AppContainerAccess, container paths and tools
     SQLiteTool.swift      # Read-only SQLite query tool
     AgentSession.swift    # One conversation: the swift pi Agent, approvals, workspace refresh, saving
