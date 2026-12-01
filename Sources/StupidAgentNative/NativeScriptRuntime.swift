@@ -2,6 +2,7 @@
 #if os(iOS)
 import Foundation
 import NativeScriptShim
+import PiAI
 import StupidAgentCore
 import UIKit
 
@@ -14,9 +15,9 @@ import UIKit
 public struct NativeScriptRuntime: ScriptRuntime {
     private let engine: NativeScriptEngine
 
-    /// `workspace` is the folder scripts see as `host.workspace`.
-    @MainActor public init(workspace: URL) {
-        engine = NativeScriptEngine(workspace: workspace)
+    /// `workspace` is the folder scripts see as `host.workspace`; `functions` are what `host.call` reaches.
+    @MainActor public init(workspace: URL, functions: [String: ScriptHostFunction] = [:]) {
+        engine = NativeScriptEngine(workspace: workspace, functions: functions)
     }
 
     public func run(source: String, timeout: Duration) async throws -> ScriptRun {
@@ -66,11 +67,14 @@ public enum NativeScriptError: Error, LocalizedError {
 final class NativeScriptEngine {
     private static let runName = Notification.Name("StupidAgentScriptRun")
     private static let eventName = Notification.Name("StupidAgentScriptEvent")
+    /// The answer to a `host.call`, posted back to the script.
+    private static let replyName = Notification.Name("StupidAgentHostReply")
     /// A view script posts its controller as the notification's object.
     private static let viewName = Notification.Name("StupidAgentScriptView")
     static let viewClosedName = Notification.Name("StupidAgentViewClosed")
 
     private let workspace: URL
+    private let functions: [String: ScriptHostFunction]
     private var runtime: NativeScript?
     private var observer: NSObjectProtocol?
     private var viewObserver: NSObjectProtocol?
@@ -82,8 +86,9 @@ final class NativeScriptEngine {
     private var strayLogs: [String] = []
     private static let strayLogLimit = 100
 
-    init(workspace: URL) {
+    init(workspace: URL, functions: [String: ScriptHostFunction]) {
         self.workspace = workspace
+        self.functions = functions
     }
 
     func run(source: String, timeout: Duration) async throws -> ScriptRun {
@@ -211,9 +216,37 @@ final class NativeScriptEngine {
             let json = (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]))
                 .map { String(decoding: $0, as: UTF8.self) } ?? "null"
             finish(id: id, with: .success((event["ok"] as? Bool ?? false, json)))
+        case "call":
+            guard let id = event["id"] as? String, let name = event["method"] as? String else { return }
+            call(id: id, name: name, params: event["params"] ?? NSNull())
         default:
             break
         }
+    }
+
+    /// Runs a `host.call` and posts its answer. Calls can outlive their run (a timed-out script); the answer then
+    /// settles a promise nobody waits for.
+    private func call(id: String, name: String, params: Any) {
+        guard let function = functions[name] else {
+            reply(id: id, ok: false, value: .string("host.call: there's no function \(name)."))
+            return
+        }
+        let decoded = (try? JSONSerialization.data(withJSONObject: params, options: .fragmentsAllowed))
+            .flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) } ?? .null
+        Task { [weak self] in
+            do {
+                let value = try await function(decoded)
+                self?.reply(id: id, ok: true, value: value)
+            } catch {
+                self?.reply(id: id, ok: false, value: .string(error.localizedDescription))
+            }
+        }
+    }
+
+    private func reply(id: String, ok: Bool, value: JSONValue) {
+        let message: JSONValue = ["id": .string(id), "ok": .bool(ok), "value": value]
+        let json = (try? JSONEncoder().encode(message)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        NotificationCenter.default.post(name: Self.replyName, object: nil, userInfo: ["json": json])
     }
 
     /// Ends the run `id` once; later results for it (after a timeout or cancel) are ignored.
@@ -254,6 +287,23 @@ final class NativeScriptEngine {
             const Delegate = NSObject.extend(methods, { protocols: [protocol] });
             return host.retain(Delegate.new());
           },
+          // Calls the app (SSH, downloads, the shell); resolves with the answer or rejects with its error.
+          __calls: new Map(),
+          __callCount: 0,
+          call(method, params) {
+            return new Promise((resolve, reject) => {
+              const id = String(++host.__callCount);
+              host.__calls.set(id, { resolve, reject });
+              host.emit({ type: "call", id, method, params: params === undefined ? null : params });
+            });
+          },
+          download(url, options) { return host.call("download", Object.assign({ url }, options || {})); },
+          exec(command, options) { return host.call("exec", Object.assign({ command }, options || {})); },
+          ssh: {
+            run(destination, command, options) { return host.call("ssh.run", Object.assign({ destination, command }, options || {})); },
+            download(destination, remotePath, path, options) { return host.call("ssh.download", Object.assign({ destination, remotePath, path }, options || {})); },
+            upload(path, destination, remotePath, options) { return host.call("ssh.upload", Object.assign({ path, destination, remotePath }, options || {})); },
+          },
           describeError(error) {
             if (error && error.nativeException) {
               return { message: String(error.message), domain: error.domain, code: error.code };
@@ -267,6 +317,14 @@ final class NativeScriptEngine {
             host.emit({ type: "finish", id, ok, value: safe });
           },
         };
+        globalThis.__replyObserver = NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
+          "StupidAgentHostReply", null, null, (note) => {
+            const reply = JSON.parse(String(note.userInfo.objectForKey("json")));
+            const pending = host.__calls.get(reply.id);
+            if (!pending) return;
+            host.__calls.delete(reply.id);
+            if (reply.ok) pending.resolve(reply.value); else pending.reject(new Error(reply.value));
+          });
         globalThis.__runObserver = NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
           "StupidAgentScriptRun", null, null, (note) => {
             const id = String(note.userInfo.objectForKey("id"));

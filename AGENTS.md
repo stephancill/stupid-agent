@@ -60,10 +60,12 @@ Sources/
     AppContainers.swift   # AppContainer, AppContainerAccess, container paths and tools
     SQLiteTool.swift      # Read-only SQLite query tool
     ShellScript.swift     # The shell tool's command line: words, quoting, ;, &&, ||, redirections; SSHDestination
-    ShellTool.swift       # The shell tool: curl, wget, ssh and scp; RemoteShell
+    ShellTool.swift       # The shell tool, ShellProgram, ShellHost (the programs), ShellRunner
+    ShellPrograms.swift   # Built-in programs: curl, wget, ssh, scp, echo, true, false; RemoteShell
+    SavedCommands.swift   # Saved commands (commands/*.js) and the host functions scripts call (host.ssh, host.download, host.exec)
     SSHKeys.swift         # SSHIdentity (the app's Ed25519 key in the Keychain) and KnownHosts
     AgentSession.swift    # One conversation: the swift pi Agent, approvals, workspace refresh, saving
-    AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, tools/) and WritePolicy
+    AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, tools/, commands/) and WritePolicy
     ScriptTools.swift     # ScriptRuntime, the ios tool and saved script tools (tools/*.js)
     ViewTools.swift       # ViewPresenter, SavedView (views/*.js), the show_view and use_view tools
     BrowserTools.swift    # BrowserDriver, BrowserAction and the browser tool
@@ -89,8 +91,8 @@ Keep this section in sync when files are added, moved or renamed.
   - NativeScript's iOS runtime (`https://github.com/NativeScript/ios-spm`, exact version): three dynamic frameworks,
     linked by the app only. stupid-app 0.0.34 or later embeds them; extensions can't embed dynamic frameworks yet, so
     the keyboard must never depend on `StupidAgentNative`
-  - Citadel (`https://github.com/orlandos-nl/Citadel`) with swift-nio, swift-nio-ssh (Citadel's fork) and swift-log:
-    SSH for the shell tool, app only through `StupidAgentSSH`. Building needs a stupid-app that keeps more than 20 KB
+  - Citadel (`https://github.com/orlandos-nl/Citadel`, held at 0.9) with swift-nio, swift-nio-ssh (Citadel's fork),
+    swift-nio-transport-services and swift-log: SSH for the shell tool, app only through `StupidAgentSSH`. Building needs a stupid-app that keeps more than 20 KB
     of `swift package describe` output (see `docs/IMPLEMENTATION.md`)
   - llama.cpp (the `llama` binary target): a dynamic XCFramework with iOS device (dot product, A13 and later) and
     simulator slices, built by `scripts/build-llama-xcframework.sh` and attached to a `llama-<tag>-dotprod` release of

@@ -43,7 +43,10 @@ public func iosTool(runtime: any ScriptRuntime) -> AgentTool {
         ios_api first instead of guessing. Create objects with Class.new(). For a delegate, \
         host.delegate(SomeDelegate, { methodName(...) {} }) returns a retained instance; keep managers alive with \
         host.retain(obj). Pass out-pointers as new interop.Reference(). host.log(...) prints a line; host.workspace is \
-        the workspace folder's path. A permission prompt only appears for permissions the app declares; wait for the \
+        the workspace folder's path. Promises beyond the SDK: host.download(url, {path, method, headers, body}) \
+        (without path it returns the text), host.ssh.run(destination, command) for {stdout, stderr, exitCode} on \
+        another computer with the app's key, host.ssh.download(destination, remotePath, path), \
+        host.ssh.upload(path, destination, remotePath), and host.exec(commandLine) for the shell tool's programs. A permission prompt only appears for permissions the app declares; wait for the \
         delegate's answer before using the API. Example, the current location:
         const m = host.retain(CLLocationManager.new());
         const c = await new Promise((resolve, reject) => {

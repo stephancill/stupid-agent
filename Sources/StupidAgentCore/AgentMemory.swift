@@ -12,6 +12,8 @@ public enum AgentFiles {
     public static let memoryDirectory = "memory"
     /// Saved scripts, each one a tool (`ScriptTools.swift`).
     public static let toolsDirectory = "tools"
+    /// Saved commands, each one a program for the shell tool (`SavedCommands.swift`).
+    public static let commandsDirectory = "commands"
     /// Saved views, each one a script that builds a screen (`ViewTools.swift`).
     public static let viewsDirectory = "views"
     /// What saved views keep between openings (`ui.save`), one JSON file per view.
@@ -52,6 +54,7 @@ public enum WritePolicy: Equatable, Sendable {
         let normalized = Self.normalize(path)
         if normalized == AgentFiles.instructions.lowercased()
             || normalized.hasPrefix(AgentFiles.toolsDirectory + "/")
+            || normalized.hasPrefix(AgentFiles.commandsDirectory + "/")
         {
             self = .alwaysAsk
         } else if normalized.hasPrefix(AgentFiles.viewsDirectory + "/") {

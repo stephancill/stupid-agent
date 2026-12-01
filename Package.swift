@@ -22,10 +22,13 @@ let package = Package(
         // frameworks, about 49 MB; only the app links them (stupid-app embeds dynamic frameworks in the app only).
         .package(url: "https://github.com/NativeScript/ios-spm", exact: "9.1.1"),
         // SSH for the shell tool's ssh and scp: Citadel, pure Swift on SwiftNIO SSH (Citadel's fork of it).
-        .package(url: "https://github.com/orlandos-nl/Citadel", from: "0.9.2"),
+        // 0.9: its connect(on:) adds handlers on the channel's event loop and waits for login; 0.12 does neither, which
+        // breaks connecting over Network.framework.
+        .package(url: "https://github.com/orlandos-nl/Citadel", .upToNextMinor(from: "0.9.2")),
         .package(url: "https://github.com/Joannis/swift-nio-ssh.git", "0.3.2" ..< "0.4.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.5.0"),
+        .package(url: "https://github.com/apple/swift-nio-transport-services.git", from: "1.28.0"),
     ],
     targets: [
         // SwiftUI screens.
@@ -53,6 +56,7 @@ let package = Package(
         .target(name: "StupidAgentNative", dependencies: [
             "StupidAgentCore",
             "NativeScriptShim",
+            .product(name: "PiAI", package: "swift-pi"),
         ]),
         // The on-device model's runtime: llama.cpp through its C API. iOS-only: on macOS it compiles empty.
         .target(name: "StupidAgentLocalModel", dependencies: [
@@ -75,6 +79,7 @@ let package = Package(
             .product(name: "NIOCore", package: "swift-nio"),
             .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "Logging", package: "swift-log"),
+            .product(name: "NIOTransportServices", package: "swift-nio-transport-services"),
         ]),
         // NativeScript's Objective-C API for Swift: its framework ships no module map.
         .target(name: "NativeScriptShim", dependencies: [
