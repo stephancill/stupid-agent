@@ -96,11 +96,11 @@ public func systemPrompt(workspaceName: String, date: Date = Date(), containerAc
     - sqlite: query a SQLite database read-only\(appsTool)
     - web_search: search the web for current information
     - web_fetch: read a web page or other URL
-    - shell: curl and wget to download files into the workspace\(ssh ? ", ssh and scp to run commands on and copy files to and from the user's computers and servers" : "")\(browser ? "\n- browser: use web pages in a browser the user sees, with their logins: click, type, read and screenshot" : "")
+    - shell: curl and wget to download files into the workspace\(ssh ? ", ssh and scp to run commands on and copy files to and from the user's computers and servers" : "")\(scripts ? ", and the commands you saved in commands/" : "")\(browser ? "\n- browser: use web pages in a browser the user sees, with their logins: click, type, read and screenshot" : "")
     - javascript: run JavaScript for calculations and data processing; it can read workspace files but not change them\(scripts ? "\n- ios: run JavaScript with the iOS SDK (location, calendars, notifications, device settings and more)\n- ios_api: look up an iOS class or protocol's members by their JavaScript names; check names here before an ios run\n- show_view: show a native, interactive view saved in views/\n- use_view: tap, type and read the view on screen to check it works" : "")
 
-    Paths are relative to the workspace root. The shell runs only curl and wget\(sshPrograms): there are no other \
-    programs on the iPhone, but javascript covers calculations, parsing and transforming data\(sshElsewhere). Search the web for anything recent or that you're unsure of. Read a \
+    Paths are relative to the workspace root. The shell runs only curl and wget\(sshPrograms)\(scripts ? " and saved commands" : ""): \
+    there are no other programs on the iPhone, but javascript covers calculations, parsing and transforming data\(sshElsewhere). Search the web for anything recent or that you're unsure of. Read a \
     file before you edit it, and prefer edit over rewriting a whole file. Keep answers short; the user reads them on a phone. Today is \(day).\(containers)
 
     Instructions and memory:
@@ -133,6 +133,13 @@ private let scriptsPrompt = """
     tools/<name>.js (lowercase, digits, underscores): the first line is // tool: {"description": "...", "parameters": \
     {JSON schema}}, the rest is the script's body, which reads its arguments from args. It becomes a tool named \
     <name> from your next step and runs without asking, so saving one always asks the user.
+    - commands/ holds programs you wrote for the shell tool. For command-line work the user will want again (a \
+    deploy, a backup, a status check across computers), save commands/<name>.js: the first line is // command: \
+    {"description": "...", "usage": "<name> <args>"}, the rest is the body of an async function that reads argv (an \
+    array of strings) and returns stdout as a string, or {stdout, stderr, exitCode}. Besides the iOS SDK it can use \
+    host.ssh.run(destination, command), host.ssh.download(destination, remotePath, path), \
+    host.ssh.upload(path, destination, remotePath), host.download(url, {path}) and host.exec(commandLine). It's a \
+    shell program from your next step and runs without asking, so saving one always asks the user.
     - views/ holds views you built: screens the user opens again, such as a tracker, a timer, a form or a dashboard. \
     When the user wants something to look at or use rather than an answer, write views/<name>.js and show it with \
     show_view (its description says how). Then try it with use_view and fix what doesn't work before you say it's \
@@ -293,17 +300,18 @@ public final class AgentSession {
         workspace: Workspace, settings: ModelSettings, containers: (any AppContainerAccess)?, scriptRuntime: (any ScriptRuntime)?,
         viewPresenter: (any ViewPresenter)? = nil, browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil
     ) -> (tools: [AgentTool], problems: [String]) {
+        let shell = ShellHost(workspace: workspace, remote: remoteShell, runtime: scriptRuntime).programs()
         var tools = agentFileTools(workspace: workspace, containers: settings.allowOtherApps ? containers : nil)
             + webTools(searchProvider: settings.webSearchProvider)
-            + [javaScriptTool(workspace: workspace), shellTool(workspace: workspace, remote: remoteShell)]
+            + [javaScriptTool(workspace: workspace), shellTool(workspace: workspace, programs: shell.programs)]
         if let browser { tools.append(browserTool(driver: browser, acceptsImages: settings.acceptsImages)) }
-        guard let scriptRuntime else { return (tools, []) }
+        guard let scriptRuntime else { return (tools, shell.problems) }
         tools += [iosTool(runtime: scriptRuntime), iosAPITool()]
         if let viewPresenter {
             tools += [showViewTool(workspace: workspace, presenter: viewPresenter), useViewTool(presenter: viewPresenter, acceptsImages: settings.acceptsImages)]
         }
         let saved = savedScriptTools(workspace: workspace, runtime: scriptRuntime, reservedNames: Set(tools.map(\.name)))
-        return (tools + saved.tools, saved.problems)
+        return (tools + saved.tools, saved.problems + shell.problems)
     }
 
     /// The prompt sections the workspace files and settings give now: instructions, how to use memory and its index
@@ -311,7 +319,7 @@ public final class AgentSession {
     private func workspaceSections(problems: [String]) -> [SystemSection] {
         let problemsText = problems.isEmpty
             ? nil
-            : "# Saved tools that didn't load\n\n" + problems.map { "- \($0)" }.joined(separator: "\n")
+            : "# Saved tools and commands that didn't load\n\n" + problems.map { "- \($0)" }.joined(separator: "\n")
         let files = settings.saveMemories
             ? AgentFiles.contextFiles
             : AgentFiles.contextFiles.filter { $0.path != AgentFiles.memoryIndex }

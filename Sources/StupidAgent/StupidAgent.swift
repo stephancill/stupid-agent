@@ -118,7 +118,9 @@ final class AppModel {
         Connectivity.start()
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         workspace = Workspace(root: documents)
-        scriptRuntime = NativeScriptRuntime(workspace: documents)
+        // Scripts reach SSH, downloads and the shell through host.call; the shell they get runs built-in programs only.
+        scriptRuntime = NativeScriptRuntime(workspace: documents, functions: scriptHostFunctions(
+            shell: ShellHost(workspace: Workspace(root: documents), remote: CitadelRemoteShell(), runtime: nil)))
         viewHost = ViewHost(runtime: scriptRuntime, workspace: Workspace(root: documents))
         // A show_view card in the chat links to stupidagent://view/<name>; the chat kit hands app links here.
         let viewHost = viewHost

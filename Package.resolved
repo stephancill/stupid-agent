@@ -1,5 +1,5 @@
 {
-  "originHash" : "00951e29cd064f56fccf4293257a5c2e5ff0a4f279b62cca5347a37d93d233f3",
+  "originHash" : "24d60d427b19c88802e6e5d66be706b6c8fac619a0b256674571e61e87c94683",
   "pins" : [
     {
       "identity" : "bigint",
@@ -15,8 +15,17 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/orlandos-nl/Citadel",
       "state" : {
-        "revision" : "ae8562f895de06ccb86fdb1cbb65fd99c8976e12",
-        "version" : "0.12.1"
+        "revision" : "be1a5bc51b29d64e89a223a755159b8a8c678f47",
+        "version" : "0.9.2"
+      }
+    },
+    {
+      "identity" : "colorizeswift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mtynior/ColorizeSwift.git",
+      "state" : {
+        "revision" : "4e7daa138510b77a3cce9f6a31a116f8536347dd",
+        "version" : "1.7.0"
       }
     },
     {
@@ -35,15 +44,6 @@
       "state" : {
         "revision" : "2ee19bbeb948dfd822aba7ac9c8308f3b16bc9ab",
         "version" : "0.10.16"
-      }
-    },
-    {
-      "identity" : "swift-asn1",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-asn1.git",
-      "state" : {
-        "revision" : "811e7af3a1829600a9bc34e03ff70d2e849c28c7",
-        "version" : "1.7.6"
       }
     },
     {
@@ -69,8 +69,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-crypto.git",
       "state" : {
-        "revision" : "95ba0316a9b733e92bb6b071255ff46263bbe7dc",
-        "version" : "3.15.1"
+        "revision" : "067254c79435de759aeef4a6a03e43d087d61312",
+        "version" : "2.0.5"
       }
     },
     {
@@ -98,6 +98,15 @@
       "state" : {
         "revision" : "791437a67f5394b13060314c778c0f63124803b1",
         "version" : "0.3.5"
+      }
+    },
+    {
+      "identity" : "swift-nio-transport-services",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-nio-transport-services.git",
+      "state" : {
+        "revision" : "67787bb645a5e67d2edcdfbe48a216cc549222d5",
+        "version" : "1.28.0"
       }
     },
     {

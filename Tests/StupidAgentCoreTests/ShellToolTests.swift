@@ -62,7 +62,7 @@ import Testing
 }
 
 @Suite struct ShellCommandParsingTests {
-    private let runner = ShellRunner(workspace: Workspace(root: FileManager.default.temporaryDirectory), remote: nil, session: .shared)
+    private let runner = BuiltinPrograms(workspace: Workspace(root: FileManager.default.temporaryDirectory), remote: nil, session: .shared)
 
     @Test func parsesCurlOptions() throws {
         let options = try runner.parseCurl(["-fsSLo", "out.zip", "-H", "Accept: text/plain", "--max-time=30", "-X", "put", "https://example.com/a"])
@@ -87,29 +87,30 @@ import Testing
     }
 
     @Test func parsesSSH() throws {
-        let command = try ShellRunner.parseSSH(["-p", "2222", "-o", "ConnectTimeout=5", "-T", "me@box", "ls", "-la"])
+        let command = try BuiltinPrograms.parseSSH(["-p", "2222", "-o", "ConnectTimeout=5", "-T", "me@box", "ls", "-la"])
         #expect(command.destination == SSHDestination(user: "me", host: "box", port: 2222))
         #expect(command.command == "ls -la")
         #expect(command.connectTimeout == 5)
-        #expect(try ShellRunner.parseSSH(["-p2200", "-lme", "box", "uptime"]).destination == SSHDestination(user: "me", host: "box", port: 2200))
-        #expect(throws: ShellError.self) { try ShellRunner.parseSSH(["me@box"]) }
-        #expect(throws: ShellError.self) { try ShellRunner.parseSSH(["-t", "me@box", "top"]) }
-        #expect(throws: ShellError.self) { try ShellRunner.parseSSH(["-i", "key", "me@box", "ls"]) }
-        #expect(throws: ShellError.self) { try ShellRunner.parseSSH(["-L", "80:a:80", "me@box", "ls"]) }
-        #expect(throws: (any Error).self) { try ShellRunner.parseSSH(["box", "ls"]) }
+        #expect(try BuiltinPrograms.parseSSH(["-p2200", "-lme", "box", "uptime"]).destination == SSHDestination(user: "me", host: "box", port: 2200))
+        #expect(throws: ShellError.self) { try BuiltinPrograms.parseSSH(["me@box"]) }
+        #expect(throws: ShellError.self) { try BuiltinPrograms.parseSSH(["-t", "me@box", "top"]) }
+        #expect(throws: ShellError.self) { try BuiltinPrograms.parseSSH(["-i", "key", "me@box", "ls"]) }
+        #expect(throws: ShellError.self) { try BuiltinPrograms.parseSSH(["-L", "80:a:80", "me@box", "ls"]) }
+        #expect(throws: (any Error).self) { try BuiltinPrograms.parseSSH(["box", "ls"]) }
     }
 
     @Test func parsesRemotePaths() throws {
-        #expect(try ShellRunner.parseRemotePath("me@box:/var/log/syslog", port: nil) == .init(destination: SSHDestination(user: "me", host: "box"), path: "/var/log/syslog"))
-        #expect(try ShellRunner.parseRemotePath("me@box:", port: 2222) == .init(destination: SSHDestination(user: "me", host: "box", port: 2222), path: ""))
-        #expect(try ShellRunner.parseRemotePath("notes.txt", port: nil) == nil)
-        #expect(try ShellRunner.parseRemotePath("./a:b", port: nil) == nil)
-        #expect(try ShellRunner.parseRemotePath("dir/a:b", port: nil) == nil)
+        #expect(try BuiltinPrograms.parseRemotePath("me@box:/var/log/syslog", port: nil) == .init(destination: SSHDestination(user: "me", host: "box"), path: "/var/log/syslog"))
+        #expect(try BuiltinPrograms.parseRemotePath("me@box:", port: 2222) == .init(destination: SSHDestination(user: "me", host: "box", port: 2222), path: ""))
+        #expect(try BuiltinPrograms.parseRemotePath("notes.txt", port: nil) == nil)
+        #expect(try BuiltinPrograms.parseRemotePath("./a:b", port: nil) == nil)
+        #expect(try BuiltinPrograms.parseRemotePath("dir/a:b", port: nil) == nil)
     }
 
     @Test func listsDestinationsForApproval() {
         #expect(shellDestinations("ssh me@box uptime && scp me@box:a.txt . && ssh me@box ls && curl -O https://x.com/a") == ["me@box"])
         #expect(shellDestinations("curl https://example.com") == [])
+        #expect(WritePolicy(path: "commands/deploy.js") == .alwaysAsk)
         let request = ApprovalRequest.command("ssh me@box uptime")
         #expect(request.message.contains("me@box"))
         #expect(request.offersAllowForChat)
@@ -142,6 +143,12 @@ fileprivate final class FakeRemote: RemoteShell, @unchecked Sendable {
     }
 }
 
+/// Runs scripts by handing their source to a closure.
+fileprivate struct FakeScriptRuntime: ScriptRuntime {
+    let respond: @Sendable (String) -> ScriptRun
+    func run(source: String, timeout: Duration) async throws -> ScriptRun { respond(source) }
+}
+
 /// Serves canned responses to URLSession.
 fileprivate final class StubProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var responses: [String: (Int, Data)] = [:]
@@ -172,8 +179,9 @@ fileprivate final class StubProtocol: URLProtocol, @unchecked Sendable {
         return URLSession(configuration: configuration)
     }
 
-    private func run(_ text: String, workspace: Workspace, remote: FakeRemote? = FakeRemote()) async throws -> AgentToolResult {
-        let tool = shellTool(workspace: workspace, remote: remote, session: session())
+    private func run(_ text: String, workspace: Workspace, remote: FakeRemote? = FakeRemote(), runtime: (any ScriptRuntime)? = nil) async throws -> AgentToolResult {
+        let programs = ShellHost(workspace: workspace, remote: remote, runtime: runtime, session: session()).programs().programs
+        let tool = shellTool(workspace: workspace, programs: programs)
         return try await tool.execute("call", ["command": .string(text)], { _ in })
     }
 
@@ -259,6 +267,80 @@ fileprivate final class StubProtocol: URLProtocol, @unchecked Sendable {
         await #expect(throws: ShellError.self) { try await run("ls -la", workspace: workspace) }
         await #expect(throws: ShellError.self) { try await run("python3 x.py", workspace: workspace) }
         await #expect(throws: ShellError.self) { try await run("ssh me@box ls", workspace: workspace, remote: nil) }
+    }
+
+    @Test func runsSavedCommands() async throws {
+        let workspace = try makeWorkspace()
+        let commands = workspace.root.appendingPathComponent("commands")
+        try FileManager.default.createDirectory(at: commands, withIntermediateDirectories: true)
+        try "// command: {\"description\": \"Greets\", \"usage\": \"greet <name>\"}\nreturn 'hi ' + argv[0];"
+            .write(to: commands.appendingPathComponent("greet.js"), atomically: true, encoding: .utf8)
+        try "// command: {\"description\": \"Shadows\"}\nreturn 1;".write(to: commands.appendingPathComponent("curl.js"), atomically: true, encoding: .utf8)
+        try "no header".write(to: commands.appendingPathComponent("broken.js"), atomically: true, encoding: .utf8)
+        let runtime = FakeScriptRuntime { source in
+            #expect(source.hasPrefix("const argv = [\"Ada\"];\n"))
+            return ScriptRun(ok: true, json: "\"hi Ada\"", logs: ["working"])
+        }
+        let host = ShellHost(workspace: workspace, remote: nil, runtime: runtime, session: session())
+        let (programs, problems) = host.programs()
+        #expect(programs.map(\.name) == ["curl", "wget", "echo", "true", "false", "greet", "help"])
+        #expect(problems.count == 2)
+        #expect(problems.contains { $0.contains("built-in program's name") })
+
+        let result = try await run("greet Ada > hello.txt", workspace: workspace, remote: nil, runtime: runtime)
+        #expect(text(result) == "working")
+        #expect(try String(contentsOf: workspace.root.appendingPathComponent("hello.txt"), encoding: .utf8) == "hi Ada")
+        #expect(text(try await run("help", workspace: workspace, remote: nil, runtime: runtime)).contains("greet <name>\n    Greets"))
+        #expect(shellToolDescription(programs: programs).contains("- greet <name>: Greets"))
+        await #expect(throws: ShellError.self) { try await run("ssh me@box ls", workspace: workspace, remote: nil, runtime: runtime) }
+    }
+
+    @Test func readsCommandResults() {
+        func output(_ ok: Bool, _ json: String, _ logs: [String] = []) -> ShellOutput {
+            SavedCommand.output(of: ScriptRun(ok: ok, json: json, logs: logs))
+        }
+        #expect(String(decoding: output(true, "\"text\"").stdout, as: UTF8.self) == "text")
+        let full = output(true, #"{"stdout":"out","stderr":"err","exitCode":2}"#, ["log"])
+        #expect(String(decoding: full.stdout, as: UTF8.self) == "out\n")
+        #expect(full.stderr == "log\nerr\n")
+        #expect(full.exitCode == 2)
+        #expect(output(true, "null").stdout.isEmpty)
+        #expect(String(decoding: output(true, #"{"a":1}"#).stdout, as: UTF8.self) == "{\"a\":1}\n")
+        let failed = output(false, #"{"message":"boom"}"#)
+        #expect(failed.exitCode == 1)
+        #expect(failed.stderr == "boom\n")
+    }
+
+    @Test func givesScriptsSSHDownloadsAndTheShell() async throws {
+        let workspace = try makeWorkspace()
+        let remote = FakeRemote()
+        remote.files["/var/log/app.log"] = Data("started\n".utf8)
+        StubProtocol.responses = ["https://example.com/a.txt": (200, Data("body".utf8))]
+        let functions = scriptHostFunctions(shell: ShellHost(workspace: workspace, remote: remote, runtime: nil, session: session()))
+        #expect(Set(functions.keys) == ["exec", "ssh.run", "ssh.download", "ssh.upload", "download"])
+
+        let ran = try await functions["ssh.run"]!(["destination": "me@box", "command": "uptime", "port": 2222])
+        #expect(ran.objectValue?["stdout"]?.stringValue == "ran uptime\n")
+        #expect(ran.objectValue?["exitCode"]?.intValue == 0)
+        #expect(remote.commands.last?.1 == SSHDestination(user: "me", host: "box", port: 2222))
+
+        let copied = try await functions["ssh.download"]!(["destination": "me@box", "remotePath": "/var/log/app.log", "path": "logs/app.log"])
+        #expect(copied.objectValue?["path"]?.stringValue == "logs/app.log")
+        #expect(try String(contentsOf: workspace.root.appendingPathComponent("logs/app.log"), encoding: .utf8) == "started\n")
+        _ = try await functions["ssh.upload"]!(["path": "logs/app.log", "destination": "me@box", "remotePath": "copy.log"])
+        #expect(remote.files["copy.log"] == Data("started\n".utf8))
+
+        let page = try await functions["download"]!(["url": "https://example.com/a.txt"])
+        #expect(page.objectValue?["status"]?.intValue == 200)
+        #expect(page.objectValue?["text"]?.stringValue == "body")
+        _ = try await functions["download"]!(["url": "https://example.com/a.txt", "path": "a.txt"])
+        #expect(FileManager.default.fileExists(atPath: workspace.root.appendingPathComponent("a.txt").path))
+        await #expect(throws: (any Error).self) { _ = try await functions["download"]!(["url": "https://example.com/a.txt", "path": "commands/a.js"]) }
+
+        let exec = try await functions["exec"]!(["command": "echo one && false"])
+        #expect(exec.objectValue?["output"]?.stringValue == "one\n\n[exit code 1]")
+        #expect(exec.objectValue?["exitCode"]?.intValue == 1)
+        await #expect(throws: (any Error).self) { _ = try await functions["ssh.run"]!(["command": "uptime"]) }
     }
 
     @Test func limitsOutput() {
