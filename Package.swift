@@ -21,6 +21,11 @@ let package = Package(
         // NativeScript's iOS runtime (V8 with metadata for the whole iOS SDK), for the ios tool. Three dynamic
         // frameworks, about 49 MB; only the app links them (stupid-app embeds dynamic frameworks in the app only).
         .package(url: "https://github.com/NativeScript/ios-spm", exact: "9.1.1"),
+        // SSH for the shell tool's ssh and scp: Citadel, pure Swift on SwiftNIO SSH (Citadel's fork of it).
+        .package(url: "https://github.com/orlandos-nl/Citadel", from: "0.9.2"),
+        .package(url: "https://github.com/Joannis/swift-nio-ssh.git", "0.3.2" ..< "0.4.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
+        .package(url: "https://github.com/apple/swift-log.git", from: "1.5.0"),
     ],
     targets: [
         // SwiftUI screens.
@@ -29,6 +34,7 @@ let package = Package(
             "StupidAgentNative",
             "StupidAgentLocalModel",
             "StupidAgentActivity",
+            "StupidAgentSSH",
             .product(name: "PiAI", package: "swift-pi"),
             .product(name: "PiTools", package: "swift-pi"),
             // iOS-only: the kit is UIKit, and `swift test` builds the package on macOS for the core tests.
@@ -61,6 +67,15 @@ let package = Package(
             url: "https://github.com/stephancill/stupid-agent/releases/download/llama-b12774-dotprod/llama-b12774-ios-dotprod.xcframework.zip",
             checksum: "65e63350202fa39f0c1a40e30510c94a982c8b4e2eb46e7c80376c7350562ba8"
         ),
+        // ssh and scp for the shell tool, with Citadel. App only, like the runtimes above.
+        .target(name: "StupidAgentSSH", dependencies: [
+            "StupidAgentCore",
+            .product(name: "Citadel", package: "Citadel"),
+            .product(name: "NIOSSH", package: "swift-nio-ssh"),
+            .product(name: "NIOCore", package: "swift-nio"),
+            .product(name: "NIOPosix", package: "swift-nio"),
+            .product(name: "Logging", package: "swift-log"),
+        ]),
         // NativeScript's Objective-C API for Swift: its framework ships no module map.
         .target(name: "NativeScriptShim", dependencies: [
             .product(name: "NativeScriptSDK", package: "ios-spm", condition: .when(platforms: [.iOS])),

@@ -18,6 +18,8 @@ device. The tool set grows over time.
 - Read-only SQLite queries on the workspace and on other apps' databases (`.sqlite`, `.db`, app data stores).
 - The agent asks before it creates or changes a file (setting, on by default).
 - Web search, web fetch and JavaScript (read-only workspace access) on the device.
+- A small command line: curl and wget download into the workspace, ssh and scp reach the user's computers with the
+  app's own key.
 - Conversations: list, new, delete, persisted on the device. Messages sent while the agent works steer it. Stop and retry.
 - Instructions (`AGENTS.md`) and memory (`memory/`) the agent reads every request and keeps up to date.
 - Running code on the iPhone with the whole iOS SDK (`ios`, through NativeScript), looking up APIs (`ios_api`), and

@@ -22,6 +22,7 @@ Sources/
     AgentChatView.swift   # Chat screen: stupid chatkit's chat, the model menu (top right), Stop, the file-change alert
     AgentChatAdapter.swift # ChatAdapter: session entries → chat kit messages, sends through the session
     SettingsView.swift    # Accounts, on-device model, workspace, tools and the other settings
+    SSHSettingsView.swift # Settings → SSH: the app's public key, a new key, known computers
     AccountsView.swift    # Account rows, Add Account (sign in or a server and key), an account's settings
     ModelPickerView.swift # Choose Model…: every account's models, with what each supports
     BrowserSignIn.swift   # Loopback callback server and web sign-in sheet for ChatGPT and OpenRouter
@@ -42,6 +43,7 @@ Sources/
   StupidAgentWidget/      # Widget extension (iOS only): the Action Button control and the voice Live Activity
   StupidAgentActivity/    # The voice Live Activity's attributes, shared by the app and the widget extension
   StupidAgentNative/      # iOS only, app only: NativeScriptRuntime (the ios tool's runtime) and ViewLibrary (views' ui helpers); empty on macOS
+  StupidAgentSSH/         # App only: CitadelRemoteShell, ssh and scp for the shell tool (Citadel on SwiftNIO SSH)
   StupidAgentLocalModel/  # iOS only, app only: LlamaRunner (llama.cpp) and the on-device stream function; empty on macOS
   NativeScriptShim/       # Objective-C shim exposing NativeScript's header to Swift (no module map upstream)
   StupidAgentCore/        # No UI; tested with `swift test` on macOS
@@ -57,6 +59,9 @@ Sources/
     Attachments.swift     # Files sent with a message: MessageAttachment, saving to attachments/, SentMessage
     AppContainers.swift   # AppContainer, AppContainerAccess, container paths and tools
     SQLiteTool.swift      # Read-only SQLite query tool
+    ShellScript.swift     # The shell tool's command line: words, quoting, ;, &&, ||, redirections; SSHDestination
+    ShellTool.swift       # The shell tool: curl, wget, ssh and scp; RemoteShell
+    SSHKeys.swift         # SSHIdentity (the app's Ed25519 key in the Keychain) and KnownHosts
     AgentSession.swift    # One conversation: the swift pi Agent, approvals, workspace refresh, saving
     AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, tools/) and WritePolicy
     ScriptTools.swift     # ScriptRuntime, the ios tool and saved script tools (tools/*.js)
@@ -84,6 +89,9 @@ Keep this section in sync when files are added, moved or renamed.
   - NativeScript's iOS runtime (`https://github.com/NativeScript/ios-spm`, exact version): three dynamic frameworks,
     linked by the app only. stupid-app 0.0.34 or later embeds them; extensions can't embed dynamic frameworks yet, so
     the keyboard must never depend on `StupidAgentNative`
+  - Citadel (`https://github.com/orlandos-nl/Citadel`) with swift-nio, swift-nio-ssh (Citadel's fork) and swift-log:
+    SSH for the shell tool, app only through `StupidAgentSSH`. Building needs a stupid-app that keeps more than 20 KB
+    of `swift package describe` output (see `docs/IMPLEMENTATION.md`)
   - llama.cpp (the `llama` binary target): a dynamic XCFramework with iOS device (dot product, A13 and later) and
     simulator slices, built by `scripts/build-llama-xcframework.sh` and attached to a `llama-<tag>-dotprod` release of
     this repo (upstream's has no simulator slice and no dot product). App only, like NativeScript: the keyboard must never depend on `StupidAgentLocalModel`

@@ -28,9 +28,11 @@ struct SettingsView: View {
                 Section {
                     Toggle("Ask Before Changing Files", isOn: setting(\.confirmFileChanges))
                     Toggle("Ask Before Running Code", isOn: setting(\.confirmScriptRuns))
+                    Toggle("Ask Before Running Commands", isOn: setting(\.confirmCommands))
                     Toggle("Save Memories", isOn: setting(\.saveMemories))
                     NavigationLink("Memory") { MemoryView() }
                     NavigationLink("Views") { ViewsListView() }
+                    NavigationLink("SSH") { SSHSettingsView() }
                     Toggle("Access Other Apps", isOn: setting(\.allowOtherApps))
                 } header: {
                     Text("Workspace")
@@ -54,7 +56,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Tools")
                 } footer: {
-                    Text("The agent can search the web, read pages and run JavaScript. Searches go to the provider chosen here; neither needs an API key.")
+                    Text("The agent can search the web, read pages, run JavaScript, download files and run commands on your computers over SSH. Searches go to the provider chosen here; neither needs an API key.")
                 }
 
                 Section {

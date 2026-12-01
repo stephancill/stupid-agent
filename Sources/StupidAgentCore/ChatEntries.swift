@@ -85,6 +85,7 @@ public struct ToolCallItem: Hashable, Sendable {
         case "web_search": "Search the web for"
         case "web_fetch": "Fetch"
         case "javascript": "Run JavaScript"
+        case shellToolName: "Run"
         case iosToolName: "Run on iPhone:"
         case showViewToolName: "Show view"
         case useViewToolName: "View:"
@@ -243,6 +244,8 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
         } ?? ""
     // The code is the call's content, not its name; the result shows below.
     case "javascript": ""
+    // The command itself, on one line.
+    case shellToolName: (arguments["command"]?.stringValue ?? "").split(whereSeparator: \.isNewline).joined(separator: "; ")
     // The purpose the user approved reads better than the code.
     case iosToolName: arguments["purpose"]?.stringValue ?? ""
     case showViewToolName: arguments["name"]?.stringValue ?? ""
@@ -283,7 +286,7 @@ public func stepsSummary(_ steps: [ChatStep]) -> String {
 }
 
 private enum StepKind: Hashable {
-    case thought, read, change, memory, explore, webSearch, webPage, code, apiLookup, browser, query, view, viewUse, apps, other
+    case thought, read, change, memory, explore, webSearch, webPage, code, command, apiLookup, browser, query, view, viewUse, apps, other
 
     init(_ step: ChatStep) {
         guard case let .tool(call) = step else {
@@ -297,6 +300,7 @@ private enum StepKind: Hashable {
         case "web_search": .webSearch
         case "web_fetch": .webPage
         case "javascript", iosToolName: .code
+        case shellToolName: .command
         case "ios_api": .apiLookup
         case browserToolName: .browser
         case "sqlite": .query
@@ -318,6 +322,7 @@ private enum StepKind: Hashable {
         case .webSearch: one ? "searched the web" : "searched the web \(count) times"
         case .webPage: one ? "read a web page" : "read \(count) web pages"
         case .code: one ? "ran code" : "ran code \(count) times"
+        case .command: one ? "ran a command" : "ran \(count) commands"
         case .apiLookup: one ? "looked up an iOS API" : "looked up \(count) iOS APIs"
         case .browser: "used the browser"
         case .query: one ? "queried a database" : "ran \(count) queries"

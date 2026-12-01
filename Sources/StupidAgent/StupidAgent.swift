@@ -7,6 +7,7 @@ import PiTools
 import StupidAgentCore
 import StupidAgentLocalModel
 import StupidAgentNative
+import StupidAgentSSH
 import StupidChatKit
 import SwiftUI
 
@@ -418,6 +419,7 @@ final class AppModel {
         let session = AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
             containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewHost, browser: webBrowser,
+            remoteShell: CitadelRemoteShell(),
             // The account and the on-device setting are read per request, so a session follows Settings and the
             // connection as they change.
             streamFunction: OnDevice.streamFunction(

@@ -201,6 +201,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     public var confirmFileChanges: Bool
     /// Whether the agent asks before each run of code on the device (the `ios` tool). Off: runs go ahead.
     public var confirmScriptRuns: Bool
+    /// Whether the agent asks before each shell command (downloads, ssh and scp). Off: commands go ahead.
+    public var confirmCommands: Bool
     /// Whether the agent remembers across conversations (`memory/`). Off: it neither reads nor writes memories.
     public var saveMemories: Bool
     /// Whether the agent can read and write files in other apps' containers.
@@ -226,6 +228,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         acceptsImages: Bool = false,
         confirmFileChanges: Bool = true,
         confirmScriptRuns: Bool = false,
+        confirmCommands: Bool = true,
         saveMemories: Bool = true,
         allowOtherApps: Bool = false,
         recentModels: [ModelChoice] = [],
@@ -241,6 +244,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         self.acceptsImages = acceptsImages
         self.confirmFileChanges = confirmFileChanges
         self.confirmScriptRuns = confirmScriptRuns
+        self.confirmCommands = confirmCommands
         self.saveMemories = saveMemories
         self.allowOtherApps = allowOtherApps
         self.recentModels = recentModels
@@ -250,7 +254,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, confirmFileChanges, confirmScriptRuns, saveMemories, allowOtherApps, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse
+        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, confirmFileChanges, confirmScriptRuns, confirmCommands, saveMemories, allowOtherApps, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse
         // Before accounts were a list: one server, and recent model ids per account.
         case preset, baseURL, recentModelIds, otherAccountModels
     }
@@ -323,6 +327,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
             acceptsImages: acceptsImages,
             confirmFileChanges: try container.decodeIfPresent(Bool.self, forKey: .confirmFileChanges) ?? true,
             confirmScriptRuns: try container.decodeIfPresent(Bool.self, forKey: .confirmScriptRuns) ?? false,
+            confirmCommands: try container.decodeIfPresent(Bool.self, forKey: .confirmCommands) ?? true,
             saveMemories: try container.decodeIfPresent(Bool.self, forKey: .saveMemories) ?? true,
             allowOtherApps: try container.decodeIfPresent(Bool.self, forKey: .allowOtherApps) ?? false,
             recentModels: recentModels ?? [],
@@ -342,6 +347,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         try container.encode(acceptsImages, forKey: .acceptsImages)
         try container.encode(confirmFileChanges, forKey: .confirmFileChanges)
         try container.encode(confirmScriptRuns, forKey: .confirmScriptRuns)
+        try container.encode(confirmCommands, forKey: .confirmCommands)
         try container.encode(saveMemories, forKey: .saveMemories)
         try container.encode(allowOtherApps, forKey: .allowOtherApps)
         try container.encode(recentModels, forKey: .recentModels)
