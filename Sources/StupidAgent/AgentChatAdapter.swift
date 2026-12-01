@@ -320,6 +320,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         case "web_search": "globe"
         case "web_fetch": "arrow.down.doc"
         case "javascript": "curlybraces"
+        case shellToolName: "terminal"
         case "sqlite": "cylinder"
         case "apps": "square.grid.2x2"
         case iosToolName, "ios_api": "iphone"

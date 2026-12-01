@@ -46,18 +46,29 @@ public struct ApprovalRequest: Identifiable, Sendable {
             message: "\(reason)\n\nIt can use anything the app can, including data you've allowed it to access.\n\n\(shown)",
             offersAllowForChat: true)
     }
+
+    /// A `shell` command: the computers it connects to, then the command line.
+    public static func command(_ text: String) -> ApprovalRequest {
+        let limit = 800
+        let shown = text.count > limit ? String(text.prefix(limit)) + "\n…" : text
+        let hosts = shellDestinations(text)
+        let reason = hosts.isEmpty
+            ? "The agent wants to run a command. It can download files into your workspace."
+            : "The agent wants to run a command that connects to \(ListFormatter.localizedString(byJoining: hosts)) with the app's SSH key."
+        return ApprovalRequest(title: "Run Command?", message: "\(reason)\n\n\(shown)", offersAllowForChat: true)
+    }
 }
 
 /// The user's answer to an `ApprovalRequest`.
 public enum ApprovalAnswer: Sendable {
     case deny
     case allow
-    /// Allow, and don't ask again for script runs (or view changes) in this conversation.
+    /// Allow, and don't ask again for script runs (or view changes, or commands) in this conversation.
     case allowForChat
 }
 
 /// The instructions every conversation starts with.
-public func systemPrompt(workspaceName: String, date: Date = Date(), containerAccess: Bool = false, scripts: Bool = false, browser: Bool = false) -> String {
+public func systemPrompt(workspaceName: String, date: Date = Date(), containerAccess: Bool = false, scripts: Bool = false, browser: Bool = false, ssh: Bool = false) -> String {
     let day = date.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
     let appsTool = containerAccess ? "\n- apps: list other apps' containers you can read and write" : ""
     let containers = containerAccess
@@ -69,6 +80,8 @@ public func systemPrompt(workspaceName: String, date: Date = Date(), containerAc
     into the workspace before editing it.
     """
         : ""
+    let sshPrograms = ssh ? ", ssh and scp" : ""
+    let sshElsewhere = ssh ? ", and anything else can run on a computer the user reaches with ssh" : ""
     return """
     You are stupid agent, an assistant that runs on the user's iPhone. You can work with files in the user's \
     workspace, a folder the user also sees in the Files app as "\(workspaceName)".
@@ -82,11 +95,12 @@ public func systemPrompt(workspaceName: String, date: Date = Date(), containerAc
     - grep: search file contents
     - sqlite: query a SQLite database read-only\(appsTool)
     - web_search: search the web for current information
-    - web_fetch: read a web page or other URL\(browser ? "\n- browser: use web pages in a browser the user sees, with their logins: click, type, read and screenshot" : "")
+    - web_fetch: read a web page or other URL
+    - shell: curl and wget to download files into the workspace\(ssh ? ", ssh and scp to run commands on and copy files to and from the user's computers and servers" : "")\(browser ? "\n- browser: use web pages in a browser the user sees, with their logins: click, type, read and screenshot" : "")
     - javascript: run JavaScript for calculations and data processing; it can read workspace files but not change them\(scripts ? "\n- ios: run JavaScript with the iOS SDK (location, calendars, notifications, device settings and more)\n- ios_api: look up an iOS class or protocol's members by their JavaScript names; check names here before an ios run\n- show_view: show a native, interactive view saved in views/\n- use_view: tap, type and read the view on screen to check it works" : "")
 
-    Paths are relative to the workspace root. There is no shell: you can't run programs, but javascript covers \
-    calculations, parsing and transforming data. Search the web for anything recent or that you're unsure of. Read a \
+    Paths are relative to the workspace root. The shell runs only curl and wget\(sshPrograms): there are no other \
+    programs on the iPhone, but javascript covers calculations, parsing and transforming data\(sshElsewhere). Search the web for anything recent or that you're unsure of. Read a \
     file before you edit it, and prefer edit over rewriting a whole file. Keep answers short; the user reads them on a phone. Today is \(day).\(containers)
 
     Instructions and memory:
@@ -165,10 +179,13 @@ public final class AgentSession {
     @ObservationIgnored private let scriptRuntime: (any ScriptRuntime)?
     @ObservationIgnored private let viewPresenter: (any ViewPresenter)?
     @ObservationIgnored private let browser: (any BrowserDriver)?
+    @ObservationIgnored private let remoteShell: (any RemoteShell)?
     /// Set by "Allow for This Chat": script runs in this conversation stop asking.
     @ObservationIgnored private var scriptsAllowedForChat = false
     /// Set by "Allow for This Chat" on a view change: changes to views/ in this conversation stop asking.
     @ObservationIgnored private var viewsAllowedForChat = false
+    /// Set by "Allow for This Chat" on a command: shell commands in this conversation stop asking.
+    @ObservationIgnored private var commandsAllowedForChat = false
     /// When the last request was answered: the next waits for its alert to finish dismissing.
     @ObservationIgnored private var lastAnswer: ContinuousClock.Instant?
     /// How long an alert takes to go away. A request presented sooner isn't shown by SwiftUI, and the dismissal's
@@ -203,6 +220,7 @@ public final class AgentSession {
         scriptRuntime: (any ScriptRuntime)? = nil,
         viewPresenter: (any ViewPresenter)? = nil,
         browser: (any BrowserDriver)? = nil,
+        remoteShell: (any RemoteShell)? = nil,
         streamFunction: @escaping StreamFunction = defaultStreamFunction,
         onStop: (@Sendable () -> Void)? = nil
     ) {
@@ -216,12 +234,13 @@ public final class AgentSession {
         self.scriptRuntime = scriptRuntime
         self.viewPresenter = viewPresenter
         self.browser = browser
+        self.remoteShell = remoteShell
         messages = conversation.messages
         let containerAccess = settings.allowOtherApps && (containers?.isAvailable ?? false)
         agent = Agent(
             model: settings.model,
-            systemPrompt: systemPrompt(workspaceName: workspaceName, containerAccess: containerAccess, scripts: scriptRuntime != nil, browser: browser != nil),
-            tools: Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, browser: browser).tools,
+            systemPrompt: systemPrompt(workspaceName: workspaceName, containerAccess: containerAccess, scripts: scriptRuntime != nil, browser: browser != nil, ssh: remoteShell != nil),
+            tools: Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, browser: browser, remoteShell: remoteShell).tools,
             messages: conversation.messages,
             thinkingLevel: settings.reasoning ? settings.thinkingLevel : .off,
             streamOptions: StreamOptions(headers: Self.headers(for: settings)),
@@ -259,7 +278,7 @@ public final class AgentSession {
     /// Applies changed settings to later requests. Keys and tokens come from the stream function, per request.
     public func update(settings: ModelSettings) {
         self.settings = settings
-        let tools = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, browser: browser).tools
+        let tools = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, browser: browser, remoteShell: remoteShell).tools
         Task {
             await agent.setModel(settings.model)
             await agent.setThinkingLevel(settings.reasoning ? settings.thinkingLevel : .off)
@@ -272,11 +291,11 @@ public final class AgentSession {
     /// `problems` says which saved scripts couldn't be loaded.
     static func tools(
         workspace: Workspace, settings: ModelSettings, containers: (any AppContainerAccess)?, scriptRuntime: (any ScriptRuntime)?,
-        viewPresenter: (any ViewPresenter)? = nil, browser: (any BrowserDriver)? = nil
+        viewPresenter: (any ViewPresenter)? = nil, browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil
     ) -> (tools: [AgentTool], problems: [String]) {
         var tools = agentFileTools(workspace: workspace, containers: settings.allowOtherApps ? containers : nil)
             + webTools(searchProvider: settings.webSearchProvider)
-            + [javaScriptTool(workspace: workspace)]
+            + [javaScriptTool(workspace: workspace), shellTool(workspace: workspace, remote: remoteShell)]
         if let browser { tools.append(browserTool(driver: browser, acceptsImages: settings.acceptsImages)) }
         guard let scriptRuntime else { return (tools, []) }
         tools += [iosTool(runtime: scriptRuntime), iosAPITool()]
@@ -314,7 +333,7 @@ public final class AgentSession {
 
     /// The tools and the system message that bring a transcript up to date with the workspace files.
     private func workspaceState(transcript: [AgentMessage]) -> (tools: [AgentTool], update: AgentMessage?) {
-        let (tools, problems) = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, browser: browser)
+        let (tools, problems) = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, browser: browser, remoteShell: remoteShell)
         let update = systemSectionUpdate(
             messages: transcript.compactMap(\.message), desired: workspaceSections(problems: problems), managed: Self.managedSections)
         return (tools, update.map { .llm(.system($0)) })
@@ -452,6 +471,9 @@ public final class AgentSession {
             guard settings.confirmScriptRuns, !scriptsAllowedForChat else { return nil }
             request = .scriptRun(
                 purpose: context.arguments["purpose"]?.stringValue ?? "", code: context.arguments["code"]?.stringValue ?? "")
+        } else if name == shellToolName {
+            guard settings.confirmCommands, !commandsAllowedForChat else { return nil }
+            request = .command(context.arguments["command"]?.stringValue ?? "")
         } else if name == "write" || name == "edit" {
             let path = context.arguments["path"]?.stringValue ?? ""
             let container = ContainerPath.parse(path)
@@ -490,10 +512,18 @@ public final class AgentSession {
         switch answer {
         case .allow: return nil
         case .allowForChat:
-            if name == iosToolName { scriptsAllowedForChat = true } else { viewsAllowedForChat = true }
+            switch name {
+            case iosToolName: scriptsAllowedForChat = true
+            case shellToolName: commandsAllowedForChat = true
+            default: viewsAllowedForChat = true
+            }
             return nil
         case .deny:
-            let what = name == iosToolName ? "running this code" : "this change to \(context.arguments["path"]?.stringValue ?? "")"
+            let what = switch name {
+            case iosToolName: "running this code"
+            case shellToolName: "running this command"
+            default: "this change to \(context.arguments["path"]?.stringValue ?? "")"
+            }
             return BeforeToolCallResult(block: true, reason: "The user declined \(what).")
         }
     }

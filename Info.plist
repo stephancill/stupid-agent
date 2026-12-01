@@ -49,7 +49,7 @@
 	<key>NSHomeKitUsageDescription</key>
 	<string>stupid agent controls your home accessories when you ask it to.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect to a model running on a computer on your network, such as Ollama or LM Studio.</string>
+	<string>Connect to a model running on a computer on your network, such as Ollama or LM Studio, and to computers the agent reaches over SSH.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>stupid agent uses your location in the background for tasks you set up, such as reminders at a place.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
