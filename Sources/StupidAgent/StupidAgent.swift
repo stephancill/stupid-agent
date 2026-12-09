@@ -94,9 +94,7 @@ final class AppModel {
     private(set) var conversations: [ConversationSummary]
     let workspace: Workspace
     let store: ConversationStore
-    /// The background index of other apps' containers, and the access object the agent sessions read.
-    let containerIndex = ContainerIndex()
-    private var containers: SandboxContainers { containerIndex.access }
+
     /// Shared with the keyboard through the App Group.
     private let settingsStore: SettingsStore
     /// Why settings saved by an earlier version couldn't move to the shared store, shown in Settings.
@@ -146,8 +144,6 @@ final class AppModel {
         reloadCredentials()
         seedWorkspace(documents)
         seedAgentFiles(documents)
-        // Index other apps' containers in the background so the list is ready (and up to date) when the agent asks.
-        if settings.allowOtherApps { containerIndex.start() }
         // What the model supports may have been set by hand before it was detected, or changed since.
         if isConfiguredOnline, !settings.usesOnDeviceModel {
             let current = settings.currentChoice
@@ -203,8 +199,6 @@ final class AppModel {
         for session in sessions.values {
             session.update(settings: settings)
         }
-        // Begin indexing the first time the user turns the feature on.
-        if settings.allowOtherApps { containerIndex.start() }
     }
 
     /// Changes the saved settings, starting from what's saved now.
@@ -420,7 +414,7 @@ final class AppModel {
         let settingsStore = settingsStore
         let session = AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
-            containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewHost, browser: webBrowser,
+            scriptRuntime: scriptRuntime, viewPresenter: viewHost, browser: webBrowser,
             remoteShell: CitadelRemoteShell(),
             // Reminders, the calendar and alarms, as the Action Button's assistant has them.
             deviceActions: DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) }),

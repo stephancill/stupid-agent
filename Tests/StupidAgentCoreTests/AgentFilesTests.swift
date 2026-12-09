@@ -23,8 +23,8 @@ import Testing
     }
 
     @Test func offersAllowForChatOnlyForViews() {
-        #expect(ApprovalRequest.fileChange(toolName: "write", path: "views/a.js", exists: false, inWorkspace: true, isView: true).offersAllowForChat)
-        #expect(!ApprovalRequest.fileChange(toolName: "write", path: "commands/a.js", exists: false, inWorkspace: true, steersAgent: true).offersAllowForChat)
+        #expect(ApprovalRequest.fileChange(toolName: "write", path: "views/a.js", exists: false, isView: true).offersAllowForChat)
+        #expect(!ApprovalRequest.fileChange(toolName: "write", path: "commands/a.js", exists: false, steersAgent: true).offersAllowForChat)
     }
 }
 

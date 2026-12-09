@@ -303,7 +303,7 @@ public func stepsSummary(_ steps: [ChatStep]) -> String {
 }
 
 private enum StepKind: Hashable {
-    case thought, read, change, memory, explore, webSearch, webPage, code, command, apiLookup, browser, query, view, viewUse, apps, other
+    case thought, read, change, memory, explore, webSearch, webPage, code, command, apiLookup, browser, query, view, viewUse, other
 
     init(_ step: ChatStep) {
         guard case let .tool(call) = step else {
@@ -323,7 +323,6 @@ private enum StepKind: Hashable {
         case "sqlite": .query
         case showViewToolName: .view
         case useViewToolName: .viewUse
-        case "apps": .apps
         default: .other
         }
     }
@@ -345,7 +344,6 @@ private enum StepKind: Hashable {
         case .query: one ? "queried a database" : "ran \(count) queries"
         case .view: one ? "showed a view" : "showed \(count) views"
         case .viewUse: "tried the view"
-        case .apps: "looked at other apps"
         case .other: one ? "used a tool" : "used \(count) tools"
         }
     }

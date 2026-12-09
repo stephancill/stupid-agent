@@ -33,18 +33,10 @@ struct SettingsView: View {
                     NavigationLink("Memory") { MemoryView() }
                     NavigationLink("Views") { ViewsListView() }
                     NavigationLink("SSH") { SSHSettingsView() }
-                    Toggle("Access Other Apps", isOn: setting(\.allowOtherApps))
                 } header: {
                     Text("Workspace")
                 } footer: {
                     Text("The agent works in this app's folder, which you can open in the Files app under On My iPhone → stupid agent. Code it runs on your iPhone can use anything the app can, including data you've allowed it to access. It always asks before changing its instructions, skills, commands and views, and, once a request has read the web or another computer, before saving a memory or running code.")
-                    if model.settings.allowOtherApps {
-                        Text("The agent can also read and write files in other apps' containers. Requires iOS 26 or later on a real device.")
-                    }
-                }
-
-                if model.settings.allowOtherApps, model.containerIndex.isAvailable {
-                    appIndexSection
                 }
 
                 Section {
@@ -187,52 +179,6 @@ struct SettingsView: View {
             Text("On-Device Model")
         } footer: {
             Text("Runs on this iPhone, without a connection, in conversations and from the Action Button.\(Features.keyboard ? " The keyboard always uses the account." : "") Liquid AI's LFM3 1.7B, under the LFM Open License.")
-        }
-    }
-
-    /// Progress and controls for the background index of other apps' containers.
-    @ViewBuilder private var appIndexSection: some View {
-        let index = model.containerIndex
-        Section {
-            switch index.status {
-            case .unavailable:
-                Text("Not available on this device.")
-                    .foregroundStyle(.secondary)
-            case let .indexing(found, _, _):
-                // Apps cluster in low inodes, so nearly all are found in the first moments; the rest of the scan is a
-                // background sweep of empty inode space to catch any recently-installed app. Lead with the found count
-                // (the value, delivered fast) and present the sweep as a secondary completeness check.
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("\(found) apps found")
-                    if let fraction = index.fractionComplete {
-                        ProgressView(value: fraction) {
-                            Text("Checking for recently-installed apps…")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Text("Starting…")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            case .ready:
-                if let lastIndexed = index.lastIndexed {
-                    Text("Last indexed \(lastIndexed.formatted(date: .abbreviated, time: .shortened))")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("Not indexed yet.")
-                        .foregroundStyle(.secondary)
-                }
-                Button("Reindex Apps") { index.reindex() }
-            }
-            if let error = index.errorMessage {
-                Text(error).foregroundStyle(.red)
-            }
-        } header: {
-            Text("App Index")
-        } footer: {
-            Text("The agent finds other apps by scanning once in the background; this can take a few minutes the first time. Later launches are instant and pick up newly installed apps automatically.")
         }
     }
 

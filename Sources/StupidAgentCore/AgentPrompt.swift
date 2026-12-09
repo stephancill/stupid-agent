@@ -45,7 +45,6 @@ private let toolSnippets: [(names: [String], snippet: String)] = [
     (["find"], "find files by glob pattern"),
     (["grep"], "search file contents"),
     (["sqlite"], "query a SQLite database read-only"),
-    (["apps"], "list other apps' containers you can read and write"),
     (["web_search"], "search the web for current information"),
     (["web_fetch"], "read a web page or other URL"),
     ([browserToolName], "use web pages in a browser the user sees, with their logins: click, type, read and screenshot"),
@@ -93,13 +92,6 @@ public func toolsSection(tools: [AgentTool], shellPrograms: [String]) -> String 
         notes.append(
             "The shell runs only the programs its description lists: there are no other programs on the iPhone"
                 + (hasSSH ? ", and anything else can run on a computer the user reaches with ssh." : "."))
-    }
-    if names.contains("apps") {
-        notes.append(
-            "Paths that start with /apps/<bundle id>/ or /app-groups/<group id>/ reach another app's files. List the "
-                + "containers with apps first. ls and find report paths relative to the container's root, so add that prefix "
-                + "before using them in another call. Changing another app's files can affect that app, so prefer copying a "
-                + "file into the workspace before editing it.")
     }
     if !names.isDisjoint(with: untrustedToolNames) {
         notes.append(untrustedContentNote)

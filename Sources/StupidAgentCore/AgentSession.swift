@@ -15,8 +15,8 @@ public struct ApprovalRequest: Identifiable, Sendable {
 
     /// A `write` or `edit`. `steersAgent` marks the instructions file and saved tools, which change later conversations;
     /// `isView` a saved view, which can be allowed for the rest of the conversation.
-    public static func fileChange(toolName: String, path: String, exists: Bool, inWorkspace: Bool, steersAgent: Bool = false, isView: Bool = false) -> ApprovalRequest {
-        let place = inWorkspace ? "your workspace" : "another app's container"
+    public static func fileChange(toolName: String, path: String, exists: Bool, steersAgent: Bool = false, isView: Bool = false) -> ApprovalRequest {
+        let place = "your workspace"
         let title = switch (toolName, exists) {
         case ("edit", _): "Edit \(path)?"
         case (_, true): "Overwrite \(path)?"
@@ -111,7 +111,6 @@ public final class AgentSession {
     @ObservationIgnored private let agent: Agent
     @ObservationIgnored private let store: ConversationStore
     @ObservationIgnored private let workspace: Workspace
-    @ObservationIgnored private let containers: (any AppContainerAccess)?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var setupTask: Task<Void, Never>?
     @ObservationIgnored private var runTask: Task<Void, Never>?
@@ -166,7 +165,6 @@ public final class AgentSession {
         workspace: Workspace,
         store: ConversationStore,
         workspaceName: String = "stupid agent",
-        containers: (any AppContainerAccess)? = nil,
         scriptRuntime: (any ScriptRuntime)? = nil,
         viewPresenter: (any ViewPresenter)? = nil,
         browser: (any BrowserDriver)? = nil,
@@ -181,7 +179,6 @@ public final class AgentSession {
         self.streamFunction = streamFunction
         self.store = store
         self.workspace = workspace
-        self.containers = containers
         self.scriptRuntime = scriptRuntime
         self.viewPresenter = viewPresenter
         self.browser = browser
@@ -189,7 +186,7 @@ public final class AgentSession {
         self.deviceActions = deviceActions
         messages = conversation.messages
         let tools = Self.toolSet(
-            workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
+            workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             browser: browser, remoteShell: remoteShell, deviceActions: deviceActions, store: store, conversation: conversation.id
         ).tools
         // The agent's transcript is always the prompt followed by the saved messages. Swift pi adds the prompt only
@@ -277,7 +274,7 @@ public final class AgentSession {
     /// Its window is 16k tokens and the full set's descriptions alone are a quarter of that, and a 1.7B model can't
     /// write NativeScript or drive a browser anyway.
     static func toolSet(
-        workspace: Workspace, settings: ModelSettings, containers: (any AppContainerAccess)?, scriptRuntime: (any ScriptRuntime)?,
+        workspace: Workspace, settings: ModelSettings, scriptRuntime: (any ScriptRuntime)?,
         viewPresenter: (any ViewPresenter)? = nil, browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil,
         deviceActions: (any AssistantActions)? = nil, store: ConversationStore, conversation: UUID
     ) -> ToolSet {
@@ -286,7 +283,7 @@ public final class AgentSession {
             return ToolSet(tools: fileTools(workspace: workspace) + webTools(searchProvider: settings.webSearchProvider) + [javaScriptTool(workspace: workspace)] + device)
         }
         let shell = ShellHost(workspace: workspace, remote: remoteShell, runtime: scriptRuntime).programs()
-        var tools = agentFileTools(workspace: workspace, containers: settings.allowOtherApps ? containers : nil)
+        var tools = fileTools(workspace: workspace) + [sqliteTool(workspace: workspace)]
             + webTools(searchProvider: settings.webSearchProvider)
             + [javaScriptTool(workspace: workspace), shellTool(workspace: workspace, programs: shell.programs)]
         if let browser { tools.append(browserTool(driver: browser, acceptsImages: settings.acceptsImages)) }
@@ -311,7 +308,7 @@ public final class AgentSession {
 
     private func toolSet() -> ToolSet {
         Self.toolSet(
-            workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
+            workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             browser: browser, remoteShell: remoteShell, deviceActions: deviceActions, store: store, conversation: conversation.id)
     }
 
@@ -560,15 +557,8 @@ public final class AgentSession {
             request = .command(command, afterUntrusted: readUntrusted && !settings.confirmCommands)
         } else if name == "write" || name == "edit" {
             let path = context.arguments["path"]?.stringValue ?? ""
-            let container = ContainerPath.parse(path)
-            let policy: WritePolicy
+            let policy = WritePolicy(path: (try? workspace.resolve(path)).map(workspace.relativePath) ?? path)
             var memorySave = false
-            if let container {
-                // The app's own container holds the workspace: reaching AGENTS.md or commands/ through it still asks.
-                policy = container.identifier == Bundle.main.bundleIdentifier ? .alwaysAsk : .setting
-            } else {
-                policy = WritePolicy(path: (try? workspace.resolve(path)).map(workspace.relativePath) ?? path)
-            }
             switch policy {
             case .memory:
                 guard settings.saveMemories else {
@@ -583,7 +573,7 @@ public final class AgentSession {
             request = memorySave
                 ? .memorySave(path: path)
                 : .fileChange(
-                    toolName: name, path: path, exists: await fileExists(at: path), inWorkspace: container == nil,
+                    toolName: name, path: path, exists: fileExists(at: path),
                     steersAgent: policy == .alwaysAsk, isView: policy == .view)
         } else {
             return nil
@@ -632,16 +622,9 @@ public final class AgentSession {
         return saved
     }
 
-    /// Whether a path the agent named exists, in the workspace or in another app's container.
-    private func fileExists(at path: String) async -> Bool {
-        if let parsed = ContainerPath.parse(path) {
-            guard let containers, containers.isAvailable else { return false }
-            let all = (try? await containers.containers()) ?? []
-            guard let container = all.first(where: { $0.kind == parsed.kind && $0.identifier == parsed.identifier }),
-                  let root = try? await containers.root(for: container) else { return false }
-            return FileManager.default.fileExists(atPath: root.appendingPathComponent(parsed.relativePath).path)
-        }
-        return (try? workspace.resolve(path)).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+    /// Whether a path the agent named exists in the workspace.
+    private func fileExists(at path: String) -> Bool {
+        (try? workspace.resolve(path)).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
     }
 
     private func handle(_ event: AgentEvent) {

@@ -17,7 +17,7 @@ public func sqliteTool(workspace: Workspace) -> AgentTool {
         parameters: [
             "type": "object",
             "properties": .object([
-                "path": ["type": "string", "description": .string("Path to the database file (workspace or /apps/… or /app-groups/…)")],
+                "path": ["type": "string", "description": .string("Path to the database file in the workspace")],
                 "query": ["type": "string", "description": .string("One read-only SQL statement (SELECT, WITH, PRAGMA, EXPLAIN). Omit it to list tables and views.")],
                 "limit": ["type": "number", "description": .string("Maximum rows to return (default \(defaultLimit), at most \(maximumLimit))")],
             ]),

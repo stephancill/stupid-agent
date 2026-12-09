@@ -211,8 +211,6 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     public var confirmCommands: Bool
     /// Whether the agent remembers across conversations (`memory/`). Off: it neither reads nor writes memories.
     public var saveMemories: Bool
-    /// Whether the agent can read and write files in other apps' containers.
-    public var allowOtherApps: Bool
     /// Models chosen before, most recent first, for the chat's model menu.
     public var recentModels: [ModelChoice]
     /// Where the web_search tool searches.
@@ -237,7 +235,6 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         confirmScriptRuns: Bool = false,
         confirmCommands: Bool = true,
         saveMemories: Bool = true,
-        allowOtherApps: Bool = false,
         recentModels: [ModelChoice] = [],
         webSearchProvider: WebSearchProvider = .exa,
         assistantModelId: String = "",
@@ -254,7 +251,6 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         self.confirmScriptRuns = confirmScriptRuns
         self.confirmCommands = confirmCommands
         self.saveMemories = saveMemories
-        self.allowOtherApps = allowOtherApps
         self.recentModels = recentModels
         self.webSearchProvider = webSearchProvider
         self.assistantModelId = assistantModelId
@@ -262,7 +258,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, contextWindow, confirmFileChanges, confirmScriptRuns, confirmCommands, saveMemories, allowOtherApps, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse
+        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, contextWindow, confirmFileChanges, confirmScriptRuns, confirmCommands, saveMemories, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse
         // Before accounts were a list: one server, and recent model ids per account.
         case preset, baseURL, recentModelIds, otherAccountModels
     }
@@ -338,7 +334,6 @@ public struct ModelSettings: Codable, Hashable, Sendable {
             confirmScriptRuns: try container.decodeIfPresent(Bool.self, forKey: .confirmScriptRuns) ?? false,
             confirmCommands: try container.decodeIfPresent(Bool.self, forKey: .confirmCommands) ?? true,
             saveMemories: try container.decodeIfPresent(Bool.self, forKey: .saveMemories) ?? true,
-            allowOtherApps: try container.decodeIfPresent(Bool.self, forKey: .allowOtherApps) ?? false,
             recentModels: recentModels ?? [],
             webSearchProvider: try container.decodeIfPresent(WebSearchProvider.self, forKey: .webSearchProvider) ?? .exa,
             assistantModelId: try container.decodeIfPresent(String.self, forKey: .assistantModelId) ?? "",
@@ -359,7 +354,6 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         try container.encode(confirmScriptRuns, forKey: .confirmScriptRuns)
         try container.encode(confirmCommands, forKey: .confirmCommands)
         try container.encode(saveMemories, forKey: .saveMemories)
-        try container.encode(allowOtherApps, forKey: .allowOtherApps)
         try container.encode(recentModels, forKey: .recentModels)
         try container.encode(webSearchProvider, forKey: .webSearchProvider)
         try container.encode(assistantModelId, forKey: .assistantModelId)
@@ -564,7 +558,7 @@ public func shortModelName(_ id: String) -> String {
     id.split(separator: "/").last.map(String.init) ?? id
 }
 
-/// The App Group the app shares with its keyboard. Its `Library/Caches` is reserved for `SandboxBridge`.
+/// The App Group the app shares with its keyboard.
 public let appGroupIdentifier = "group.net.stupidtech.StupidAgent"
 
 /// Settings persisted in user defaults, keys and tokens in the Keychain.

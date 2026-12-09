@@ -33,9 +33,6 @@ Sources/
     ViewInspector.swift   # The shown view as text with numbered controls, and taps, typing and settings on them
     BackgroundRuns.swift  # Keeps runs going when the user leaves the app (background and continued processing tasks), retries cut-off ones
     BrowserHost.swift     # The in-app browser: a WKWebView in a half-height sheet that the browser tool drives
-    SandboxBridge.swift   # Sandbox extensions for other apps' containers (worse_query technique)
-    SandboxContainers.swift # Container discovery and grants, as AppContainerAccess; background inode-scan index
-    ContainerIndex.swift  # @Observable over the background index, for the Settings progress UI
     OnDeviceModelStore.swift # Downloading the on-device model, connectivity, routing requests to it
   StupidAgentKeyboard/    # Keyboard extension (iOS only): the voice assistant. Switched off: not in stupid-app.yml, Features.keyboard false
     KeyboardViewController.swift # Listen, auto-stop on silence, run the assistant, show the reply
@@ -57,7 +54,6 @@ Sources/
     ConversationStore.swift
     ChatEntries.swift     # Transcript → chat entries (user, agent response with thinking and tools, notices)
     Attachments.swift     # Files sent with a message: MessageAttachment, saving to attachments/, SentMessage
-    AppContainers.swift   # AppContainer, AppContainerAccess, container paths and tools
     SQLiteTool.swift      # Read-only SQLite query tool
     ShellScript.swift     # The shell tool's command line: words, quoting, ;, &&, ||, redirections; SSHDestination
     ShellTool.swift       # The shell tool, ShellProgram, ShellHost (the programs), ShellRunner
