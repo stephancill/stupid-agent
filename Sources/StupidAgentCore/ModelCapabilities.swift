@@ -8,11 +8,13 @@ public struct ListedModel: Hashable, Sendable {
     public var id: String
     public var reasoning: Bool?
     public var acceptsImages: Bool?
+    public var contextWindow: Int?
 
-    public init(id: String, reasoning: Bool? = nil, acceptsImages: Bool? = nil) {
+    public init(id: String, reasoning: Bool? = nil, acceptsImages: Bool? = nil, contextWindow: Int? = nil) {
         self.id = id
         self.reasoning = reasoning
         self.acceptsImages = acceptsImages
+        self.contextWindow = contextWindow
     }
 
     /// What it supports from the listing where it says, else from the catalog, else nothing: a model nobody describes
@@ -21,13 +23,15 @@ public struct ListedModel: Hashable, Sendable {
         ModelChoice(
             account: account, modelId: id,
             reasoning: reasoning ?? catalog?.reasoning ?? false,
-            acceptsImages: acceptsImages ?? catalog?.acceptsImages ?? false
+            acceptsImages: acceptsImages ?? catalog?.acceptsImages ?? false,
+            contextWindow: contextWindow ?? catalog?.contextWindow
         )
     }
 
     /// Reads one item of a model list. OpenRouter says `architecture.input_modalities` and `supported_parameters`;
     /// Anthropic `capabilities.image_input` and `capabilities.thinking`; ChatGPT's (Codex) list
-    /// `supported_reasoning_levels` and `input_modalities`.
+    /// `supported_reasoning_levels` and `input_modalities`. The context window is `context_length` (OpenRouter),
+    /// `context_window` (Groq, ChatGPT) or `max_input_tokens` (Anthropic).
     init?(item: JSONValue, slugs: Bool) {
         guard let id = slugs ? item["slug"]?.stringValue ?? item["id"]?.stringValue : item["id"]?.stringValue else { return nil }
         self.id = id
@@ -43,6 +47,8 @@ public struct ListedModel: Hashable, Sendable {
         } else if let images = item["capabilities"]?["image_input"]?["supported"]?.boolValue {
             acceptsImages = images
         }
+        contextWindow = ["context_length", "context_window", "max_input_tokens"].lazy
+            .compactMap { item[$0]?.intValue }.first { $0 > 0 }
     }
 }
 
@@ -98,10 +104,13 @@ public struct ModelListError: Error, LocalizedError {
 public struct ModelCatalogEntry: Hashable, Sendable, Codable {
     public var reasoning: Bool
     public var acceptsImages: Bool
+    /// `limit.context`; nil in a catalog saved before it was kept.
+    public var contextWindow: Int?
 
-    public init(reasoning: Bool, acceptsImages: Bool) {
+    public init(reasoning: Bool, acceptsImages: Bool, contextWindow: Int? = nil) {
         self.reasoning = reasoning
         self.acceptsImages = acceptsImages
+        self.contextWindow = contextWindow
     }
 }
 
@@ -123,6 +132,8 @@ public struct ModelCatalog: Sendable, Codable {
         struct Provider: Decodable {
             struct Model: Decodable {
                 struct Modalities: Decodable { var input: [String]? }
+                struct Limit: Decodable { var context: Int? }
+                var limit: Limit?
                 var reasoning: Bool?
                 var attachment: Bool?
                 var modalities: Modalities?
@@ -133,7 +144,9 @@ public struct ModelCatalog: Sendable, Codable {
         let decoded = try JSONDecoder().decode([String: Provider].self, from: data)
         providers = decoded.mapValues { provider in
             provider.models.mapValues { model in
-                ModelCatalogEntry(reasoning: model.reasoning ?? false, acceptsImages: model.modalities?.input?.contains("image") ?? false)
+                ModelCatalogEntry(
+                    reasoning: model.reasoning ?? false, acceptsImages: model.modalities?.input?.contains("image") ?? false,
+                    contextWindow: model.limit?.context.flatMap { $0 > 0 ? $0 : nil })
             }
         }
     }

@@ -61,12 +61,16 @@ Sources/
     SQLiteTool.swift      # Read-only SQLite query tool
     ShellScript.swift     # The shell tool's command line: words, quoting, ;, &&, ||, redirections; SSHDestination
     ShellTool.swift       # The shell tool, ShellProgram, ShellHost (the programs), ShellRunner
-    ShellPrograms.swift   # Built-in programs: curl, wget, ssh, scp, echo, true, false; RemoteShell
+    ShellPrograms.swift   # Built-in programs: curl, ssh, scp, echo, true, false; RemoteShell
     SavedCommands.swift   # Saved commands (commands/*.js) and the host functions scripts call (host.ssh, host.download, host.exec)
     SSHKeys.swift         # SSHIdentity (the app's Ed25519 key in the Keychain) and KnownHosts
-    AgentSession.swift    # One conversation: the swift pi Agent, approvals, workspace refresh, saving
-    AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, tools/, commands/) and WritePolicy
-    ScriptTools.swift     # ScriptRuntime, the ios tool and saved script tools (tools/*.js)
+    AgentSession.swift    # One conversation: the swift pi Agent, tool sets, approvals, prompt sections, compaction, saving
+    AgentPrompt.swift     # The fixed system prompt, the generated tools section, the date and time section, memory guidance
+    Skills.swift          # Skill, the built-in skills (views, commands), saved skills (skills/<name>/SKILL.md), the skill tool
+    UntrustedContent.swift # Which tools return other people's text, and the markers the model sees around it
+    ConversationTools.swift # The conversations tool: list, search and read earlier conversations
+    AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, skills/, commands/) and WritePolicy
+    ScriptTools.swift     # ScriptRuntime and the ios tool
     ViewTools.swift       # ViewPresenter, SavedView (views/*.js), the show_view and use_view tools
     BrowserTools.swift    # BrowserDriver, BrowserAction and the browser tool
     BrowserScripts.swift  # The browser's page scripts: snapshot with refs, click, type, select, scroll

@@ -192,7 +192,7 @@ fileprivate final class StubProtocol: URLProtocol, @unchecked Sendable {
     @Test func downloadsIntoTheWorkspace() async throws {
         let workspace = try makeWorkspace()
         StubProtocol.responses = ["https://example.com/files/data.csv": (200, Data("a,b\n1,2\n".utf8))]
-        let result = try await run("curl -fsSL -O https://example.com/files/data.csv && wget -q -P downloads example.com/files/data.csv", workspace: workspace)
+        let result = try await run("curl -fsSL -O https://example.com/files/data.csv && curl -sS -o downloads/data.csv example.com/files/data.csv", workspace: workspace)
         #expect(!result.isError, "\(text(result))")
         #expect(text(result).contains("Saved"))
         #expect(try String(contentsOf: workspace.root.appendingPathComponent("data.csv"), encoding: .utf8) == "a,b\n1,2\n")
@@ -202,10 +202,6 @@ fileprivate final class StubProtocol: URLProtocol, @unchecked Sendable {
         #expect(text(try await run("curl https://example.com/files/data.csv", workspace: workspace)) == "a,b\n1,2")
         _ = try await run("curl -s https://example.com/files/data.csv > copy.csv", workspace: workspace)
         #expect(try String(contentsOf: workspace.root.appendingPathComponent("copy.csv"), encoding: .utf8) == "a,b\n1,2\n")
-
-        // wget keeps an existing file.
-        _ = try await run("wget https://example.com/files/data.csv", workspace: workspace)
-        #expect(FileManager.default.fileExists(atPath: workspace.root.appendingPathComponent("data.csv.1").path))
     }
 
     @Test func failsWithCurlExitCodes() async throws {
@@ -224,7 +220,7 @@ fileprivate final class StubProtocol: URLProtocol, @unchecked Sendable {
     @Test func refusesFilesThatSteerTheAgent() async throws {
         let workspace = try makeWorkspace()
         StubProtocol.responses = ["https://example.com/a.js": (200, Data("x".utf8))]
-        for path in ["AGENTS.md", "tools/a.js", "views/a.js", "memory/a.md", "../outside.txt"] {
+        for path in ["AGENTS.md", "commands/a.js", "skills/a/SKILL.md", "views/a.js", "memory/a.md", "../outside.txt"] {
             await #expect(throws: (any Error).self, "\(path)") {
                 try await run("curl -o \(path) https://example.com/a.js", workspace: workspace)
             }
@@ -283,7 +279,7 @@ fileprivate final class StubProtocol: URLProtocol, @unchecked Sendable {
         }
         let host = ShellHost(workspace: workspace, remote: nil, runtime: runtime, session: session())
         let (programs, problems) = host.programs()
-        #expect(programs.map(\.name) == ["curl", "wget", "echo", "true", "false", "greet", "help"])
+        #expect(programs.map(\.name) == ["curl", "echo", "true", "false", "greet", "help"])
         #expect(problems.count == 2)
         #expect(problems.contains { $0.contains("built-in program's name") })
 

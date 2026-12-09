@@ -90,6 +90,16 @@ public struct ToolCallItem: Hashable, Sendable {
         case showViewToolName: "Show view"
         case useViewToolName: "View:"
         case browserToolName: "Browser:"
+        case skillToolName: "Load skill"
+        case conversationsToolName: "Search conversations"
+        case "create_reminder": "Add reminder"
+        case "list_reminders": "List reminders"
+        case "create_event": "Add event"
+        case "list_events": "List events"
+        case "set_alarm": "Set alarm"
+        case "set_timer": "Set timer"
+        case "list_alarms": "List alarms"
+        case "cancel_alarm": "Cancel alarm"
         default: name
         }
         return summary.isEmpty ? verb : "\(verb) \(summary)"
@@ -185,6 +195,9 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
             entries.append(ChatEntry(id: id, kind: .user, text: sent.text, files: sent.files, timestamp: date(user.timestamp)))
         case let .llm(.assistant(assistant)):
             appendAssistant(assistant, id: "a\(index)-\(assistant.timestamp)", streaming: false)
+        // The model now sees a summary of what's above; the chat still shows all of it.
+        case let .custom(custom) where custom.kind == compactionMessageKind:
+            entries.append(ChatEntry(id: "c\(index)-\(custom.timestamp)", kind: .notice, text: "Earlier messages summarized", timestamp: date(custom.timestamp)))
         default:
             break
         }
@@ -244,6 +257,10 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
         } ?? ""
     // The code is the call's content, not its name; the result shows below.
     case "javascript": ""
+    case skillToolName: arguments["name"]?.stringValue ?? ""
+    case conversationsToolName: arguments["query"]?.stringValue ?? ""
+    case "create_reminder", "create_event": arguments["title"]?.stringValue ?? ""
+    case "set_alarm", "set_timer": arguments["label"]?.stringValue ?? ""
     // The command itself, on one line.
     case shellToolName: (arguments["command"]?.stringValue ?? "").split(whereSeparator: \.isNewline).joined(separator: "; ")
     // The purpose the user approved reads better than the code.

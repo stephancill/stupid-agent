@@ -2,7 +2,7 @@ import Foundation
 import PiAI
 import PiTools
 
-/// The workspace files that shape the agent: its instructions, its memory and the scripts it saved as tools. They are
+/// The workspace files that shape the agent: its instructions, its memory, its skills and the commands it saved. They are
 /// plain files the user also sees in the Files app, and the agent changes them with its file tools.
 public enum AgentFiles {
     /// Instructions for every conversation, written by the user or the agent.
@@ -10,8 +10,11 @@ public enum AgentFiles {
     /// One line per memory; each memory is its own file in `memoryDirectory`.
     public static let memoryIndex = "memory/MEMORY.md"
     public static let memoryDirectory = "memory"
-    /// Saved scripts, each one a tool (`ScriptTools.swift`).
-    public static let toolsDirectory = "tools"
+    /// Where saved script tools lived before they became saved commands. Files left there are reported to the agent.
+    public static let legacyToolsDirectory = "tools"
+    /// Skills the user or the agent saved, each `skills/<name>/SKILL.md` (`Skills.swift`).
+    public static let skillsDirectory = "skills"
+    public static let skillFile = "SKILL.md"
     /// Saved commands, each one a program for the shell tool (`SavedCommands.swift`).
     public static let commandsDirectory = "commands"
     /// Saved views, each one a script that builds a screen (`ViewTools.swift`).
@@ -41,10 +44,10 @@ public enum AgentFiles {
 public enum WritePolicy: Equatable, Sendable {
     /// Memory: written without asking. The tool card in the chat says what was saved.
     case memory
-    /// Instructions and saved tools: always asks, whatever the setting, because they steer every later conversation
-    /// and saved tools run code with access to the device.
+    /// Instructions, skills and saved commands: always asks, whatever the setting, because they steer every later
+    /// conversation and saved commands run code with access to the device.
     case alwaysAsk
-    /// Saved views: always asks, like saved tools, since a view runs code with access to the device. The user can
+    /// Saved views: always asks, like saved commands, since a view runs code with access to the device. The user can
     /// allow view changes for the rest of a conversation, because building a view takes a few tries.
     case view
     /// Everything else: asks when "Ask Before Changing Files" is on.
@@ -53,7 +56,7 @@ public enum WritePolicy: Equatable, Sendable {
     public init(path: String) {
         let normalized = Self.normalize(path)
         if normalized == AgentFiles.instructions.lowercased()
-            || normalized.hasPrefix(AgentFiles.toolsDirectory + "/")
+            || normalized.hasPrefix(AgentFiles.skillsDirectory + "/")
             || normalized.hasPrefix(AgentFiles.commandsDirectory + "/")
         {
             self = .alwaysAsk

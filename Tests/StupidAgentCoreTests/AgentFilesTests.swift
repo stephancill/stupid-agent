@@ -11,7 +11,10 @@ import Testing
         #expect(WritePolicy(path: "./memory/MEMORY.md") == .memory)
         #expect(WritePolicy(path: "AGENTS.md") == .alwaysAsk)
         #expect(WritePolicy(path: "/agents.md") == .alwaysAsk)
-        #expect(WritePolicy(path: "tools/log_location.js") == .alwaysAsk)
+        #expect(WritePolicy(path: "commands/deploy.js") == .alwaysAsk)
+        #expect(WritePolicy(path: "skills/trip/SKILL.md") == .alwaysAsk)
+        // Saved tools became saved commands: tools/ is an ordinary folder now.
+        #expect(WritePolicy(path: "tools/log_location.js") == .setting)
         #expect(WritePolicy(path: "notes/memory/x.md") == .setting)
         #expect(WritePolicy(path: "memory.md") == .setting)
         #expect(WritePolicy(path: "views/counter.js") == .view)
@@ -21,7 +24,7 @@ import Testing
 
     @Test func offersAllowForChatOnlyForViews() {
         #expect(ApprovalRequest.fileChange(toolName: "write", path: "views/a.js", exists: false, inWorkspace: true, isView: true).offersAllowForChat)
-        #expect(!ApprovalRequest.fileChange(toolName: "write", path: "tools/a.js", exists: false, inWorkspace: true, steersAgent: true).offersAllowForChat)
+        #expect(!ApprovalRequest.fileChange(toolName: "write", path: "commands/a.js", exists: false, inWorkspace: true, steersAgent: true).offersAllowForChat)
     }
 }
 
@@ -150,35 +153,62 @@ fileprivate actor FakeRuntime: ScriptRuntime {
     }
 }
 
-@Suite struct SavedScriptTests {
-    @Test func parsesAHeaderAndPassesArguments() throws {
-        let script = try SavedScript.parse(name: "greet", source: """
-        // tool: {"description": "Greets someone", "parameters": {"type": "object", "properties": {"name": {"type": "string"}}}}
-        return "hi " + args.name;
-        """)
-        #expect(script.description == "Greets someone")
-        #expect(script.body == #"return "hi " + args.name;"#)
-        #expect(try script.source(arguments: ["name": "Ada"]).hasPrefix(#"const args = {"name":"Ada"};"#))
+@Suite struct SkillTests {
+    private func makeWorkspace() throws -> Workspace {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("skills-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return Workspace(root: root)
     }
 
-    @Test func reportsBrokenAndReservedScripts() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("tools-\(UUID().uuidString)")
-        let tools = root.appendingPathComponent("tools")
+    private func save(_ text: String, as name: String, in workspace: Workspace) throws {
+        let directory = workspace.root.appendingPathComponent("skills/\(name)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try text.write(to: directory.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+    }
+
+    @Test func parsesFrontMatter() throws {
+        let skill = try Skill.parse(name: "trip", source: "---\nname: trip\ndescription: \"Plan a trip\"\n---\n\n1. Ask where.\n2. Book.")
+        #expect(skill.description == "Plan a trip")
+        #expect(skill.body == "1. Ask where.\n2. Book.")
+        #expect(skill.directory == "skills/trip")
+        #expect(throws: WorkspaceError.self) { try Skill.parse(name: "trip", source: "no front matter") }
+        #expect(throws: WorkspaceError.self) { try Skill.parse(name: "trip", source: "---\nname: other\ndescription: x\n---\n") }
+        #expect(throws: WorkspaceError.self) { try Skill.parse(name: "trip", source: "---\nname: trip\n---\n") }
+    }
+
+    @Test func listsBuiltInAndSavedSkillsAndReportsBrokenOnes() async throws {
+        let workspace = try makeWorkspace()
+        try save("---\ndescription: Plan a trip\n---\nAsk where.", as: "trip", in: workspace)
+        try save("nothing", as: "broken", in: workspace)
+        try save("---\ndescription: Clash\n---\n", as: "views", in: workspace)
+        let builtIn = Skills.builtIn(scripts: true, views: true, ssh: false)
+        #expect(builtIn.map(\.name) == ["commands", "views"])
+        #expect(Skills.builtIn(scripts: false, views: false, ssh: false).isEmpty)
+
+        let loaded = Skills.load(workspace: workspace, builtIn: builtIn)
+        #expect(loaded.skills.map(\.name) == ["commands", "views", "trip"])
+        #expect(loaded.problems.count == 2)
+        let section = try #require(Skills.section(loaded.skills, canSave: true))
+        #expect(section.contains("- trip: Plan a trip"))
+        // The list carries descriptions only: the instructions come from the tool.
+        #expect(!section.contains("Ask where."))
+        #expect(!section.contains("ui.screen"))
+
+        let tool = skillTool(workspace: workspace, builtIn: builtIn)
+        #expect(contentText(try await tool.execute("t", ["name": "trip"]) { _ in }.content).hasPrefix("Ask where."))
+        #expect(contentText(try await tool.execute("t", ["name": "views"]) { _ in }.content).contains("ui.screen(title, children"))
+        #expect(contentText(try await tool.execute("t", ["name": "commands"]) { _ in }.content).contains("// command:"))
+        await #expect(throws: WorkspaceError.self) { _ = try await tool.execute("t", ["name": "nope"]) { _ in } }
+    }
+
+    @Test func reportsScriptsLeftInTools() throws {
+        let workspace = try makeWorkspace()
+        let tools = workspace.root.appendingPathComponent("tools")
         try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
-        try #"// tool: {"description": "Works"}\#nreturn 1;"#.write(to: tools.appendingPathComponent("good.js"), atomically: true, encoding: .utf8)
-        try "return 2;".write(to: tools.appendingPathComponent("nohead.js"), atomically: true, encoding: .utf8)
-        try #"// tool: {"description": "Clash"}"#.write(to: tools.appendingPathComponent("read.js"), atomically: true, encoding: .utf8)
-        try #"// tool: {"description": "Bad name"}"#.write(to: tools.appendingPathComponent("Bad-Name.js"), atomically: true, encoding: .utf8)
-        let runtime = FakeRuntime()
-
-        let loaded = savedScriptTools(workspace: Workspace(root: root), runtime: runtime, reservedNames: ["read"])
-        #expect(loaded.tools.map(\.name) == ["good"])
-        #expect(loaded.problems.count == 3)
-        #expect(loaded.problems.contains { $0.contains("read is a built-in tool's name") })
-
-        let result = try await loaded.tools[0].execute("t", [:]) { _ in }
-        #expect(contentText(result.content) == "Log:\nhello\n\nResult: {\"ran\":true}")
-        #expect(await runtime.sources == ["const args = {};\nreturn 1;"])
+        try "// tool: {}".write(to: tools.appendingPathComponent("old.js"), atomically: true, encoding: .utf8)
+        let problems = legacySavedToolProblems(workspace: workspace)
+        #expect(problems.count == 1)
+        #expect(problems[0].contains("tools/old.js") && problems[0].contains("commands/old.js"))
     }
 }
 
@@ -245,15 +275,15 @@ fileprivate final class TurnScript: @unchecked Sendable {
     @Test func loadsInstructionsAndPicksUpMemoryAndToolsMidRun() async throws {
         let script = TurnScript([
             [write("memory/MEMORY.md", "- [Name](name.md): the user is Ada")],
-            [write("tools/greet.js", "// tool: {\"description\": \"Greets\"}\nreturn 'hi';")],
+            [write("commands/greet.js", "// command: {\"description\": \"Greets\"}\nreturn 'hi';")],
         ])
         let (session, workspace) = try makeSession(confirm: true, script: script)
         try "Call me Ada.".write(to: workspace.root.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
 
         session.send("remember my name")
-        // The memory save needs no approval even with "Ask Before Changing Files" on; the saved tool does.
+        // The memory save needs no approval even with "Ask Before Changing Files" on; the saved command does.
         try await waitUntil { session.pendingApproval != nil }
-        #expect(session.pendingApproval?.title == "Create tools/greet.js?")
+        #expect(session.pendingApproval?.title == "Create commands/greet.js?")
         #expect(session.pendingApproval?.message.contains("instructions or tools for every conversation") == true)
         session.resolveApproval(.allow)
         try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Done" } }
@@ -263,10 +293,15 @@ fileprivate final class TurnScript: @unchecked Sendable {
         #expect(!script.prompts[0].contains("Memory index"))
         // The memory written in the first turn is in the second request's prompt.
         #expect(script.prompts[1].contains("# Memory index (memory/MEMORY.md)\n\n- [Name](name.md): the user is Ada"))
-        // The tool saved in the second turn is declared for the third request.
-        #expect(!script.toolNames[1].contains("greet"))
-        #expect(script.toolNames[2].contains("greet"))
+        // The command saved in the second turn is in the third request's tool list.
+        #expect(!script.prompts[1].contains("commands saved in commands/ (greet)"))
+        #expect(script.prompts[2].contains("commands saved in commands/ (greet)"))
         #expect(script.toolNames[0].contains(iosToolName))
+        // The prompt lists the tools and skills and says when it is, and leaves the guides to the skills.
+        #expect(script.prompts[0].contains("# Tools\n\n- read: read a file"))
+        #expect(script.prompts[0].contains("- commands: Save a program for the shell tool"))
+        #expect(script.prompts[0].contains("# Now\n\nIt is "))
+        #expect(!script.prompts[0].contains("// command:"))
     }
 
     @Test func runsScriptsWithoutAskingByDefault() async throws {
@@ -316,7 +351,8 @@ fileprivate final class TurnScript: @unchecked Sendable {
         session.send("hi")
         try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Done" } }
         #expect(!(script.toolNames.first ?? []).contains(iosToolName))
-        #expect(!(script.prompts.first ?? "").contains("tools/ holds scripts"))
+        #expect(!(script.prompts.first ?? "").contains("- commands:"))
+        #expect(!(script.prompts.first ?? "").contains("- \(iosToolName):"))
     }
 }
 

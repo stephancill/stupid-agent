@@ -412,14 +412,14 @@ host.ui = (id, name) => {
       if (!ok) throw new Error("Couldn't save the view's data");
     },
 
-    async tool(toolName, args) {
-      if (!/^[a-z][a-z0-9_]{0,63}$/.test(toolName)) throw new Error(toolName + " isn't a saved tool's name");
-      const source = NSString.stringWithContentsOfFileEncodingError(host.workspace + "/tools/" + toolName + ".js", 4, null);
-      if (!source) throw new Error("There's no saved tool tools/" + toolName + ".js");
+    async command(commandName, argv) {
+      if (!/^[a-z][a-z0-9_-]{0,63}$/.test(commandName)) throw new Error(commandName + " isn't a saved command's name");
+      const source = NSString.stringWithContentsOfFileEncodingError(host.workspace + "/commands/" + commandName + ".js", 4, null);
+      if (!source) throw new Error("There's no saved command commands/" + commandName + ".js");
       const text = String(source);
       const body = text.slice(text.indexOf("\n") + 1);
       const AsyncFunction = (async function () {}).constructor;
-      return await new AsyncFunction("args", body)(args ?? {});
+      return await new AsyncFunction("argv", body)((argv ?? []).map(String));
     },
   };
   return ui;

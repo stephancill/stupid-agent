@@ -254,7 +254,7 @@ final class AppModel {
     /// A listed model with what it supports: from the list where it says, else from models.dev. The catalog is only
     /// fetched when the list doesn't say.
     func choice(for listed: ListedModel, on account: ModelAccount) async throws -> ModelChoice {
-        guard listed.reasoning == nil || listed.acceptsImages == nil else { return listed.choice(on: account, catalog: nil) }
+        guard listed.reasoning == nil || listed.acceptsImages == nil || listed.contextWindow == nil else { return listed.choice(on: account, catalog: nil) }
         let catalog = try await modelCatalog()
         let entry = catalog.entry(provider: ModelCatalog.provider(for: account, settings: settings), modelId: listed.id)
         return listed.choice(on: account, catalog: entry)
@@ -422,6 +422,8 @@ final class AppModel {
             conversation: conversation, settings: settings, workspace: workspace, store: store,
             containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewHost, browser: webBrowser,
             remoteShell: CitadelRemoteShell(),
+            // Reminders, the calendar and alarms, as the Action Button's assistant has them.
+            deviceActions: DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) }),
             // The account and the on-device setting are read per request, so a session follows Settings and the
             // connection as they change.
             streamFunction: OnDevice.streamFunction(

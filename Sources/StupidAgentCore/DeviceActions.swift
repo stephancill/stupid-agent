@@ -106,7 +106,7 @@ public final class DeviceActions: AssistantActions {
     private func requireAccess(to type: EKEntityType) throws {
         guard EKEventStore.authorizationStatus(for: type) == .fullAccess else {
             let name = type == .reminder ? "Reminders" : "Calendars"
-            throw AssistantError("No access to \(name). Ask the user to allow it in stupid agent → Settings → Keyboard.")
+            throw AssistantError("No access to \(name). Ask the user to allow it in stupid agent → Settings → Permissions.")
         }
     }
 

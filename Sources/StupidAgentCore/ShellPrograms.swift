@@ -31,7 +31,7 @@ public protocol RemoteShell: Sendable {
     func upload(_ local: URL, to remotePath: String, on destination: SSHDestination, notes: @escaping @Sendable (String) -> Void) async throws -> String
 }
 
-/// The programs the shell has built in: curl and wget download into the workspace, ssh and scp reach the user's
+/// The programs the shell has built in: curl downloads into the workspace, ssh and scp reach the user's
 /// computers, and echo, true and false help join commands.
 struct BuiltinPrograms: Sendable {
     let workspace: Workspace
@@ -42,8 +42,6 @@ struct BuiltinPrograms: Sendable {
         var programs = [
             ShellProgram(name: "curl", usage: "curl [-fsSL] [-o file | -O] [-X method] [-H header] [-d data | --json data] URL",
                          summary: "download a URL into the workspace or print it") { try await curl($0) },
-            ShellProgram(name: "wget", usage: "wget [-q] [-O file] [-P dir] URL",
-                         summary: "download a URL into the workspace") { try await wget($0.arguments) },
         ]
         if remote != nil {
             programs += [
@@ -76,7 +74,7 @@ struct BuiltinPrograms: Sendable {
         }
     }
 
-    // MARK: curl and wget
+    // MARK: curl
 
     struct CurlOptions {
         var url: String?
@@ -209,7 +207,7 @@ struct BuiltinPrograms: Sendable {
     }
 
     static func url(from raw: String, program: String) throws -> URL {
-        // curl and wget read a bare host as a URL; https is the safe guess on iOS, which blocks plain http.
+        // curl reads a bare host as a URL; https is the safe guess on iOS, which blocks plain http.
         let text = raw.contains("://") ? raw : "https://" + raw
         guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil else {
             throw ShellError("\(program): \(raw) isn't an http or https URL.")
@@ -217,7 +215,7 @@ struct BuiltinPrograms: Sendable {
         return url
     }
 
-    /// A file name for a URL, the way `curl -O` and wget pick one.
+    /// A file name for a URL, the way `curl -O` picks one.
     static func remoteName(for url: URL, fallback: String?) -> String? {
         let name = url.lastPathComponent
         if !name.isEmpty, name != "/" { return name.removingPercentEncoding ?? name }
@@ -305,80 +303,6 @@ struct BuiltinPrograms: Sendable {
 
     static func byteCount(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-
-    func wget(_ arguments: [String]) async throws -> ShellOutput {
-        var output: String?
-        var directory: String?
-        var quiet = false
-        var headers: [(String, String)] = []
-        var urls: [String] = []
-        var index = 0
-        while index < arguments.count {
-            let argument = arguments[index]
-            index += 1
-            func value() throws -> String {
-                guard index < arguments.count else { throw ShellError("wget: \(argument) needs a value.") }
-                defer { index += 1 }
-                return arguments[index]
-            }
-            switch argument {
-            case "-O": output = try value()
-            case _ where argument.hasPrefix("--output-document="): output = String(argument.dropFirst("--output-document=".count))
-            case "-P": directory = try value()
-            case _ where argument.hasPrefix("--directory-prefix="): directory = String(argument.dropFirst("--directory-prefix=".count))
-            case "-q", "--quiet", "-nv", "--no-verbose", "-c", "--continue", "--content-disposition", "-nc", "--no-clobber", "--show-progress":
-                if argument == "-q" || argument == "--quiet" { quiet = true }
-            case "--header":
-                let header = try value()
-                guard let colon = header.firstIndex(of: ":") else { throw ShellError("wget: header \"\(header)\" needs a colon.") }
-                headers.append((header[..<colon].trimmingCharacters(in: .whitespaces), header[header.index(after: colon)...].trimmingCharacters(in: .whitespaces)))
-            case "-U", "--user-agent": headers.append(("User-Agent", try value()))
-            case _ where argument.hasPrefix("-"):
-                throw ShellError("wget: \(argument) isn't supported here. Supported: -O, -P, -q, --header, -U. curl has more options.")
-            default: urls.append(argument)
-            }
-        }
-        guard urls.count == 1, let raw = urls.first else { throw ShellError("wget: give one URL.") }
-        let url = try Self.url(from: raw, program: "wget")
-        var request = URLRequest(url: url)
-        for (name, value) in headers { request.addValue(value, forHTTPHeaderField: name) }
-        if request.value(forHTTPHeaderField: "User-Agent") == nil { request.setValue("Wget/1.24.5", forHTTPHeaderField: "User-Agent") }
-
-        let (temporary, response): (URL, URLResponse)
-        do {
-            (temporary, response) = try await session.download(for: request)
-        } catch {
-            if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
-            return .failure("wget: \(error.localizedDescription)", exitCode: 4)
-        }
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        guard let http = response as? HTTPURLResponse else { return .failure("wget: not an HTTP response", exitCode: 1) }
-        guard http.statusCode < 400 else {
-            return .failure("wget: ERROR \(http.statusCode): \(HTTPURLResponse.localizedString(forStatusCode: http.statusCode))", exitCode: 8)
-        }
-        if output == "-" {
-            return ShellOutput(stdout: (try? Data(contentsOf: temporary)) ?? Data())
-        }
-        let path: String
-        if let output {
-            path = output
-        } else {
-            let name = Self.remoteName(for: http.url ?? url, fallback: "index.html") ?? "index.html"
-            let base = directory.map { $0.hasSuffix("/") ? $0 + name : $0 + "/" + name } ?? name
-            // wget keeps an existing file and adds .1, .2, … to the new one.
-            var candidate = base
-            var number = 1
-            while FileManager.default.fileExists(atPath: try workspace.resolve(candidate).path) {
-                candidate = "\(base).\(number)"
-                number += 1
-            }
-            path = candidate
-        }
-        let destination = try writableURL(path)
-        try place(temporary, at: destination)
-        let size = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? Int64) ?? 0
-        return quiet ? ShellOutput() : ShellOutput(stderr: "Saved \(Self.byteCount(size)) to \(workspace.relativePath(destination))\n")
     }
 
     // MARK: ssh and scp

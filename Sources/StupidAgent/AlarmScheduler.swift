@@ -55,7 +55,7 @@ final class AlarmScheduler {
     func runNow(_ request: AlarmHandoff.Request) async throws -> String {
         guard #available(iOS 26.0, *) else { throw AssistantError("Alarms need iOS 26 or later.") }
         guard AlarmManager.shared.authorizationState == .authorized else {
-            throw AssistantError("Alarms aren't allowed. Ask the user to allow them in stupid agent → Settings → Keyboard.")
+            throw AssistantError("Alarms aren't allowed. Ask the user to allow them in stupid agent → Settings → Permissions.")
         }
         let handoff = try AlarmHandoff.shared()
         if case let .set(_, date, _) = request, date <= Date() {

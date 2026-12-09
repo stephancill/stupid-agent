@@ -83,12 +83,15 @@ public struct ModelChoice: Codable, Hashable, Sendable {
     public var modelId: String
     public var reasoning: Bool
     public var acceptsImages: Bool
+    /// Tokens the model takes in one request, where the model list or the catalog says; compaction works from it.
+    public var contextWindow: Int?
 
-    public init(account: ModelAccount, modelId: String, reasoning: Bool, acceptsImages: Bool) {
+    public init(account: ModelAccount, modelId: String, reasoning: Bool, acceptsImages: Bool, contextWindow: Int? = nil) {
         self.account = account
         self.modelId = modelId
         self.reasoning = reasoning
         self.acceptsImages = acceptsImages
+        self.contextWindow = contextWindow
     }
 
     /// The same model, whatever was detected about it. The on-device model is the same whichever account was in use
@@ -197,7 +200,10 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     public var thinkingLevel: ThinkingLevel
     /// Whether the model takes images, so images the agent reads are attached. Detected when the model is chosen.
     public var acceptsImages: Bool
-    /// Whether the agent asks before it creates or changes a file.
+    /// Tokens the model takes in one request, detected when the model is chosen; nil when nobody says.
+    public var contextWindow: Int?
+    /// Whether the agent asks before it creates or changes an ordinary workspace file. Off by default: the workspace
+    /// is a sandboxed folder, and the files that steer the agent or run code always ask.
     public var confirmFileChanges: Bool
     /// Whether the agent asks before each run of code on the device (the `ios` tool). Off: runs go ahead.
     public var confirmScriptRuns: Bool
@@ -226,7 +232,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         reasoning: Bool = false,
         thinkingLevel: ThinkingLevel = .medium,
         acceptsImages: Bool = false,
-        confirmFileChanges: Bool = true,
+        contextWindow: Int? = nil,
+        confirmFileChanges: Bool = false,
         confirmScriptRuns: Bool = false,
         confirmCommands: Bool = true,
         saveMemories: Bool = true,
@@ -242,6 +249,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         self.reasoning = reasoning
         self.thinkingLevel = thinkingLevel
         self.acceptsImages = acceptsImages
+        self.contextWindow = contextWindow
         self.confirmFileChanges = confirmFileChanges
         self.confirmScriptRuns = confirmScriptRuns
         self.confirmCommands = confirmCommands
@@ -254,7 +262,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, confirmFileChanges, confirmScriptRuns, confirmCommands, saveMemories, allowOtherApps, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse
+        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, contextWindow, confirmFileChanges, confirmScriptRuns, confirmCommands, saveMemories, allowOtherApps, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse
         // Before accounts were a list: one server, and recent model ids per account.
         case preset, baseURL, recentModelIds, otherAccountModels
     }
@@ -325,7 +333,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
             reasoning: reasoning,
             thinkingLevel: try container.decodeIfPresent(ThinkingLevel.self, forKey: .thinkingLevel) ?? .medium,
             acceptsImages: acceptsImages,
-            confirmFileChanges: try container.decodeIfPresent(Bool.self, forKey: .confirmFileChanges) ?? true,
+            contextWindow: try container.decodeIfPresent(Int.self, forKey: .contextWindow),
+            confirmFileChanges: try container.decodeIfPresent(Bool.self, forKey: .confirmFileChanges) ?? false,
             confirmScriptRuns: try container.decodeIfPresent(Bool.self, forKey: .confirmScriptRuns) ?? false,
             confirmCommands: try container.decodeIfPresent(Bool.self, forKey: .confirmCommands) ?? true,
             saveMemories: try container.decodeIfPresent(Bool.self, forKey: .saveMemories) ?? true,
@@ -345,6 +354,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         try container.encode(reasoning, forKey: .reasoning)
         try container.encode(thinkingLevel, forKey: .thinkingLevel)
         try container.encode(acceptsImages, forKey: .acceptsImages)
+        try container.encodeIfPresent(contextWindow, forKey: .contextWindow)
         try container.encode(confirmFileChanges, forKey: .confirmFileChanges)
         try container.encode(confirmScriptRuns, forKey: .confirmScriptRuns)
         try container.encode(confirmCommands, forKey: .confirmCommands)
@@ -384,6 +394,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
             modelId = ""
             reasoning = false
             acceptsImages = false
+            contextWindow = nil
             assistantModelId = ""
         }
     }
@@ -419,7 +430,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
             provider: providerId,
             baseURL: resolvedBaseURL,
             reasoning: reasoning,
-            input: input
+            input: input,
+            contextWindow: effectiveContextWindow
         )
     }
 
@@ -427,7 +439,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
 
     /// The chosen model with what it supports.
     public var currentChoice: ModelChoice {
-        ModelChoice(account: account, modelId: modelId, reasoning: reasoning, acceptsImages: acceptsImages)
+        ModelChoice(account: account, modelId: modelId, reasoning: reasoning, acceptsImages: acceptsImages, contextWindow: contextWindow)
     }
 
     /// Switches to a model and puts it first among the recent ones.
@@ -445,6 +457,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         modelId = id
         reasoning = choice.reasoning
         acceptsImages = choice.acceptsImages
+        contextWindow = choice.contextWindow
         rememberModel()
     }
 
@@ -465,6 +478,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         if currentChoice.isSameModel(as: choice) {
             reasoning = choice.reasoning
             acceptsImages = choice.acceptsImages
+            contextWindow = choice.contextWindow
         }
         recentModels = recentModels.map { $0.isSameModel(as: choice) ? choice : $0 }
     }
@@ -505,6 +519,14 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     public func routesToOnDevice(isOnline: Bool, isDownloaded: Bool) -> Bool {
         usesOnDeviceModel || onDeviceModelUse.usesOnDevice(isOnline: isOnline, isDownloaded: isDownloaded)
     }
+
+    /// Tokens a request to the chosen model can hold: the on-device model's own window, else what was detected, else
+    /// swift pi's default. A wrong guess is corrected by the provider's overflow error, which compacts and retries.
+    public var effectiveContextWindow: Int {
+        usesOnDeviceModel ? OnDeviceModel.current.contextWindow : contextWindow ?? Self.unknownContextWindow
+    }
+
+    public static let unknownContextWindow = 128_000
 
     /// The keyboard assistant's model id: the one set for it, else the preset's fast model, else the chat model.
     public var resolvedAssistantModelId: String {

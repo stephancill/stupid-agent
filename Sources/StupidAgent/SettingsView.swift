@@ -37,7 +37,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Workspace")
                 } footer: {
-                    Text("The agent works in this app's folder, which you can open in the Files app under On My iPhone → stupid agent. Code it runs on your iPhone can use anything the app can, including data you've allowed it to access.")
+                    Text("The agent works in this app's folder, which you can open in the Files app under On My iPhone → stupid agent. Code it runs on your iPhone can use anything the app can, including data you've allowed it to access. It always asks before changing its instructions, skills, commands and views, and, once a request has read the web or another computer, before saving a memory or running code.")
                     if model.settings.allowOtherApps {
                         Text("The agent can also read and write files in other apps' containers. Requires iOS 26 or later on a real device.")
                     }

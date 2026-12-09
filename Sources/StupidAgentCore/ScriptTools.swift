@@ -75,88 +75,18 @@ public func iosTool(runtime: any ScriptRuntime) -> AgentTool {
     }
 }
 
-/// A script saved in `tools/<name>.js`, run as a tool of its own without asking: its code was approved when it was
-/// saved, because changes under `tools/` always ask.
-///
-/// The file's first line declares the tool: `// tool: {"description": "...", "parameters": {JSON schema}}`. The rest
-/// is the body of an async function that reads its arguments from `args`.
-public struct SavedScript: Sendable, Equatable {
-    public var name: String
-    public var description: String
-    public var parameters: JSONValue
-    public var body: String
-
-    public static let headerPrefix = "// tool:"
-
-    /// Parses a saved script, or explains why it isn't one.
-    public static func parse(name: String, source: String) throws -> SavedScript {
-        guard name.range(of: "^[a-z][a-z0-9_]{0,63}$", options: .regularExpression) != nil else {
-            throw WorkspaceError("tools/\(name).js: tool names are lowercase letters, digits and underscores, starting with a letter")
-        }
-        let lines = source.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-        guard let first = lines.first, first.hasPrefix(headerPrefix) else {
-            throw WorkspaceError("tools/\(name).js: the first line must be \(headerPrefix) {\"description\": ..., \"parameters\": {...}}")
-        }
-        let header = first.dropFirst(headerPrefix.count)
-        guard
-            let object = try? JSONSerialization.jsonObject(with: Data(header.utf8)) as? [String: Any],
-            let description = object["description"] as? String, !description.isEmpty
-        else {
-            throw WorkspaceError("tools/\(name).js: the \(headerPrefix) line isn't JSON with a description")
-        }
-        let schema = object["parameters"] ?? ["type": "object", "properties": [String: Any]()]
-        guard
-            let schemaData = try? JSONSerialization.data(withJSONObject: schema),
-            let parameters = try? JSONDecoder().decode(JSONValue.self, from: schemaData),
-            case .object = parameters
-        else {
-            throw WorkspaceError("tools/\(name).js: parameters must be a JSON schema object")
-        }
-        return SavedScript(
-            name: name, description: description, parameters: parameters,
-            body: lines.count > 1 ? String(lines[1]) : "")
-    }
-
-    /// The source a run executes: the arguments as `args`, then the body.
-    public func source(arguments: JSONObject) throws -> String {
-        let data = try JSONEncoder().encode(arguments)
-        return "const args = \(String(decoding: data, as: UTF8.self));\n\(body)"
-    }
-}
-
-/// The tools saved in the workspace's `tools/` folder, sorted by name. A script that doesn't parse, or whose name is
-/// taken by another tool, is reported in `problems` rather than dropped silently, so the agent can fix it.
-public func savedScriptTools(
-    workspace: Workspace, runtime: any ScriptRuntime, reservedNames: Set<String>
-) -> (tools: [AgentTool], problems: [String]) {
+/// Scripts left in `tools/` from when saved scripts were tools of their own. They no longer load: each is reported so
+/// the agent can move it to `commands/` rather than the tool vanishing without a word.
+func legacySavedToolProblems(workspace: Workspace) -> [String] {
     guard
-        let directory = try? workspace.resolve(AgentFiles.toolsDirectory),
+        let directory = try? workspace.resolve(AgentFiles.legacyToolsDirectory),
         let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path)
-    else { return ([], []) }
-    var tools: [AgentTool] = []
-    var problems: [String] = []
-    for file in names.sorted() where file.hasSuffix(".js") {
-        let name = String(file.dropLast(3))
-        do {
-            guard !reservedNames.contains(name) else {
-                throw WorkspaceError("tools/\(file): \(name) is a built-in tool's name; rename the file")
-            }
-            let source = try String(contentsOf: directory.appendingPathComponent(file), encoding: .utf8)
-            let script = try SavedScript.parse(name: name, source: source)
-            tools.append(AgentTool(
-                name: script.name,
-                label: script.name,
-                description: "\(script.description) (Saved script tools/\(file).)",
-                parameters: script.parameters
-            ) { _, arguments, _ in
-                let run = try await runtime.run(source: try script.source(arguments: arguments), timeout: .seconds(60))
-                return scriptToolResult(run)
-            })
-        } catch {
-            problems.append(error.localizedDescription)
-        }
+    else { return [] }
+    return names.sorted().filter { $0.hasSuffix(".js") }.map { file in
+        "\(AgentFiles.legacyToolsDirectory)/\(file): saved tools are now saved commands, so this no longer loads. "
+            + "Load the commands skill, save it as \(AgentFiles.commandsDirectory)/\(file) (it reads argv, an array of strings, instead of args), "
+            + "then remove the old file with the ios tool."
     }
-    return (tools, problems)
 }
 
 /// A run as the model sees it: log lines, then the result or the error.

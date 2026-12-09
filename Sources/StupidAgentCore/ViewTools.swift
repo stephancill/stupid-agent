@@ -276,13 +276,19 @@ func viewToolResult(_ result: ViewResult) -> AgentToolResult {
     return AgentToolResult(content: content)
 }
 
-/// The tool's description: how to write a view, the `ui` helpers and an example.
+/// The tool's description. How to write a view is the `views` skill, loaded when one is built.
 let showViewDescription = """
-    Show a native view to the user: an interactive screen built with UIKit that the user keeps and can open again. \
-    Write the script to views/<name>.js first (lowercase, digits, underscores; saving asks the user), then call this \
-    with its name. After you change the file, call this again to show the new version. If the script fails, the error \
-    comes back: fix the file and show it again. Once it shows, try it with use_view: tap what you built and check \
-    the result, and fix what doesn't work before you tell the user it's done.
+    Show a native view to the user: an interactive screen saved in views/<name>.js that the user keeps and can open \
+    again. Load the views skill before you write or change a view. After you change the file, call this again to \
+    show the new version. If the script fails, the error comes back: fix the file and show it again. Once it shows, \
+    try it with use_view and fix what doesn't work before you tell the user it's done.
+    """
+
+/// The `views` skill: how to write a view, the `ui` helpers and an example.
+let viewsSkillBody = """
+    A view is views/<name>.js (lowercase, digits, underscores; saving asks the user). Write the file, show it with \
+    show_view, then try it with use_view: tap what you built, check the result, and fix what doesn't work before you \
+    tell the user it's done. Views keep their own data, so update one rather than making another.
 
     The script runs like the ios tool's code (NativeScript, the whole iOS SDK, host.log, host.workspace) as the body \
     of an async function, and returns the view: return ui.screen(title, children). The first line may be \
@@ -304,7 +310,7 @@ let showViewDescription = """
     - ui.timer(seconds, fn, {repeats = true}) → {stop()}: stops when the view closes; ui.onClose(fn)
     - ui.alert(title, message); await ui.confirm(title, message, actionTitle) → true or false
     - await ui.load(fallback) and await ui.save(value): JSON the view keeps between openings
-    - await ui.tool(name, args): run a tool saved in tools/ and get its result
+    - await ui.command(name, argv): run a command saved in commands/ (argv is an array of strings) and get what it returned
     - ui.color(name): label, secondary, tertiary, tint, red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray, or #RRGGBB
     - ui.keep(object): keep a native object (a delegate, a manager) alive until the view closes
     - ui.vc: the view controller, once ui.screen made it

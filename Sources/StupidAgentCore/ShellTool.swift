@@ -83,6 +83,9 @@ public struct ShellHost: Sendable {
         self.session = session
     }
 
+    /// The programs every shell has, whatever was saved in `commands/`.
+    static let builtInNames: Set<String> = ["curl", "ssh", "scp", "echo", "true", "false", "help"]
+
     /// The programs by name, with `help` listing them. `problems` says which saved commands couldn't be loaded.
     public func programs() -> (programs: [ShellProgram], problems: [String]) {
         var programs = BuiltinPrograms(workspace: workspace, remote: remote, session: session).programs
@@ -189,13 +192,13 @@ private final class Outcome<T: Sendable>: @unchecked Sendable {
     }
 }
 
-/// A workspace file the shell may write: AGENTS.md, tools/, commands/, views/ and memory/ go through write and edit,
+/// A workspace file the shell may write: AGENTS.md, skills/, commands/, views/ and memory/ go through write and edit,
 /// which ask or label the change as they should.
 func shellWritableURL(_ path: String, in workspace: Workspace) throws -> URL {
     let url = try workspace.resolve(path)
     let relative = workspace.relativePath(url)
     guard WritePolicy(path: relative) == .setting else {
-        throw ShellError("The shell can't write \(relative): change AGENTS.md, tools/, commands/, views/ and memory/ with write or edit.")
+        throw ShellError("The shell can't write \(relative): change AGENTS.md, skills/, commands/, views/ and memory/ with write or edit.")
     }
     var isDirectory: ObjCBool = false
     if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {

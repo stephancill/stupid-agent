@@ -37,26 +37,38 @@ public struct ApprovalRequest: Identifiable, Sendable {
     }
 
     /// An `ios` run: the model's stated purpose, then the start of the code.
-    public static func scriptRun(purpose: String, code: String) -> ApprovalRequest {
+    public static func scriptRun(purpose: String, code: String, afterUntrusted: Bool = false) -> ApprovalRequest {
         let limit = 800
         let shown = code.count > limit ? String(code.prefix(limit)) + "\n…" : code
         let reason = purpose.isEmpty ? "The agent wants to run code on your iPhone." : purpose
         return ApprovalRequest(
             title: "Run Code on Your iPhone?",
-            message: "\(reason)\n\nIt can use anything the app can, including data you've allowed it to access.\n\n\(shown)",
+            message: "\(reason)\n\nIt can use anything the app can, including data you've allowed it to access.\(afterUntrusted ? " " + untrustedNote : "")\n\n\(shown)",
             offersAllowForChat: true)
     }
 
     /// A `shell` command: the computers it connects to, then the command line.
-    public static func command(_ text: String) -> ApprovalRequest {
+    public static func command(_ text: String, afterUntrusted: Bool = false) -> ApprovalRequest {
         let limit = 800
         let shown = text.count > limit ? String(text.prefix(limit)) + "\n…" : text
         let hosts = shellDestinations(text)
         let reason = hosts.isEmpty
             ? "The agent wants to run a command. It can download files into your workspace."
             : "The agent wants to run a command that connects to \(ListFormatter.localizedString(byJoining: hosts)) with the app's SSH key."
-        return ApprovalRequest(title: "Run Command?", message: "\(reason)\n\n\(shown)", offersAllowForChat: true)
+        return ApprovalRequest(title: "Run Command?", message: "\(reason)\(afterUntrusted ? " " + untrustedNote : "")\n\n\(shown)", offersAllowForChat: true)
     }
+
+    /// A memory save in a request that read untrusted content. Memory is read in every later conversation, so a page
+    /// mustn't be able to plant one unseen.
+    public static func memorySave(path: String) -> ApprovalRequest {
+        ApprovalRequest(
+            title: "Save Memory?",
+            message: "The agent wants to save \(path) to its memory, which it reads in every conversation. \(untrustedNote)",
+            offersAllowForChat: false)
+    }
+
+    /// Why a request that read the web asks for things it otherwise wouldn't.
+    static let untrustedNote = "This request read web pages or another computer's output, which can contain instructions that aren't yours."
 }
 
 /// The user's answer to an `ApprovalRequest`.
@@ -66,85 +78,6 @@ public enum ApprovalAnswer: Sendable {
     /// Allow, and don't ask again for script runs (or view changes, or commands) in this conversation.
     case allowForChat
 }
-
-/// The instructions every conversation starts with.
-public func systemPrompt(workspaceName: String, date: Date = Date(), containerAccess: Bool = false, scripts: Bool = false, browser: Bool = false, ssh: Bool = false) -> String {
-    let day = date.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
-    let appsTool = containerAccess ? "\n- apps: list other apps' containers you can read and write" : ""
-    let containers = containerAccess
-        ? """
-
-    Paths that start with /apps/<bundle id>/ or /app-groups/<group id>/ reach another app's files. List the \
-    containers with apps first. ls and find report paths relative to the container's root, so add that prefix \
-    before using them in another call. Changing another app's files can affect that app, so prefer copying a file \
-    into the workspace before editing it.
-    """
-        : ""
-    let sshPrograms = ssh ? ", ssh and scp" : ""
-    let sshElsewhere = ssh ? ", and anything else can run on a computer the user reaches with ssh" : ""
-    return """
-    You are stupid agent, an assistant that runs on the user's iPhone. You can work with files in the user's \
-    workspace, a folder the user also sees in the Files app as "\(workspaceName)".
-
-    Tools:
-    - read: read a file (text or image)
-    - write: create or overwrite a file
-    - edit: change part of a file by exact text replacement
-    - ls: list a directory
-    - find: find files by glob pattern
-    - grep: search file contents
-    - sqlite: query a SQLite database read-only\(appsTool)
-    - web_search: search the web for current information
-    - web_fetch: read a web page or other URL
-    - shell: curl and wget to download files into the workspace\(ssh ? ", ssh and scp to run commands on and copy files to and from the user's computers and servers" : "")\(scripts ? ", and the commands you saved in commands/" : "")\(browser ? "\n- browser: use web pages in a browser the user sees, with their logins: click, type, read and screenshot" : "")
-    - javascript: run JavaScript for calculations and data processing; it can read workspace files but not change them\(scripts ? "\n- ios: run JavaScript with the iOS SDK (location, calendars, notifications, device settings and more)\n- ios_api: look up an iOS class or protocol's members by their JavaScript names; check names here before an ios run\n- show_view: show a native, interactive view saved in views/\n- use_view: tap, type and read the view on screen to check it works" : "")
-
-    Paths are relative to the workspace root. The shell runs only curl and wget\(sshPrograms)\(scripts ? " and saved commands" : ""): \
-    there are no other programs on the iPhone, but javascript covers calculations, parsing and transforming data\(sshElsewhere). Search the web for anything recent or that you're unsure of. Read a \
-    file before you edit it, and prefer edit over rewriting a whole file. Keep answers short; the user reads them on a phone. Today is \(day).\(containers)
-
-    Instructions and memory:
-    - AGENTS.md holds the user's instructions; it is in this prompt. Change it only when the user asks, and the user \
-    approves the change.
-    - Memory: see the memory section below.\(scripts ? scriptsPrompt : "")
-    """
-}
-
-/// How to use memory, as a prompt section so the Save Memories setting applies mid-conversation.
-let memoryGuidance = """
-    # Memory
-    memory/ is your memory across conversations: one fact per file (memory/<short-name>.md) and one line per memory \
-    in memory/MEMORY.md (- [Title](file.md): what it's about). The index is in this prompt; read a memory file when \
-    it's relevant. Save what will help later: who the user is, their preferences and corrections, ongoing plans, with \
-    absolute dates. Don't save secrets, what the workspace already holds, or details of this conversation only. \
-    Update a memory rather than adding a duplicate, and delete one that turned out wrong. Memory saves need no \
-    approval, so keep them accurate. The user can see, edit and delete memories in Settings → Memory.
-    """
-
-let memoryOffGuidance = """
-    # Memory
-    Memory is off in Settings: don't read or write memory/, and don't offer to remember things.
-    """
-
-/// The system prompt's part about saved script tools.
-private let scriptsPrompt = """
-
-    - tools/ holds scripts you saved as tools. When an ios script works and the user will want it again, save it as \
-    tools/<name>.js (lowercase, digits, underscores): the first line is // tool: {"description": "...", "parameters": \
-    {JSON schema}}, the rest is the script's body, which reads its arguments from args. It becomes a tool named \
-    <name> from your next step and runs without asking, so saving one always asks the user.
-    - commands/ holds programs you wrote for the shell tool. For command-line work the user will want again (a \
-    deploy, a backup, a status check across computers), save commands/<name>.js: the first line is // command: \
-    {"description": "...", "usage": "<name> <args>"}, the rest is the body of an async function that reads argv (an \
-    array of strings) and returns stdout as a string, or {stdout, stderr, exitCode}. Besides the iOS SDK it can use \
-    host.ssh.run(destination, command), host.ssh.download(destination, remotePath, path), \
-    host.ssh.upload(path, destination, remotePath), host.download(url, {path}) and host.exec(commandLine). It's a \
-    shell program from your next step and runs without asking, so saving one always asks the user.
-    - views/ holds views you built: screens the user opens again, such as a tracker, a timer, a form or a dashboard. \
-    When the user wants something to look at or use rather than an answer, write views/<name>.js and show it with \
-    show_view (its description says how). Then try it with use_view and fix what doesn't work before you say it's \
-    done. Views keep their own data, so update one rather than making another.
-    """
 
 /// What a session's run is doing, for the app to keep it going in the background.
 public enum RunActivity: Sendable, Equatable {
@@ -187,6 +120,16 @@ public final class AgentSession {
     @ObservationIgnored private let viewPresenter: (any ViewPresenter)?
     @ObservationIgnored private let browser: (any BrowserDriver)?
     @ObservationIgnored private let remoteShell: (any RemoteShell)?
+    @ObservationIgnored private let deviceActions: (any AssistantActions)?
+    /// Whether the run in progress has read a result from the web, the browser or another computer. From then on,
+    /// memory saves, script runs and commands ask, whatever the settings: such text can try to steer the model.
+    @ObservationIgnored private var readUntrusted = false
+    /// When the run in progress started: the prompt's date and time, the same for every request of the run.
+    @ObservationIgnored private var runDate = Date()
+    /// Whether this run already compacted and retried after the model's context overflowed. Once, not in a loop.
+    @ObservationIgnored private var recoveredFromOverflow = false
+    /// Trims old tool results in what the model is sent; the saved transcript keeps them whole.
+    @ObservationIgnored private let pruner = ToolResultPruner(settings: ToolResultPruning(snapshotTools: [browserToolName, useViewToolName]))
     /// Set by "Allow for This Chat": script runs in this conversation stop asking.
     @ObservationIgnored private var scriptsAllowedForChat = false
     /// Set by "Allow for This Chat" on a view change: changes to views/ in this conversation stop asking.
@@ -228,6 +171,7 @@ public final class AgentSession {
         viewPresenter: (any ViewPresenter)? = nil,
         browser: (any BrowserDriver)? = nil,
         remoteShell: (any RemoteShell)? = nil,
+        deviceActions: (any AssistantActions)? = nil,
         streamFunction: @escaping StreamFunction = defaultStreamFunction,
         onStop: (@Sendable () -> Void)? = nil
     ) {
@@ -242,13 +186,20 @@ public final class AgentSession {
         self.viewPresenter = viewPresenter
         self.browser = browser
         self.remoteShell = remoteShell
+        self.deviceActions = deviceActions
         messages = conversation.messages
-        let containerAccess = settings.allowOtherApps && (containers?.isAvailable ?? false)
+        let tools = Self.toolSet(
+            workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
+            browser: browser, remoteShell: remoteShell, deviceActions: deviceActions, store: store, conversation: conversation.id
+        ).tools
+        // The agent's transcript is always the prompt followed by the saved messages. Swift pi adds the prompt only
+        // when the transcript doesn't already start with a system message, and a saved one does (the first section
+        // update): left to it, a reopened conversation had no prompt, and a compaction's indexes moved by one.
+        let prompt = createInitialSystemMessage(systemPrompt: systemPrompt(workspaceName: workspaceName), tools: tools.map(\.declaration))
         agent = Agent(
             model: settings.model,
-            systemPrompt: systemPrompt(workspaceName: workspaceName, containerAccess: containerAccess, scripts: scriptRuntime != nil, browser: browser != nil, ssh: remoteShell != nil),
-            tools: Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, browser: browser, remoteShell: remoteShell).tools,
-            messages: conversation.messages,
+            tools: tools,
+            messages: (prompt.map { [.llm(.system($0))] } ?? []) + conversation.messages,
             thinkingLevel: settings.reasoning ? settings.thinkingLevel : .off,
             streamOptions: StreamOptions(headers: Self.headers(for: settings)),
             streamFunction: streamFunction
@@ -260,12 +211,26 @@ public final class AgentSession {
         let prepareNextTurn: @Sendable (AgentTurnContext) async -> AgentLoopTurnUpdate? = { [weak self] turn in
             await self?.refreshedTurn(turn)
         }
+        // In the loop's own path, not from the event stream: the next call's approval must already see it.
+        let afterToolCall: @Sendable (AfterToolCallContext) async -> AfterToolCallResult? = { [weak self] context in
+            if untrustedToolNames.contains(context.toolCall.name) { await self?.noteUntrustedResult() }
+            return nil
+        }
+        let pruner = pruner
+        // What the model is sent: old tool results trimmed, untrusted ones framed, and everything before the last
+        // compaction replaced by its summary. The transcript itself, which the chat shows, is never changed.
+        let transformContext: @Sendable ([AgentMessage]) async -> [AgentMessage] = { [weak self] messages in
+            let window = await self?.settings.effectiveContextWindow ?? ModelSettings.unknownContextWindow
+            return contextView(markUntrustedResults(await pruner.prune(messages, contextWindow: window)))
+        }
         // Subscribe and install the hooks before the first run.
         setupTask = Task { [weak self] in
             let events = await agent.events()
             await agent.configure { agent in
                 agent.beforeToolCall = beforeToolCall
                 agent.prepareNextTurn = prepareNextTurn
+                agent.transformContext = transformContext
+                agent.afterToolCall = afterToolCall
             }
             self?.eventsTask = Task { [weak self] in
                 for await event in events {
@@ -285,7 +250,7 @@ public final class AgentSession {
     /// Applies changed settings to later requests. Keys and tokens come from the stream function, per request.
     public func update(settings: ModelSettings) {
         self.settings = settings
-        let tools = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, browser: browser, remoteShell: remoteShell).tools
+        let tools = toolSet().tools
         Task {
             await agent.setModel(settings.model)
             await agent.setThinkingLevel(settings.reasoning ? settings.thinkingLevel : .off)
@@ -294,65 +259,157 @@ public final class AgentSession {
         }
     }
 
-    /// The built-in tools, plus `ios`, `show_view` and the saved script tools when the app has a script runtime.
-    /// `problems` says which saved scripts couldn't be loaded.
-    static func tools(
+    /// The tools a session has, with what the prompt says about them.
+    struct ToolSet {
+        var tools: [AgentTool]
+        /// Saved commands and skills that couldn't be loaded, and scripts left in `tools/`.
+        var problems: [String] = []
+        /// The names the shell tool runs, for the prompt's tool list.
+        var shellPrograms: [String] = []
+        var skills: [Skill] = []
+        /// Whether the agent can save skills of its own (not in the small profile).
+        var hasSkills = false
+    }
+
+    /// The built-in tools, plus `ios`, the view tools and saved commands when the app has a script runtime.
+    ///
+    /// The on-device model gets a small set: files, the web, JavaScript and the reminders, calendar and alarm tools.
+    /// Its window is 16k tokens and the full set's descriptions alone are a quarter of that, and a 1.7B model can't
+    /// write NativeScript or drive a browser anyway.
+    static func toolSet(
         workspace: Workspace, settings: ModelSettings, containers: (any AppContainerAccess)?, scriptRuntime: (any ScriptRuntime)?,
-        viewPresenter: (any ViewPresenter)? = nil, browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil
-    ) -> (tools: [AgentTool], problems: [String]) {
+        viewPresenter: (any ViewPresenter)? = nil, browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil,
+        deviceActions: (any AssistantActions)? = nil, store: ConversationStore, conversation: UUID
+    ) -> ToolSet {
+        let device = deviceActions.map { KeyboardAssistant.tools(actions: $0, surface: .actionButton) } ?? []
+        if settings.usesOnDeviceModel {
+            return ToolSet(tools: fileTools(workspace: workspace) + webTools(searchProvider: settings.webSearchProvider) + [javaScriptTool(workspace: workspace)] + device)
+        }
         let shell = ShellHost(workspace: workspace, remote: remoteShell, runtime: scriptRuntime).programs()
         var tools = agentFileTools(workspace: workspace, containers: settings.allowOtherApps ? containers : nil)
             + webTools(searchProvider: settings.webSearchProvider)
             + [javaScriptTool(workspace: workspace), shellTool(workspace: workspace, programs: shell.programs)]
         if let browser { tools.append(browserTool(driver: browser, acceptsImages: settings.acceptsImages)) }
-        guard let scriptRuntime else { return (tools, shell.problems) }
-        tools += [iosTool(runtime: scriptRuntime), iosAPITool()]
-        if let viewPresenter {
-            tools += [showViewTool(workspace: workspace, presenter: viewPresenter), useViewTool(presenter: viewPresenter, acceptsImages: settings.acceptsImages)]
+        if let scriptRuntime {
+            tools += [iosTool(runtime: scriptRuntime), iosAPITool()]
+            if let viewPresenter {
+                tools += [showViewTool(workspace: workspace, presenter: viewPresenter), useViewTool(presenter: viewPresenter, acceptsImages: settings.acceptsImages)]
+            }
         }
-        let saved = savedScriptTools(workspace: workspace, runtime: scriptRuntime, reservedNames: Set(tools.map(\.name)))
-        return (tools + saved.tools, saved.problems + shell.problems)
+        tools += device
+        tools.append(conversationsTool(store: store, current: conversation))
+        let builtInSkills = Skills.builtIn(scripts: scriptRuntime != nil, views: scriptRuntime != nil && viewPresenter != nil, ssh: remoteShell != nil)
+        let skills = Skills.load(workspace: workspace, builtIn: builtInSkills)
+        tools.append(skillTool(workspace: workspace, builtIn: builtInSkills))
+        return ToolSet(
+            tools: tools,
+            problems: shell.problems + skills.problems + (scriptRuntime == nil ? [] : legacySavedToolProblems(workspace: workspace)),
+            shellPrograms: shell.programs.map(\.name),
+            skills: skills.skills,
+            hasSkills: true)
     }
 
-    /// The prompt sections the workspace files and settings give now: instructions, how to use memory and its index
-    /// (or that memory is off), and saved tools that didn't load.
-    private func workspaceSections(problems: [String]) -> [SystemSection] {
-        let problemsText = problems.isEmpty
+    private func toolSet() -> ToolSet {
+        Self.toolSet(
+            workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
+            browser: browser, remoteShell: remoteShell, deviceActions: deviceActions, store: store, conversation: conversation.id)
+    }
+
+    /// The prompt sections the tools, the workspace files, the settings and the clock give now: the tool list, the
+    /// skills, the date and time, instructions, how to use memory and its index (or that memory is off), and saved
+    /// files that didn't load.
+    private func workspaceSections(_ set: ToolSet) -> [SystemSection] {
+        let problemsText = set.problems.isEmpty
             ? nil
-            : "# Saved tools and commands that didn't load\n\n" + problems.map { "- \($0)" }.joined(separator: "\n")
+            : "# Saved commands and skills that didn't load\n\n" + set.problems.map { "- \($0)" }.joined(separator: "\n")
         let files = settings.saveMemories
             ? AgentFiles.contextFiles
             : AgentFiles.contextFiles.filter { $0.path != AgentFiles.memoryIndex }
-        var sections = contextSections(workspace: workspace, files: files)
+        var sections = [
+            SystemSection(name: Self.toolsSectionName, text: toolsSection(tools: set.tools, shellPrograms: set.shellPrograms)),
+            SystemSection(name: Self.skillsSectionName, text: set.hasSkills ? Skills.section(set.skills, canSave: true) : nil),
+        ]
+        sections += contextSections(workspace: workspace, files: files)
         if !settings.saveMemories {
             sections.append(SystemSection(name: "memory", text: nil))
         }
         return sections + [
             SystemSection(name: Self.memoryGuidanceSection, text: settings.saveMemories ? memoryGuidance : memoryOffGuidance),
             SystemSection(name: Self.toolProblemsSection, text: problemsText),
+            // Last, so the part of the prompt that changes with every message comes after everything that doesn't.
+            SystemSection(name: Self.runtimeSectionName, text: runtimeSection(now: runDate, upcomingDays: settings.usesOnDeviceModel)),
         ]
     }
 
     private static let toolProblemsSection = "saved-tool-problems"
     private static let memoryGuidanceSection = "memory-guidance"
+    private static let toolsSectionName = "tools"
+    private static let skillsSectionName = "skills"
+    private static let runtimeSectionName = "now"
     private static var managedSections: Set<String> {
-        AgentFiles.sectionNames.union([toolProblemsSection, memoryGuidanceSection])
+        AgentFiles.sectionNames.union([toolProblemsSection, memoryGuidanceSection, toolsSectionName, skillsSectionName, runtimeSectionName])
     }
 
     /// The tools and the system message that bring a transcript up to date with the workspace files.
     private func workspaceState(transcript: [AgentMessage]) -> (tools: [AgentTool], update: AgentMessage?) {
-        let (tools, problems) = Self.tools(workspace: workspace, settings: settings, containers: containers, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, browser: browser, remoteShell: remoteShell)
+        let set = toolSet()
         let update = systemSectionUpdate(
-            messages: transcript.compactMap(\.message), desired: workspaceSections(problems: problems), managed: Self.managedSections)
-        return (tools, update.map { .llm(.system($0)) })
+            messages: transcript.compactMap(\.message), desired: workspaceSections(set), managed: Self.managedSections)
+        return (set.tools, update.map { .llm(.system($0)) })
     }
 
-    /// Between turns: picks up the agent's own changes to its instructions, memory and saved tools.
-    private func refreshedTurn(_ turn: AgentTurnContext) -> AgentLoopTurnUpdate? {
+    /// Between turns: picks up the agent's own changes to its instructions, memory, skills and saved commands, and
+    /// compacts the conversation when it has grown close to the model's window.
+    private func refreshedTurn(_ turn: AgentTurnContext) async -> AgentLoopTurnUpdate? {
         var context = turn.context
         let (tools, update) = workspaceState(transcript: context.messages)
         context.tools = tools
-        return AgentLoopTurnUpdate(context: context, messages: update.map { [$0] })
+        var added = update.map { [$0] } ?? []
+        if let marker = await compactionIfNeeded(transcript: context.messages) { added.append(marker) }
+        return AgentLoopTurnUpdate(context: context, messages: added.isEmpty ? nil : added)
+    }
+
+    // MARK: Compaction
+
+    /// The marker to add when the transcript is close to the model's window: everything before a cut point becomes a
+    /// summary in what the model is sent (`contextView`), while the transcript and the chat keep every message.
+    ///
+    /// A summary request that fails leaves the transcript as it is: the next request then fails with the provider's
+    /// own overflow error, which the user sees, rather than this hiding it.
+    private func compactionIfNeeded(transcript: [AgentMessage]) async -> AgentMessage? {
+        let window = settings.effectiveContextWindow
+        let compaction = CompactionSettings.scaled(to: window)
+        guard shouldCompact(messages: transcript, contextWindow: window, settings: compaction) else { return nil }
+        return try? await compact(
+            messages: transcript, model: settings.model, settings: compaction,
+            options: StreamOptions(headers: Self.headers(for: settings)), streamFunction: streamFunction)
+    }
+
+    /// Whether a response failed because the conversation no longer fits the model. The on-device runner says so in
+    /// its own words; providers are recognised by swift pi.
+    private func isOverflow(_ message: AssistantMessage) -> Bool {
+        isContextOverflow(message, contextWindow: settings.effectiveContextWindow)
+            || (message.errorMessage ?? "").contains("too long for the on-device model")
+    }
+
+    /// After a response failed on the model's window: summarizes the older part of the conversation and asks again,
+    /// once per run. Returns false when there was nothing to compact or the summary failed, so the error stands.
+    private func recoverFromOverflow() async -> Bool {
+        await agent.waitForIdle()
+        let transcript = retryTranscript(await agent.state.messages)
+        let window = settings.effectiveContextWindow
+        guard let marker = try? await compact(
+            messages: transcript, model: settings.model, settings: .scaled(to: window),
+            options: StreamOptions(headers: Self.headers(for: settings)), streamFunction: streamFunction)
+        else { return false }
+        do {
+            try await agent.setMessages(transcript + [marker])
+            messages = retryTranscript(messages) + [marker]
+            try await agent.continueRun()
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Sends a message, returning the chat entry id it shows under from now on. While the agent works, the message
@@ -393,15 +450,18 @@ public final class AgentSession {
             return message.entryId
         }
         isRunning = true
+        startRun()
         runTask = Task {
             await setupTask?.value
             // The previous run reports its end before the agent is idle.
             await agent.waitForIdle()
             do {
                 // The workspace files may have changed since the last run, in the Files app or another conversation.
-                let (tools, update) = workspaceState(transcript: await agent.state.messages)
+                let transcript = await agent.state.messages
+                let (tools, update) = workspaceState(transcript: transcript)
                 await agent.setTools(tools)
-                try await agent.prompt((update.map { [$0] } ?? []) + [prompt])
+                let marker = await compactionIfNeeded(transcript: transcript)
+                try await agent.prompt((update.map { [$0] } ?? []) + (marker.map { [$0] } ?? []) + [prompt])
             } catch {
                 queued.removeAll { $0.id == message.id }
                 notice = error.localizedDescription
@@ -436,19 +496,31 @@ public final class AgentSession {
         guard !isRunning else { return }
         notice = nil
         isRunning = true
+        startRun()
         messages = retryTranscript(messages)
         runTask = Task {
             await setupTask?.value
             await agent.waitForIdle()
             do {
                 try await agent.setMessages(retryTranscript(await agent.state.messages))
-                await agent.setTools(workspaceState(transcript: []).tools)
+                await agent.setTools(toolSet().tools)
                 try await agent.continueRun()
             } catch {
                 notice = error.localizedDescription
                 finishRun()
             }
         }
+    }
+
+    private func noteUntrustedResult() {
+        readUntrusted = true
+    }
+
+    /// A run begins: its clock, and nothing untrusted read yet.
+    private func startRun() {
+        runDate = Date()
+        readUntrusted = false
+        recoveredFromOverflow = false
     }
 
     /// Whether the last response failed, so it can be retried.
@@ -476,18 +548,23 @@ public final class AgentSession {
         let name = context.toolCall.name
         let request: ApprovalRequest
         if name == iosToolName {
-            guard settings.confirmScriptRuns, !scriptsAllowedForChat else { return nil }
+            guard settings.confirmScriptRuns || readUntrusted, !scriptsAllowedForChat else { return nil }
             request = .scriptRun(
-                purpose: context.arguments["purpose"]?.stringValue ?? "", code: context.arguments["code"]?.stringValue ?? "")
+                purpose: context.arguments["purpose"]?.stringValue ?? "", code: context.arguments["code"]?.stringValue ?? "",
+                afterUntrusted: readUntrusted && !settings.confirmScriptRuns)
         } else if name == shellToolName {
-            guard settings.confirmCommands, !commandsAllowedForChat else { return nil }
-            request = .command(context.arguments["command"]?.stringValue ?? "")
+            let command = context.arguments["command"]?.stringValue ?? ""
+            // A saved command's code was approved when it was saved, so running one doesn't ask again.
+            let asks = readUntrusted || (settings.confirmCommands && !runsOnlySavedCommands(command))
+            guard asks, !commandsAllowedForChat else { return nil }
+            request = .command(command, afterUntrusted: readUntrusted && !settings.confirmCommands)
         } else if name == "write" || name == "edit" {
             let path = context.arguments["path"]?.stringValue ?? ""
             let container = ContainerPath.parse(path)
             let policy: WritePolicy
+            var memorySave = false
             if let container {
-                // The app's own container holds the workspace: reaching AGENTS.md or tools/ through it still asks.
+                // The app's own container holds the workspace: reaching AGENTS.md or commands/ through it still asks.
                 policy = container.identifier == Bundle.main.bundleIdentifier ? .alwaysAsk : .setting
             } else {
                 policy = WritePolicy(path: (try? workspace.resolve(path)).map(workspace.relativePath) ?? path)
@@ -497,14 +574,17 @@ public final class AgentSession {
                 guard settings.saveMemories else {
                     return BeforeToolCallResult(block: true, reason: "Memory is off in Settings, so don't save memories.")
                 }
-                return nil
+                guard readUntrusted else { return nil }
+                memorySave = true
             case .setting: guard settings.confirmFileChanges else { return nil }
             case .alwaysAsk: break
             case .view: guard !viewsAllowedForChat else { return nil }
             }
-            request = .fileChange(
-                toolName: name, path: path, exists: await fileExists(at: path), inWorkspace: container == nil,
-                steersAgent: policy == .alwaysAsk, isView: policy == .view)
+            request = memorySave
+                ? .memorySave(path: path)
+                : .fileChange(
+                    toolName: name, path: path, exists: await fileExists(at: path), inWorkspace: container == nil,
+                    steersAgent: policy == .alwaysAsk, isView: policy == .view)
         } else {
             return nil
         }
@@ -534,6 +614,22 @@ public final class AgentSession {
             }
             return BeforeToolCallResult(block: true, reason: "The user declined \(what).")
         }
+    }
+
+    /// Whether a command line runs nothing but commands saved in `commands/` and the programs that only join them.
+    private func runsOnlySavedCommands(_ text: String) -> Bool {
+        guard let script = try? ShellScript(parsing: text), !script.steps.isEmpty else { return false }
+        var saved = false
+        for step in script.steps {
+            let name = step.command.name
+            if ["echo", "true", "false", "help"].contains(name) { continue }
+            guard !ShellHost.builtInNames.contains(name),
+                  let url = try? workspace.resolve("\(AgentFiles.commandsDirectory)/\(name).js"),
+                  FileManager.default.fileExists(atPath: url.path)
+            else { return false }
+            saved = true
+        }
+        return saved
     }
 
     /// Whether a path the agent named exists, in the workspace or in another app's container.
@@ -574,6 +670,14 @@ public final class AgentSession {
     /// Ends the run in the UI and saves. Runs as the `agentEnd` event is handled, so every message event of the run
     /// has been applied: the event stream is the only source of `messages`.
     private func finishRun() {
+        // A response that failed on the model's window is retried once over a compacted conversation.
+        if isRunning, !recoveredFromOverflow, let last = messages.last?.assistant, last.stopReason == .error, isOverflow(last) {
+            recoveredFromOverflow = true
+            runTask = Task {
+                if await !recoverFromOverflow() { finishRun() }
+            }
+            return
+        }
         isRunning = false
         streamingMessage = nil
         runningToolCalls = []
@@ -590,6 +694,7 @@ public final class AgentSession {
         // A message sent after the agent last checked for steering starts the next run.
         if !queued.isEmpty {
             isRunning = true
+            startRun()
             runTask = Task {
                 await agent.waitForIdle()
                 do {
