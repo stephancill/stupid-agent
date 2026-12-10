@@ -90,6 +90,9 @@ final class ProjectsComputer: Identifiable {
         id = connection.id
     }
 
+    /// Whether `state` is from the stream running now, rather than an earlier one.
+    fileprivate(set) var hasCurrentState = false
+
     /// What the agent is doing in a session now; nil when it isn't, or the computer can't say.
     func work(in session: ProjectsPastSession) -> ChatWork? {
         guard status == .live else { return nil }
@@ -195,6 +198,7 @@ final class ProjectsStore {
 
     private func follow(_ computer: ProjectsComputer) {
         computer.task?.cancel()
+        computer.hasCurrentState = false
         guard let token = computer.token else {
             computer.status = .signedOut
             return
@@ -225,11 +229,12 @@ final class ProjectsStore {
 
     private func receive(_ state: ProjectsState, from computer: ProjectsComputer?) {
         guard let computer, !Task.isCancelled else { return }
-        // A session that starts or ends a turn moves up the list and says something new.
-        if let known = computer.state?.working, let working = state.working, Set(known.map(\.id)) != Set(working.map(\.id)) {
+        // A session that starts working, finishes or waits for the user says something new, and may move up the list.
+        if let known = computer.state?.working, let working = state.working, Self.running(known) != Self.running(working) {
             Task { await refreshSessions(of: computer) }
         }
         computer.state = state
+        computer.hasCurrentState = true
         computer.lastSeen = Date()
         var connection = computer.connection
         connection.name = state.host.name
@@ -239,6 +244,10 @@ final class ProjectsStore {
         guard connection != computer.connection else { return }
         computer.connection = connection
         saveConnections()
+    }
+
+    private static func running(_ working: [ProjectsState.Working]) -> Set<String> {
+        Set(working.filter { $0.status == .running }.map(\.id))
     }
 
     private func saveConnections() {

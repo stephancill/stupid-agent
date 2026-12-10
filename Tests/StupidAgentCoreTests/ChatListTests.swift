@@ -34,6 +34,21 @@ import Testing
         #expect(titles(chatListItems(conversations: conversations, computers: [(first + [chat("2", at: 15)], false)], query: "")) == ["A", "Remote 1", "Remote 2", "B"])
     }
 
+    @MainActor @Test func workingChatsKeepTheirPlace() {
+        let order = ChatListOrder()
+        func list(_ first: Double, _ second: Double, working: Set<String>) -> [String] {
+            titles(chatListItems(conversations: [], computers: [([chat("1", at: first), chat("2", at: second)], false)], query: "") { items in
+                order.sort(items) { if case let .remote(chat) = $0 { working.contains(chat.session.id) } else { false } }
+            })
+        }
+        // Both were working when first seen.
+        #expect(list(20, 10, working: ["1", "2"]) == ["Remote 1", "Remote 2"])
+        #expect(list(20, 30, working: ["1", "2"]) == ["Remote 1", "Remote 2"])
+        #expect(list(40, 30, working: ["1"]) == ["Remote 2", "Remote 1"])
+        #expect(list(50, 30, working: ["1"]) == ["Remote 2", "Remote 1"])
+        #expect(list(50, 30, working: []) == ["Remote 1", "Remote 2"])
+    }
+
     @Test func searchesTitlesAndPlaces() {
         let conversations = [conversation("A", at: 30), conversation("B", at: 10)]
         #expect(titles(chatListItems(conversations: conversations, computers: [([chat("1", at: 20)], true)], query: " b")) == ["B"])

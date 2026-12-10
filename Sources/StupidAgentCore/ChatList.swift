@@ -84,12 +84,12 @@ public enum ChatListItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// The chat list, newest first: this device's conversations and each computer's sessions loaded so far. A computer
+/// The chat list, newest first unless sorted otherwise (`ChatListOrder`): this device's conversations and each computer's sessions loaded so far. A computer
 /// with more to load holds back rows older than its last, which would otherwise move as its next page comes in. A
 /// search shows every match.
-public func chatListItems(conversations: [ConversationSummary], computers: [(chats: [RemoteChat], hasMore: Bool)], query: String) -> [ChatListItem] {
+public func chatListItems(conversations: [ConversationSummary], computers: [(chats: [RemoteChat], hasMore: Bool)], query: String, sort: ([ChatListItem]) -> [ChatListItem] = { $0.sorted { $0.updatedAt > $1.updatedAt } }) -> [ChatListItem] {
     let items = conversations.map(ChatListItem.conversation) + computers.flatMap(\.chats).map(ChatListItem.remote)
-    let sorted = items.sorted { $0.updatedAt > $1.updatedAt }
+    let sorted = sort(items)
     let query = query.trimmingCharacters(in: .whitespaces)
     guard query.isEmpty else { return sorted.filter { $0.matches(query) } }
     guard let oldest = computers.filter(\.hasMore).compactMap({ $0.chats.last?.session.updated }).max() else { return sorted }

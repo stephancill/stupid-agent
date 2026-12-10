@@ -270,7 +270,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
 
     var typingNames: [String] {
         if isSubagent, turn?.status == .running { return [agentUser.name] }
-        guard turn?.status == .running, let last = turn?.entries?.last, last.kind != .agent, !last.isWorking else { return [] }
+        guard turn?.status == .running, let entries = turn?.entries, let last = entries.last, last.kind != .agent, !entries.contains(where: \.isWorking) else { return [] }
         return [agentUser.name]
     }
 
@@ -469,6 +469,15 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         if subagents != new.agents ?? [] { subagents = new.agents ?? [] }
         do {
             let entries = new.entries ?? []
+            // A turn on messages sent during the last one can start before the last one's end arrives.
+            let current = Set(entries.map(\.id))
+            let ended = live.keys.filter { !current.contains($0) }
+            if new.status != .idle, let old, old.turn != new.turn, !ended.isEmpty {
+                let page = try await fetch(.newest)
+                try history?.apply(newest: page)
+                try history?.delete(ids: ended)
+                for id in ended { live[id] = nil }
+            }
             let changed = entries.filter { live[$0.id] != $0 }
             for entry in changed { live[entry.id] = entry }
             if !changed.isEmpty { try history?.write(changed.map(Self.record)) }

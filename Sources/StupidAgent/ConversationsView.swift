@@ -18,6 +18,7 @@ struct ConversationsView: View {
     @State private var startingSession = false
     @State private var pendingDelete: ConversationSummary?
     @State private var query = ""
+    @State private var order = ChatListOrder()
     /// The last new-chat request handled: the list's `onChange(initial:)` runs again whenever the list reappears, such
     /// as on going back from a chat, which opened a new chat each time.
     @State private var handledNewChatRequest = 0
@@ -35,8 +36,22 @@ struct ConversationsView: View {
             computers: model.projects.computers.map { computer in
                 (computer.sessions.map { RemoteChat(computerId: computer.id, computerName: computer.connection.displayName, session: $0) }, computer.moreSessions != nil)
             },
-            query: query
+            query: query,
+            sort: { order.sort($0, isWorking: isWorking) }
         )
+    }
+
+    /// Whether an agent is at work in the chat, or may be.
+    private func isWorking(_ item: ChatListItem) -> Bool {
+        switch item {
+        case let .conversation(conversation):
+            return model.openSession(for: conversation.id)?.isRunning == true
+        case let .remote(chat):
+            guard let computer = model.projects.computers.first(where: { $0.id == chat.computerId }) else { return false }
+            if !computer.hasCurrentState { return true }
+            if case .running = computer.work(in: chat.session) { return true }
+            return false
+        }
     }
 
     var body: some View {

@@ -67,6 +67,7 @@ Sources/
     ShellPrograms.swift   # Built-in programs: curl, ssh, scp, echo, true, false; RemoteShell
     SavedCommands.swift   # Saved commands (commands/*.js) and the host functions scripts call (host.ssh, host.download, host.exec)
     ChatList.swift        # The chat list's rows: conversations here merged with sessions on connected computers; ChatWork, what a working one is doing
+    ChatListOrder.swift   # Keeps a working chat's place in the list
     RemoteChats.swift     # stupid projects' chat API: messages, the turn in progress, requests
     ProjectsClient.swift  # stupid projects' API: addresses, sign-in link, live state, sessions
     SSHKeys.swift         # SSHIdentity (the app's Ed25519 key in the Keychain) and KnownHosts
