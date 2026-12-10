@@ -26,12 +26,10 @@ struct RemoteChatRoute: Hashable {
     }
 }
 
-/// A chat with an agent on a computer. OpenCode's go on in its own app after the first message.
+/// A chat with an agent on a computer.
 struct RemoteChatView: View {
     let store: ProjectsStore
     let route: RemoteChatRoute
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @State private var chat: RemoteChatAdapter?
     @State private var messages: ChatStore?
     @State private var error: String?
@@ -73,12 +71,7 @@ struct RemoteChatView: View {
         do {
             let client = try store.client(for: computer)
             messages = try RemoteChatAdapter.temporaryStore()
-            let adapter = RemoteChatAdapter(client: client, connection: computer.connection, route: route)
-            adapter.onStart = { url in
-                dismiss()
-                if let url { openURL(url) }
-            }
-            chat = adapter
+            chat = RemoteChatAdapter(client: client, connection: computer.connection, route: route)
         } catch {
             self.error = error.localizedDescription
         }
@@ -107,22 +100,19 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     @ObservationIgnored let network = ChatNetwork.agent
     @ObservationIgnored let key: String
     @ObservationIgnored let canReply = false
-    var acceptsAttachments: Bool { agent.chatsHere }
+    @ObservationIgnored let acceptsAttachments = true
     @ObservationIgnored let pollInterval: Duration? = nil
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored var onConnectionLost: ((Error?) -> Void)?
     @ObservationIgnored var onError: ((Error) -> Void)?
     @ObservationIgnored var onCatchUp: (() -> Void)?
     @ObservationIgnored var history: ChatHistory?
-    /// A session that goes on in its own app has started, with its link if it has one yet.
-    @ObservationIgnored var onStart: ((URL?) -> Void)?
 
     @ObservationIgnored private let client: ProjectsClient
     @ObservationIgnored private let agent: ProjectsAgent
     @ObservationIgnored private let computerName: String
     @ObservationIgnored private let title: String
     @ObservationIgnored private let project: ProjectChoice
-    @ObservationIgnored private var isStarting = false
     @ObservationIgnored private var hasSent = false
     @ObservationIgnored private var answeredRequest: String?
     @ObservationIgnored private var consentContinuation: CheckedContinuation<Bool, Never>?
@@ -165,7 +155,6 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     var isBusy: Bool { turn.map { $0.status != .idle } ?? false }
 
     var typingNames: [String] {
-        if isStarting { return [agentUser.name] }
         guard turn?.status == .running, let last = turn?.entries?.last, last.kind != .agent, !last.isWorking else { return [] }
         return [agentUser.name]
     }
@@ -196,7 +185,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         case .user:
             ChatMessage(id: entry.id, sender: AgentChatAdapter.user, timestamp: entry.date, text: entry.text?.isEmpty == false ? entry.text : nil, embeds: (entry.files ?? []).map(embed), isOwn: true)
         case .agent:
-            ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: entry.text, isMarkdown: true, isOwn: false)
+            ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: entry.text?.isEmpty == false ? entry.text : nil, isMarkdown: true, embeds: (entry.files ?? []).map(embed), isOwn: false)
         case .steps:
             ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: nil, embeds: [.activity(Self.activity(for: entry.steps ?? []))], isOwn: false)
         case .notice:
@@ -260,17 +249,6 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     }
 
     func send(_ message: ChatOutgoing) async throws -> String? {
-        guard agent.chatsHere else {
-            isStarting = true
-            onChange?()
-            defer {
-                isStarting = false
-                onChange?()
-            }
-            let started = try await client.start(project, agent: agent, text: message.text)
-            onStart?(started.url)
-            return nil
-        }
         var files: [String] = []
         for attachment in message.attachments {
             let file = try await client.uploadChatFile(agent, name: attachment.filename, data: attachment.data)
@@ -377,7 +355,8 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
             if new.status == .idle, catchingUp || !live.isEmpty || (old != nil && old?.turn != new.turn) {
                 let page = try await fetch(.newest)
                 try history?.apply(newest: page)
-                try history?.delete(ids: Array(live.keys))
+                let stored = Set(page.records.map(\.id))
+                try history?.delete(ids: live.keys.filter { !stored.contains($0) })
                 live = [:]
             }
         } catch {

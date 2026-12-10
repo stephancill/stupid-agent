@@ -57,39 +57,21 @@ import Testing
         #expect(state.sessions[0].folder == "app")
         #expect(state.sessions[2].agent == .opencode)
         #expect(state.working?.map(\.work.text) == ["Run tests", "Needs your reply", "Working…"])
+        #expect(state.sessions.map(\.chatId) == ["x", nil, "ses_1"])
     }
 
     @Test func requests() async throws {
         let host = "projects.tail12.ts.net"
-        OAuthMockProtocol.enqueue(host, [(200, #"{"id":"ab","path":"/p"}"#), (401, "Log in first"), (409, "/p already exists")])
+        OAuthMockProtocol.enqueue(host, [(200, "{}"), (401, "Log in first"), (409, "Not now")])
         let client = ProjectsClient(base: URL(string: "https://\(host)")!, token: "secret", session: OAuthMockProtocol.session())
-        #expect(try await client.start(.existing(path: "/p", name: "p"), agent: .claude, text: "hi").path == "/p")
+        try await client.stop(id: "ab", agent: .claude)
         await #expect(throws: ProjectsClient.Unauthorized.self) { try await client.stop(id: "ab", agent: .claude) }
-        await #expect(throws: ProjectsError("/p already exists")) { try await client.start(.new(name: "p"), agent: .opencode, text: "hi") }
+        await #expect(throws: ProjectsError("Not now")) { try await client.stop(id: "ab", agent: .claude) }
         let first = try #require(OAuthMockProtocol.lock.withLock { OAuthMockProtocol.requests[host]?.first })
-        #expect(first.url?.path() == "/api/sessions")
+        #expect(first.url?.path() == "/api/sessions/stop")
         #expect(first.value(forHTTPHeaderField: "Authorization") == "Bearer secret")
         #expect(first.value(forHTTPHeaderField: "Content-Type") == "application/json")
-        #expect(try Self.body(first) == #"{"agent":"claude","path":"\/p","text":"hi","wait":true}"#)
-    }
-
-    private static func body(_ request: URLRequest) throws -> String {
-        let object = try JSONSerialization.jsonObject(with: request.httpBody ?? Data())
-        return String(decoding: try JSONSerialization.data(withJSONObject: object, options: .sortedKeys), as: UTF8.self)
-    }
-
-    @Test func startsSessions() async throws {
-        let host = "start.example.com"
-        OAuthMockProtocol.enqueue(host, Array(repeating: (200, #"{"id":"ab","path":"/p","url":"https://claude.ai/code/session_1"}"#), count: 3))
-        let client = ProjectsClient(base: URL(string: "https://\(host)")!, token: "t", session: OAuthMockProtocol.session())
-        for project in [ProjectChoice.none, .existing(path: "/p", name: "p"), .new(name: "new")] {
-            #expect(try await client.start(project, agent: .opencode, text: "hi").url != nil)
-        }
-        let requests = try #require(OAuthMockProtocol.lock.withLock { OAuthMockProtocol.requests[host] })
-        #expect(requests.map { $0.url?.path() } == ["/api/sessions", "/api/sessions", "/api/projects"])
-        #expect(try requests.map(Self.body) == [
-            #"{"agent":"opencode","text":"hi","wait":true}"#, #"{"agent":"opencode","path":"\/p","text":"hi","wait":true}"#, #"{"agent":"opencode","name":"new","text":"hi","wait":true}"#,
-        ])
+        #expect(try JSONSerialization.jsonObject(with: first.httpBody ?? Data()) as? [String: String] == ["id": "ab", "agent": "claude"])
     }
 
     @Test func projectNames() {

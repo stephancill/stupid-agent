@@ -23,12 +23,8 @@ struct ConversationsView: View {
     @State private var handledNewChatRequest = 0
 
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.openURL) private var openURL
     /// What this screen follows the computers' state as.
     @State private var followerId = UUID()
-    /// The computer's session being opened.
-    @State private var opening: String?
-    @State private var error: String?
 
     private var hasMore: Bool { model.projects.computers.contains { $0.moreSessions != nil } }
 
@@ -98,7 +94,6 @@ struct ConversationsView: View {
             .onChange(of: !path.isEmpty || scenePhase == .background) { _, isAway in
                 if isAway { model.projects.stop(for: followerId) }
             }
-            .projectsErrorAlert($error)
             .navigationTitle("Chats")
             .navigationDestination(for: ChatRoute.self) { route in
                 switch route {
@@ -185,24 +180,15 @@ struct ConversationsView: View {
         case let .remote(chat):
             let computer = model.projects.computers.first { $0.id == chat.computerId }
             Button { open(chat) } label: {
-                ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: opening == chat.id ? "Opening…" : chat.preview, work: opening == chat.id ? nil : computer?.work(in: chat.session), date: chat.session.updated, connection: computer?.connection)
+                ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: chat.preview, work: computer?.work(in: chat.session), date: chat.session.updated, connection: computer?.connection)
             }
             .buttonStyle(.plain)
-            .disabled(opening != nil)
         }
     }
 
     private func open(_ chat: RemoteChat) {
         guard let computer = model.projects.computers.first(where: { $0.id == chat.computerId }) else { return }
-        if chat.session.agent.chatsHere {
-            path = [.remote(.existing(chat.session, on: computer.id))]
-            return
-        }
-        opening = chat.id
-        Task {
-            await runProjectsAction(error: $error) { openURL(try await model.projects.resume(chat.session, on: computer)) }
-            opening = nil
-        }
+        path = [.remote(.existing(chat.session, on: computer.id))]
     }
 
     private var newChatButton: some View {

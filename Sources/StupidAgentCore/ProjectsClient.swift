@@ -154,9 +154,6 @@ public enum ProjectsAgent: String, CaseIterable, Decodable, Sendable {
     /// The agents that work in a project's folder.
     public static let coding: [ProjectsAgent] = [.claude, .opencode]
 
-    /// Whether its chats are in this app, rather than in an app of its own.
-    public var chatsHere: Bool { self != .opencode }
-
     public var name: String {
         switch self {
         case .claude: "Claude Code"
@@ -196,14 +193,15 @@ public struct ProjectsState: Decodable, Equatable, Sendable {
         public let startedAt: Double?
         public let status: String?
         public let state: String?
-        public let remoteURL: URL?
 
         enum CodingKeys: String, CodingKey {
             case stopId = "id"
-            case sessionId, pid, kind, name, cwd, startedAt, status, state, remoteURL
+            case sessionId, pid, kind, name, cwd, startedAt, status, state
         }
 
         public var id: String { stopId ?? sessionId ?? pid.map(String.init) ?? cwd }
+        /// Its chat's id.
+        public var chatId: String? { agent == .opencode ? stopId : sessionId }
         public var agent: ProjectsAgent { kind == "opencode" ? .opencode : .claude }
         public var started: Date? { startedAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
         /// The folder's name, on macOS or Windows.
@@ -273,12 +271,6 @@ public struct ProjectsClient: Sendable {
     public struct Unauthorized: Error, LocalizedError {
         public init() {}
         public var errorDescription: String? { "Sign in again." }
-    }
-
-    public struct Started: Decodable, Sendable {
-        public let path: String
-        /// Where to open the session, when it has a link yet.
-        public let url: URL?
     }
 
     private let base: URL
@@ -353,29 +345,6 @@ public struct ProjectsClient: Sendable {
         let (data, response) = try await session.data(for: request)
         try await Self.check(response) { data }
         return try JSONDecoder().decode(Answer.self, from: data)
-    }
-
-    /// Continues a session in the background on the computer.
-    public func resume(id: String, agent: ProjectsAgent) async throws -> Started {
-        try await post("/api/sessions/resume", ["id": id, "agent": agent.rawValue])
-    }
-
-    private struct Start: Encodable {
-        var path: String?
-        var name: String?
-        let agent: String
-        let text: String
-        /// Answers once the session has its link.
-        var wait = true
-    }
-
-    /// Starts a session on its first message.
-    public func start(_ project: ProjectChoice, agent: ProjectsAgent, text: String) async throws -> Started {
-        switch project {
-        case .none: try await post("/api/sessions", Start(agent: agent.rawValue, text: text))
-        case let .existing(path, _): try await post("/api/sessions", Start(path: path, agent: agent.rawValue, text: text))
-        case let .new(name): try await post("/api/projects", Start(name: name, agent: agent.rawValue, text: text))
-        }
     }
 
     public func stop(id: String, agent: ProjectsAgent) async throws {

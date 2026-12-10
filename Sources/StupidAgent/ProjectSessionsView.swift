@@ -15,13 +15,11 @@ struct ProjectSessionsView: View {
     let computer: ProjectsComputer
     let route: ProjectRoute
     let openChat: (RemoteChatRoute) -> Void
-    @Environment(\.openURL) private var openURL
     @State private var sessions: [ProjectsPastSession] = []
     @State private var next: String?
     @State private var loaded = false
     @State private var loading = false
     @State private var loadFailed = false
-    @State private var opening: String?
     @State private var error: String?
 
     private var isLive: Bool { computer.status == .live }
@@ -29,14 +27,14 @@ struct ProjectSessionsView: View {
     var body: some View {
         List {
             ForEach(sessions) { session in
-                Button { open(session) } label: {
+                Button { openChat(.existing(session, on: computer.id)) } label: {
                     ProjectRow(
                         title: session.title,
-                        detail: opening == session.id ? "Opening…" : "\(session.agent.name) · \(ProjectRow.ago(session.updated))"
+                        detail: "\(session.agent.name) · \(ProjectRow.ago(session.updated))"
                     )
                 }
                 .tint(.primary)
-                .disabled(opening != nil || !isLive)
+                .disabled(!isLive)
             }
             if loadFailed {
                 Button("Try Again") { Task { await loadMore() } }
@@ -91,18 +89,6 @@ struct ProjectSessionsView: View {
             loadFailed = false
         } catch {
             self.error = error.localizedDescription
-        }
-    }
-
-    private func open(_ session: ProjectsPastSession) {
-        if session.agent.chatsHere {
-            openChat(.existing(session, on: computer.id))
-            return
-        }
-        opening = session.id
-        Task {
-            await runProjectsAction(error: $error) { openURL(try await store.resume(session, on: computer)) }
-            opening = nil
         }
     }
 }

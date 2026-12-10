@@ -343,15 +343,6 @@ final class ProjectsStore {
         }
     }
 
-    /// Resumes a session and returns where to open it.
-    func resume(_ session: ProjectsPastSession, on computer: ProjectsComputer) async throws -> URL {
-        let resumed = try await client(for: computer).resume(id: session.id, agent: session.agent)
-        guard let url = resumed.url else {
-            throw ProjectsError("This session can only be opened on \(computer.connection.displayName).")
-        }
-        return url
-    }
-
     // MARK: Requests
 
     func client(for computer: ProjectsComputer) throws -> ProjectsClient {
