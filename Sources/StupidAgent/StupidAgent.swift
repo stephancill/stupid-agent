@@ -113,6 +113,8 @@ final class AppModel {
     let onDeviceModel = OnDeviceModelStore()
     /// The computers running stupid projects that the user connected.
     let projects = ProjectsStore()
+    /// A tapped link to an agent that the chat on screen started, until it's opened.
+    var openedSubagentLink: URL?
 
     init() {
         Connectivity.start()
@@ -122,13 +124,6 @@ final class AppModel {
         scriptRuntime = NativeScriptRuntime(workspace: documents, functions: scriptHostFunctions(
             shell: ShellHost(workspace: Workspace(root: documents), remote: CitadelRemoteShell(), runtime: nil)))
         viewHost = ViewHost(runtime: scriptRuntime, workspace: Workspace(root: documents))
-        // A show_view card in the chat links to stupidagent://view/<name>; the chat kit hands app links here.
-        let viewHost = viewHost
-        ChatKit.openAppLink = { url, _ in
-            guard let name = ViewHost.viewName(in: url) else { return false }
-            MainActor.assumeIsolated { viewHost.open(name: name) }
-            return true
-        }
         store = ConversationStore.appDefault()
         do {
             settingsStore = try SettingsStore.shared()
@@ -143,6 +138,18 @@ final class AppModel {
         settings = settingsStore.load()
         credentials = Credentials(store: settingsStore)
         conversations = store.list()
+        // A show_view card links to stupidagent://view/<name>, and a step that started an agent on a computer to the
+        // agent's chat; the chat kit hands app links here.
+        let viewHost = viewHost
+        ChatKit.openAppLink = { [weak self] url, _ in
+            if RemoteChatRoute.isSubagentLink(url) {
+                MainActor.assumeIsolated { self?.openedSubagentLink = url }
+                return true
+            }
+            guard let name = ViewHost.viewName(in: url) else { return false }
+            MainActor.assumeIsolated { viewHost.open(name: name) }
+            return true
+        }
         reloadCredentials()
         seedWorkspace(documents)
         seedAgentFiles(documents)

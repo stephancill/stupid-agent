@@ -13,6 +13,14 @@ import Testing
         #expect(idle.entries == nil)
     }
 
+    @Test func subagents() throws {
+        let json = #"{"status":"idle","turn":"t","entries":[{"id":"l1","order":1,"kind":"steps","steps":[{"title":"Start agent: Look around","state":"done","agent":"s:a1"}],"at":1}],"agents":[{"id":"s:a1","title":"Look around","working":true,"updatedAt":1796914065099}]}"#
+        let state = try JSONDecoder().decode(RemoteChatState.self, from: Data(json.utf8))
+        #expect(state.agents?.map(\.id) == ["s:a1"])
+        #expect(state.agents?.first?.working == true)
+        #expect(state.entries?.first?.steps?.first?.agent == "s:a1")
+    }
+
     @Test func requests() async throws {
         let host = "chats.example.com"
         OAuthMockProtocol.enqueue(host, [

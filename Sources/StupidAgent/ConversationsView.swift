@@ -104,7 +104,7 @@ struct ConversationsView: View {
                         ContentUnavailableView("Chat Not Found", systemImage: "exclamationmark.bubble")
                     }
                 case let .remote(route):
-                    RemoteChatView(store: model.projects, route: route)
+                    RemoteChatView(store: model.projects, route: route) { path.append(.remote($0)) }
                         .id(route)
                 }
             }
@@ -148,6 +148,12 @@ struct ConversationsView: View {
                 Text("This deletes the conversation. Files the agent made stay in your workspace.")
             }
             .onChange(of: path) { model.refresh() }
+            .onChange(of: model.openedSubagentLink) { _, link in
+                guard let link else { return }
+                model.openedSubagentLink = nil
+                guard case let .remote(chat) = path.last, let route = chat.subagent(link: link) else { return }
+                path.append(.remote(route))
+            }
             // The browser bar floats above this screen's bottom toolbar and docks on a chat, moving as screens change.
             .onChange(of: path.isEmpty, initial: true) { _, isEmpty in
                 withAnimation(.smooth(duration: 0.35)) { model.showsChatList = isEmpty }

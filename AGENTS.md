@@ -27,7 +27,7 @@ Sources/
     ComputersView.swift   # Computers: connected stupid projects instances, their sessions and projects
     NewSessionView.swift  # New Chat with computers connected: where to run it, the agent and the project
     ProjectSessionsView.swift # A project's sessions on a computer, paged; opening one opens its chat
-    RemoteChatView.swift  # A chat with an agent on a computer (Claude Code, OpenCode, Hermes): the screen and its chatkit adapter
+    RemoteChatView.swift  # A chat with an agent on a computer (Claude Code, OpenCode, Hermes): the screen, the agents it started and its chatkit adapter
     ProjectsStore.swift   # Their connections and live state; tokens in the Keychain behind Face ID
     SSHSettingsView.swift # Settings → SSH: the app's public key, a new key, known computers
     AccountsView.swift    # Account rows, Add Account (sign in or a server and key), an account's settings

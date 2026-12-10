@@ -15,6 +15,8 @@ struct RemoteChatRoute: Hashable {
     var project = ProjectChoice.none
     /// Tells new chats apart.
     var newChat = UUID()
+    /// The chat is with an agent that a chat's agent started, which can only be read.
+    var isSubagent = false
 
     static func existing(_ session: ProjectsPastSession, on computerId: String) -> RemoteChatRoute {
         RemoteChatRoute(computerId: computerId, agent: session.agent, sessionId: session.id, title: session.title, project: session.path.isEmpty ? .none : .existing(path: session.path, name: session.project))
@@ -24,20 +26,54 @@ struct RemoteChatRoute: Hashable {
     static func new(on computer: ProjectsComputer, agent: ProjectsAgent, project: ProjectChoice = .none) -> RemoteChatRoute {
         RemoteChatRoute(computerId: computer.id, agent: agent, sessionId: nil, title: agent.name, project: project)
     }
+
+    func subagent(id: String, title: String) -> RemoteChatRoute {
+        RemoteChatRoute(computerId: computerId, agent: agent, sessionId: id, title: title, project: project, isSubagent: true)
+    }
+
+    /// What a step that started an agent links to, from the chat it's in.
+    static func subagentLink(id: String, title: String) -> URL? {
+        var link = URLComponents()
+        link.scheme = "stupidagent"
+        link.host = "subagent"
+        link.queryItems = [URLQueryItem(name: "id", value: id), URLQueryItem(name: "title", value: title)]
+        return link.url
+    }
+
+    /// The agent's chat that a link in this one opens.
+    func subagent(link: URL) -> RemoteChatRoute? {
+        guard Self.isSubagentLink(link), let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems,
+              let id = items.first(where: { $0.name == "id" })?.value, let title = items.first(where: { $0.name == "title" })?.value else { return nil }
+        return subagent(id: id, title: title)
+    }
+
+    static func isSubagentLink(_ url: URL) -> Bool { url.scheme == "stupidagent" && url.host() == "subagent" }
 }
 
 /// A chat with an agent on a computer.
 struct RemoteChatView: View {
     let store: ProjectsStore
     let route: RemoteChatRoute
+    let openChat: (RemoteChatRoute) -> Void
     @State private var chat: RemoteChatAdapter?
     @State private var messages: ChatStore?
     @State private var error: String?
+    @State private var showsSubagents = false
 
     var body: some View {
         Group {
             if let chat, let messages {
                 NetworkChatView(viewModel: AdapterChatViewModel(adapter: chat, accountId: route.computerId, store: messages))
+                    .toolbar {
+                        if !chat.subagents.isEmpty {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                SubagentsButton(working: chat.workingSubagents) { showsSubagents = true }
+                            }
+                        }
+                    }
+                    .sheet(isPresented: $showsSubagents) {
+                        SubagentsView(agents: chat.subagents) { openChat(route.subagent(id: $0.id, title: $0.title)) }
+                    }
                     .alert(
                         chat.request?.title ?? "",
                         isPresented: Binding(get: { chat.request != nil }, set: { _ in })
@@ -88,19 +124,91 @@ struct RemoteChatView: View {
     }
 }
 
+/// Opens the agents a chat's agent started, saying how many are working.
+private struct SubagentsButton: View {
+    let working: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            if working > 0 {
+                HStack(spacing: 6) {
+                    ProgressView().accessibilityHidden(true)
+                    Text(working, format: .number)
+                }
+            } else {
+                Image(systemName: "person.2")
+            }
+        }
+        .accessibilityLabel("Agents")
+        .accessibilityValue(working > 0 ? "\(working) working" : "")
+    }
+}
+
+/// The agents a chat's agent started.
+private struct SubagentsView: View {
+    let agents: [RemoteSubagent]
+    let open: (RemoteSubagent) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                section("Working", agents.filter(\.working))
+                section("Finished", agents.filter { !$0.working })
+            }
+            .navigationTitle("Agents")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder private func section(_ title: String, _ agents: [RemoteSubagent]) -> some View {
+        if !agents.isEmpty {
+            Section(title) {
+                ForEach(agents) { agent in
+                    Button {
+                        dismiss()
+                        open(agent)
+                    } label: {
+                        if agent.working {
+                            HStack {
+                                Text(agent.title).lineLimit(1)
+                                Spacer()
+                                ProgressView().accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        } else {
+                            ProjectRow(title: agent.title, detail: ProjectRow.ago(agent.updated))
+                        }
+                    }
+                    .tint(.primary)
+                }
+            }
+        }
+    }
+}
+
 /// An agent's chat on a computer as a stupid chatkit chat. The computer has the messages; while the agent works, the
 /// rows of its turn come with the state and are replaced by the stored ones when it ends.
 @MainActor @Observable
-final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable, ChatAlbumSending {
+final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable, ChatAlbumSending, ChatReadOnlyAccess {
     /// What the agent asks permission for.
     private(set) var request: RemoteChatState.Request?
     /// What sending the message would do, for the user to agree to.
     private(set) var consent: String?
+    /// The agents it started.
+    private(set) var subagents: [RemoteSubagent] = []
+    var workingSubagents: Int { subagents.count { $0.working } }
 
     @ObservationIgnored let network = ChatNetwork.agent
     @ObservationIgnored let key: String
     @ObservationIgnored let canReply = false
-    @ObservationIgnored let acceptsAttachments = true
+    var acceptsAttachments: Bool { !isSubagent }
+    var isReadOnly: Bool { isSubagent }
     @ObservationIgnored let pollInterval: Duration? = nil
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored var onConnectionLost: ((Error?) -> Void)?
@@ -113,6 +221,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     @ObservationIgnored private let computerName: String
     @ObservationIgnored private let title: String
     @ObservationIgnored private let project: ProjectChoice
+    @ObservationIgnored private let isSubagent: Bool
     @ObservationIgnored private var hasSent = false
     @ObservationIgnored private var answeredRequest: String?
     @ObservationIgnored private var consentContinuation: CheckedContinuation<Bool, Never>?
@@ -132,6 +241,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         agent = route.agent
         title = route.title
         project = route.project
+        isSubagent = route.isSubagent
         sessionId = route.sessionId
         key = "agent:\(route.sessionId ?? route.newChat.uuidString)"
         agentUser = ChatUser(id: "agent", name: route.agent.name, avatarURL: AgentAvatar.url(for: connection))
@@ -150,11 +260,16 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         return try ChatStore(url: directory.appending(path: "\(UUID().uuidString).sqlite"))
     }
 
-    var info: ChatInfo { ChatInfo(title: title, subtitle: project.name.map { "\($0) on \(computerName)" } ?? computerName, showsSenderNames: false) }
+    var info: ChatInfo {
+        let place = project.name.map { "\($0) on \(computerName)" } ?? computerName
+        let working = workingSubagents
+        return ChatInfo(title: title, subtitle: working > 0 ? "\(working) \(working == 1 ? "agent" : "agents") working" : place, showsSenderNames: false)
+    }
 
-    var isBusy: Bool { turn.map { $0.status != .idle } ?? false }
+    var isBusy: Bool { !isSubagent && turn.map { $0.status != .idle } ?? false }
 
     var typingNames: [String] {
+        if isSubagent, turn?.status == .running { return [agentUser.name] }
         guard turn?.status == .running, let last = turn?.entries?.last, last.kind != .agent, !last.isWorking else { return [] }
         return [agentUser.name]
     }
@@ -187,7 +302,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         case .agent:
             ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: entry.text?.isEmpty == false ? entry.text : nil, isMarkdown: true, embeds: (entry.files ?? []).map(embed), isOwn: false)
         case .steps:
-            ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: nil, embeds: [.activity(Self.activity(for: entry.steps ?? []))], isOwn: false)
+            ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: nil, embeds: [.activity(activity(for: entry.steps ?? []))], isOwn: false)
         case .notice:
             ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: entry.text, isOwn: false, isNotice: true)
         }
@@ -232,8 +347,13 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         }
     }
 
-    private static func activity(for steps: [RemoteChatEntry.Step]) -> ChatActivity {
+    private func activity(for steps: [RemoteChatEntry.Step]) -> ChatActivity {
         let activities = steps.map { step in
+            // One that started an agent opens its chat.
+            if let id = step.agent {
+                let title = subagents.first { $0.id == id }?.title ?? step.title
+                return ChatActivity(title: step.title, systemImage: "person.2", link: RemoteChatRoute.subagentLink(id: id, title: title))
+            }
             let state: ChatActivity.State = switch step.state {
             case .running: .running
             case .done: .done
@@ -346,13 +466,15 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         // An answer takes a moment to arrive, and until then the old request keeps coming.
         let asked = new.request?.id == answeredRequest ? nil : new.request
         if request != asked { request = asked }
+        if subagents != new.agents ?? [] { subagents = new.agents ?? [] }
         do {
             let entries = new.entries ?? []
             let changed = entries.filter { live[$0.id] != $0 }
             for entry in changed { live[entry.id] = entry }
             if !changed.isEmpty { try history?.write(changed.map(Self.record)) }
-            // The turn ended, or the connection did and it may have: the stored messages take the rows' place.
-            if new.status == .idle, catchingUp || !live.isEmpty || (old != nil && old?.turn != new.turn) {
+            // The turn ended, or the connection did and it may have: the stored messages take the rows' place. An
+            // agent it started only has stored ones.
+            if new.status == .idle || isSubagent, catchingUp || !live.isEmpty || (old != nil && old?.turn != new.turn) {
                 let page = try await fetch(.newest)
                 try history?.apply(newest: page)
                 let stored = Set(page.records.map(\.id))

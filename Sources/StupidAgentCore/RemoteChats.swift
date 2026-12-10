@@ -9,6 +9,8 @@ public struct RemoteChatEntry: Codable, Hashable, Identifiable, Sendable {
         public let title: String
         public let detail: String?
         public let state: State
+        /// The chat of the agent the step started.
+        public let agent: String?
     }
 
     public struct File: Codable, Hashable, Identifiable, Sendable {
@@ -31,6 +33,18 @@ public struct RemoteChatEntry: Codable, Hashable, Identifiable, Sendable {
     public var isWorking: Bool { steps?.contains { $0.state == .running } == true }
 }
 
+/// An agent that a chat's agent started to work for it.
+public struct RemoteSubagent: Decodable, Hashable, Identifiable, Sendable {
+    /// Its chat's id.
+    public let id: String
+    public let title: String
+    public let working: Bool
+    /// Unix milliseconds.
+    public let updatedAt: Double
+
+    public var updated: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
+}
+
 /// What the agent is doing in a chat now.
 public struct RemoteChatState: Decodable, Equatable, Sendable {
     public enum Status: String, Decodable, Sendable { case idle, running, waiting }
@@ -50,6 +64,8 @@ public struct RemoteChatState: Decodable, Equatable, Sendable {
     public let error: String?
     /// Changes when a turn ends.
     public let turn: String
+    /// The agents it started, the working ones first.
+    public let agents: [RemoteSubagent]?
 }
 
 public extension ProjectsClient {
