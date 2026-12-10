@@ -434,6 +434,8 @@ API key.
 - **Connecting:** Add Connection takes any HTTPS address the phone can reach, over Tailscale, another VPN or a tunnel. `http://` is only accepted for single names, IP addresses and `.local`. For a single name such as `my-pc`, the app asks `http://my-pc:7447/api/auth` for the HTTPS address, which must start with that name. `<address>/#connect=stupidagent://connect` opens in an `ASWebAuthenticationSession`, where the user signs in (passkey or password) and approves, and the page redirects to `stupidagent://connect#token=…`. This needs stupid projects from 2026-12-10 or later.
 - **Tokens:** one Keychain item for all of them, readable only with Face ID or the passcode (`.userPresence`, `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly`), read once per launch and kept in memory. Code the agent runs shares the app's Keychain, so an ordinary item would be readable by it. The connections themselves (address, name, MAC) are in user defaults. The simulator keeps tokens in user defaults (see Settings).
 - **Live state:** `GET /events` streams while the Computers sheet is open and the app is active. A reachability check first (`/api/auth`, 8 seconds) makes an unreachable computer show as offline sooner; 40 seconds without a ping ends the stream, and it retries every 5. A 401 shows Sign In.
+- **Sessions:** a project opens to its sessions, running or not, paged from `GET /api/sessions` (stupid projects 0.4.0 or later). Opening one resumes it on the computer (`POST /api/sessions/resume`) and opens its link.
+- **In the chat list:** every connected computer's sessions are merged with the conversations by date (`chatListItems`), with a computer badge on the avatar. Each computer pages separately; a computer with more to load holds back rows older than its last loaded one, so rows don't move as pages come in, and the last row loads the next pages. A search pages through everything. They load when the list comes on screen, which asks for Face ID once per launch, and on pull to refresh, which asks again if that was cancelled. Nothing about them is saved on the phone, and the `conversations` tool doesn't see them.
 - **Wake:** sent through every other online computer, since one of them has to be on the sleeping one's network.
 
 ## Conversation list
@@ -465,6 +467,8 @@ API key.
 - **Stop:** the adapter adopts chatkit's `ChatStoppable` (`isBusy` = `session.isRunning`, `stop()` = `session.stop()`), so while the agent works the composer's send button becomes a stop button in its place; tapping it stops the run. (`observe()` already tracks `isRunning`, so the change reaches the composer through `onChange`.)
 - **Toolbar:** the screen adds alerts for file changes and failed sends.
 - **Kit settings:** the kit's `ChatKit` launch settings (network icon, events) are left at their defaults.
+
+- **Images the agent reads:** a `read` whose result has an image shows the file after the steps, as an agent message with no text (`ChatEntry.files`). Several in one response share a message. The chat shows the file as it is now, so one changed later shows its new contents.
 
 ## Verified
 

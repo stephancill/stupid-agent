@@ -230,7 +230,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         case .user:
             return ChatMessage(id: entry.id, sender: Self.user, timestamp: entry.timestamp, text: entry.text?.isEmpty == false ? entry.text : nil, embeds: entry.files.map(embed(for:)), isOwn: true, isSending: entry.isSending)
         case .agent:
-            return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: entry.text, isMarkdown: true, isOwn: false)
+            return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: entry.text, isMarkdown: true, embeds: entry.files.map(embed(for:)), isOwn: false)
         case .steps:
             // Activities only, so the kit draws them without a bubble.
             return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: nil, embeds: [.activity(group(for: entry.steps))], isOwn: false)
@@ -242,10 +242,10 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         }
     }
 
-    /// A sent file from the workspace: an image shows itself and opens full screen, anything else is a file row that
+    /// A file from the workspace: an image shows itself and opens full screen, anything else is a file row that
     /// opens in Quick Look. A file deleted since shows as a file row, which says it can't be opened when tapped.
     private func embed(for path: String) -> ChatEmbed {
-        let url = app.workspace.root.appending(path: path)
+        let url = (try? app.workspace.resolve(path)) ?? app.workspace.root.appending(path: path)
         let name = url.lastPathComponent
         if Self.imageExtensions.contains(url.pathExtension.lowercased()), let size = Self.imageSize(at: url) {
             return .image(url: url, aspectRatio: size.width / size.height, alt: name, link: nil, opensViewer: true)
@@ -253,7 +253,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         return .file(url: url, filename: name, subtitle: Self.fileSize(at: url), thumbnailURL: nil)
     }
 
-    private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp", "heic"]
+    private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp", "heic", "bmp"]
     private static var imageSizes: [URL: CGSize] = [:]
 
     /// The image's size in pixels, read from its header once.

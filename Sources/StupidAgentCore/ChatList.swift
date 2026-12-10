@@ -1,0 +1,62 @@
+import Foundation
+
+/// A session on a connected computer, as the chat list shows it.
+public struct RemoteChat: Identifiable, Hashable, Sendable {
+    public let computerId: String
+    public let computerName: String
+    public let session: ProjectsPastSession
+
+    public init(computerId: String, computerName: String, session: ProjectsPastSession) {
+        self.computerId = computerId
+        self.computerName = computerName
+        self.session = session
+    }
+
+    public var id: String { "\(computerId) \(session.id)" }
+
+    /// Where it is, and the last thing said in it.
+    public var preview: String {
+        let place = "\(session.project) on \(computerName)"
+        return session.preview.isEmpty ? place : "\(place)\n\(plainText(markdown: session.preview))"
+    }
+}
+
+/// A row of the chat list: a conversation on this device, or a session on a computer.
+public enum ChatListItem: Identifiable, Hashable, Sendable {
+    case conversation(ConversationSummary)
+    case remote(RemoteChat)
+
+    public var id: String {
+        switch self {
+        case let .conversation(conversation): conversation.id.uuidString
+        case let .remote(chat): chat.id
+        }
+    }
+
+    public var updatedAt: Date {
+        switch self {
+        case let .conversation(conversation): conversation.updatedAt
+        case let .remote(chat): chat.session.updated
+        }
+    }
+
+    func matches(_ query: String) -> Bool {
+        let texts = switch self {
+        case let .conversation(conversation): [conversation.title, conversation.preview ?? ""]
+        case let .remote(chat): [chat.session.title, chat.preview]
+        }
+        return texts.contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+}
+
+/// The chat list, newest first: this device's conversations and each computer's sessions loaded so far. A computer
+/// with more to load holds back rows older than its last, which would otherwise move as its next page comes in. A
+/// search shows every match.
+public func chatListItems(conversations: [ConversationSummary], computers: [(chats: [RemoteChat], hasMore: Bool)], query: String) -> [ChatListItem] {
+    let items = conversations.map(ChatListItem.conversation) + computers.flatMap(\.chats).map(ChatListItem.remote)
+    let sorted = items.sorted { $0.updatedAt > $1.updatedAt }
+    let query = query.trimmingCharacters(in: .whitespaces)
+    guard query.isEmpty else { return sorted.filter { $0.matches(query) } }
+    guard let oldest = computers.filter(\.hasMore).compactMap({ $0.chats.last?.session.updated }).max() else { return sorted }
+    return sorted.filter { $0.updatedAt >= oldest }
+}

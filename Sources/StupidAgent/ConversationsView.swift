@@ -15,16 +15,27 @@ struct ConversationsView: View {
     /// as on going back from a chat, which opened a new chat each time.
     @State private var handledNewChatRequest = 0
 
-    /// The chats whose title or last message has the search text.
-    private var shownConversations: [ConversationSummary] {
-        let query = query.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return model.conversations }
-        return model.conversations.filter { conversation in
-            conversation.title.localizedCaseInsensitiveContains(query) || (conversation.preview ?? "").localizedCaseInsensitiveContains(query)
-        }
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    /// The computer's session being opened.
+    @State private var opening: String?
+    @State private var error: String?
+
+    private var hasMore: Bool { model.projects.computers.contains { $0.moreSessions != nil } }
+
+    /// The chats, with the sessions on connected computers, that have the search text.
+    private var items: [ChatListItem] {
+        chatListItems(
+            conversations: model.conversations,
+            computers: model.projects.computers.map { computer in
+                (computer.sessions.map { RemoteChat(computerId: computer.id, computerName: computer.connection.displayName, session: $0) }, computer.moreSessions != nil)
+            },
+            query: query
+        )
     }
 
     var body: some View {
+        let items = items
         NavigationStack(path: $path) {
             List {
                 if !model.isConfigured {
@@ -42,28 +53,39 @@ struct ConversationsView: View {
                         }
                     }
                 }
-                ForEach(shownConversations) { conversation in
-                    ConversationRow(conversation: conversation)
-                        // The link without its chevron: the row draws one beside the time, as Messages does.
-                        .background(NavigationLink(value: conversation.id) { EmptyView() }.opacity(0))
+                ForEach(items) { item in
+                    row(item)
                         .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + ConversationRow.textInset }
                         // Messages has no line above the first row.
-                        .listRowSeparator(conversation.id == shownConversations.first?.id ? .hidden : .automatic, edges: .top)
-                    .swipeActions {
-                        Button("Delete", role: .destructive) { pendingDelete = conversation }
-                    }
+                        .listRowSeparator(item.id == items.first?.id ? .hidden : .automatic, edges: .top)
+                }
+                if hasMore {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .listRowSeparator(.hidden)
+                        // Again for each page, while the end of the list is on screen.
+                        .task(id: model.projects.computers.map(\.moreSessions)) { await model.projects.loadMoreSessions() }
                 }
             }
             .listStyle(.plain)
             .listSectionSeparator(.hidden, edges: .top)
             .searchable(text: $query, prompt: "Search")
             .overlay {
-                if !query.trimmingCharacters(in: .whitespaces).isEmpty, shownConversations.isEmpty {
+                if !query.trimmingCharacters(in: .whitespaces).isEmpty, items.isEmpty, !hasMore {
                     ContentUnavailableView.search(text: query)
-                } else if model.conversations.isEmpty, model.isConfigured {
+                } else if query.isEmpty, items.isEmpty, model.isConfigured {
                     ContentUnavailableView("No Chats", systemImage: "bubble.left.and.text.bubble.right", description: Text("Start a chat to ask the agent to work with your files."))
                 }
             }
+            .refreshable { await model.projects.refreshSessions(prompting: true) }
+            .task(id: path.isEmpty && scenePhase == .active) {
+                guard path.isEmpty, scenePhase == .active else { return }
+                // A launch passes through the list on its way to a new chat.
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled else { return }
+                await model.projects.refreshSessions()
+            }
+            .projectsErrorAlert($error)
             .navigationTitle("Chats")
             .navigationDestination(for: UUID.self) { id in
                 if let session = model.session(for: id) {
@@ -91,7 +113,7 @@ struct ConversationsView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
             }
-            .sheet(isPresented: $showComputers) {
+            .sheet(isPresented: $showComputers, onDismiss: { Task { await model.projects.refreshSessions() } }) {
                 ComputersView(store: model.projects)
             }
             .sheet(isPresented: $choosingModel) {
@@ -129,6 +151,33 @@ struct ConversationsView: View {
         path = [model.newConversation()]
     }
 
+    @ViewBuilder private func row(_ item: ChatListItem) -> some View {
+        switch item {
+        case let .conversation(conversation):
+            ConversationRow(title: conversation.title, preview: conversation.preview ?? "No messages yet", date: conversation.updatedAt)
+                // The link without its chevron: the row draws one beside the time, as Messages does.
+                .background(NavigationLink(value: conversation.id) { EmptyView() }.opacity(0))
+                .swipeActions {
+                    Button("Delete", role: .destructive) { pendingDelete = conversation }
+                }
+        case let .remote(chat):
+            Button { open(chat) } label: {
+                ConversationRow(title: chat.session.title, preview: opening == chat.id ? "Opening…" : chat.preview, date: chat.session.updated, isRemote: true)
+            }
+            .buttonStyle(.plain)
+            .disabled(opening != nil)
+        }
+    }
+
+    private func open(_ chat: RemoteChat) {
+        guard let computer = model.projects.computers.first(where: { $0.id == chat.computerId }) else { return }
+        opening = chat.id
+        Task {
+            await runProjectsAction(error: $error) { openURL(try await model.projects.resume(chat.session, on: computer)) }
+            opening = nil
+        }
+    }
+
     private var newChatButton: some View {
         Button("New Chat", systemImage: "square.and.pencil") {
             path = [model.newConversation()]
@@ -140,7 +189,11 @@ struct ConversationsView: View {
 /// A conversation in the list, laid out like a Messages row: avatar, title with the time and a chevron, and the last
 /// message under it.
 struct ConversationRow: View {
-    let conversation: ConversationSummary
+    let title: String
+    let preview: String
+    let date: Date
+    /// On a computer rather than this device, which the avatar shows.
+    var isRemote = false
 
     static let avatarSize: CGFloat = 44
     static let textInset: CGFloat = avatarSize + 12
@@ -152,13 +205,27 @@ struct ConversationRow: View {
                 .foregroundStyle(.white)
                 .frame(width: Self.avatarSize, height: Self.avatarSize)
                 .background(Circle().fill(Color.gray.gradient))
+                .overlay(alignment: .bottomTrailing) {
+                    if isRemote {
+                        Image(systemName: "desktopcomputer")
+                            .font(.caption2)
+                            .foregroundStyle(.white)
+                            .frame(width: 20, height: 20)
+                            .background(Circle().fill(.blue))
+                            .background(Circle().fill(Color(.systemBackground)).padding(-2))
+                            .offset(x: 4, y: 4)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("On a computer")
+                .accessibilityHidden(!isRemote)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(conversation.title)
+                    Text(title)
                         .font(.body.weight(.semibold))
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(Self.shortDate(conversation.updatedAt))
+                    Text(Self.shortDate(date))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .fixedSize()
@@ -167,7 +234,7 @@ struct ConversationRow: View {
                         .imageScale(.small)
                         .foregroundStyle(.tertiary)
                 }
-                Text(conversation.preview ?? "No messages yet")
+                Text(preview)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(2, reservesSpace: true)

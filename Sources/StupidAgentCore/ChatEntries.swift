@@ -19,7 +19,7 @@ public struct ChatEntry: Identifiable, Hashable, Sendable {
     public var id: String
     public var kind: Kind
     public var text: String?
-    /// The workspace paths of the files a user message carries.
+    /// The workspace paths of the files a user message carries, or of images the agent looked at.
     public var files: [String]
     public var steps: [ChatStep]
     public var timestamp: Date
@@ -134,6 +134,14 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
         var steps: [ChatStep] = []
         // A run of steps is named by its first block, so its id holds while the response streams.
         var stepsStart = 0
+        // Images the steps read, shown after them.
+        var images: [String] = []
+        func flushSteps(streaming: Bool) {
+            if !steps.isEmpty { appendSteps(steps, id: "\(id)-s\(stepsStart)", timestamp: timestamp, streaming: streaming) }
+            if !images.isEmpty { entries.append(ChatEntry(id: "\(id)-i\(stepsStart)", kind: .agent, files: images, timestamp: timestamp)) }
+            steps = []
+            images = []
+        }
         func addStep(_ step: ChatStep, at index: Int) {
             if steps.isEmpty { stepsStart = index }
             steps.append(step)
@@ -150,10 +158,7 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
                 // response's end), and the chat shows typing meanwhile.
                 let isBeingWritten = streaming && index == message.content.count - 1
                 guard !text.isEmpty, !isBeingWritten else { continue }
-                if !steps.isEmpty {
-                    appendSteps(steps, id: "\(id)-s\(stepsStart)", timestamp: timestamp, streaming: streaming)
-                    steps = []
-                }
+                flushSteps(streaming: streaming)
                 entries.append(ChatEntry(id: "\(id)-t\(index)", kind: .agent, text: text, timestamp: timestamp, isStreaming: streaming))
             case let .toolCall(call):
                 let result = results[call.id]
@@ -174,11 +179,13 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
                     status: status,
                     output: result.map { contentText($0.content) }
                 )), at: index)
+                if call.name == "read", let result, !result.isError, let path = call.arguments["path"]?.stringValue,
+                   result.content.contains(where: { if case .image = $0 { true } else { false } }), !images.contains(path) {
+                    images.append(path)
+                }
             }
         }
-        if !steps.isEmpty {
-            appendSteps(steps, id: "\(id)-s\(stepsStart)", timestamp: timestamp, streaming: streaming)
-        }
+        flushSteps(streaming: streaming)
         if message.stopReason == .error {
             entries.append(ChatEntry(id: id + "-error", kind: .notice, text: message.errorMessage ?? "The response failed.", timestamp: timestamp, isError: true))
         } else if message.stopReason == .aborted {

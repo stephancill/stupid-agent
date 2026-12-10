@@ -103,7 +103,7 @@ public enum ProjectsSignIn {
     }
 }
 
-public enum ProjectsAgent: String, CaseIterable, Sendable {
+public enum ProjectsAgent: String, CaseIterable, Decodable, Sendable {
     case claude, opencode
 
     public var name: String {
@@ -182,6 +182,20 @@ public struct ProjectsState: Decodable, Equatable, Sendable {
     public let openCodeError: String?
 }
 
+/// A session on a computer, running or not.
+public struct ProjectsPastSession: Decodable, Hashable, Identifiable, Sendable {
+    public let agent: ProjectsAgent
+    public let id: String
+    public let title: String
+    /// The last thing said, or empty.
+    public let preview: String
+    public let path: String
+    public let project: String
+    /// Unix milliseconds.
+    public let updatedAt: Double
+    public var updated: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
+}
+
 /// Calls one instance's API with its token.
 public struct ProjectsClient: Sendable {
     public struct Unauthorized: Error, LocalizedError {
@@ -191,7 +205,7 @@ public struct ProjectsClient: Sendable {
 
     public struct Started: Decodable, Sendable {
         public let path: String
-        /// OpenCode's link to the new session.
+        /// Where to open the session, when it has a link yet.
         public let url: URL?
     }
 
@@ -203,6 +217,34 @@ public struct ProjectsClient: Sendable {
         self.base = base
         self.token = token
         self.session = session
+    }
+
+    public struct SessionsPage: Decodable, Sendable {
+        public let sessions: [ProjectsPastSession]
+        /// The next page's cursor; nil on the last one.
+        public let next: String?
+    }
+
+    /// A page of a project's sessions, newest first, or of every project's without a path.
+    public func sessions(path: String? = nil, cursor: String? = nil) async throws -> SessionsPage {
+        var url = base.appending(path: "/api/sessions")
+        let items = [path.map { URLQueryItem(name: "path", value: $0) }, cursor.map { URLQueryItem(name: "cursor", value: $0) }].compactMap(\.self)
+        if !items.isEmpty { url.append(queryItems: items) }
+        // URLs keep `+` as it is in a query, where the server reads it as a space.
+        if let query = url.query(percentEncoded: true), query.contains("+"), var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.percentEncodedQuery = query.replacingOccurrences(of: "+", with: "%2B")
+            url = components.url ?? url
+        }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        try await Self.check(response) { data }
+        return try JSONDecoder().decode(SessionsPage.self, from: data)
+    }
+
+    /// Continues a session in the background on the computer.
+    public func resume(id: String, agent: ProjectsAgent) async throws -> Started {
+        try await post("/api/sessions/resume", ["id": id, "agent": agent.rawValue])
     }
 
     public func startSession(path: String, agent: ProjectsAgent) async throws -> Started {

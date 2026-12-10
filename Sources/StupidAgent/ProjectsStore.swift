@@ -77,6 +77,9 @@ final class ProjectsComputer: Identifiable {
     fileprivate(set) var status = Status.connecting
     fileprivate(set) var state: ProjectsState?
     fileprivate(set) var lastSeen: Date?
+    /// Its sessions loaded for the chat list, newest first, and the cursor of the rest.
+    fileprivate(set) var sessions: [ProjectsPastSession] = []
+    fileprivate(set) var moreSessions: String?
     fileprivate var token: String?
     fileprivate var task: Task<Void, Never>?
 
@@ -109,7 +112,8 @@ final class ProjectsStore {
     private(set) var computers: [ProjectsComputer]
     private(set) var isUnlocked = false
     private(set) var unlockError: String?
-    private var unlocking = false
+    private var unlocking: Task<Void, Never>?
+    private var promptedForUnlock = false
     private var active = false
 
     private static let key = "projectsConnections"
@@ -132,7 +136,7 @@ final class ProjectsStore {
         if isUnlocked {
             for computer in computers where computer.task == nil { follow(computer) }
         } else {
-            Task { await unlock() }
+            Task { await unlockOnce() }
         }
     }
 
@@ -144,11 +148,25 @@ final class ProjectsStore {
         }
     }
 
+    /// Asks for Face ID at most once per launch. Its prompt makes the app inactive and active again, which must not
+    /// bring it back after it's cancelled.
+    private func unlockOnce() async {
+        if unlocking == nil, promptedForUnlock { return }
+        await unlock()
+    }
+
     /// Reads the tokens, once per launch.
     func unlock() async {
-        guard !isUnlocked, !unlocking else { return }
-        unlocking = true
-        defer { unlocking = false }
+        guard !isUnlocked else { return }
+        promptedForUnlock = true
+        if let unlocking { return await unlocking.value }
+        let task = Task { await loadTokens() }
+        unlocking = task
+        await task.value
+        unlocking = nil
+    }
+
+    private func loadTokens() async {
         do {
             let tokens = try await ProjectsTokens.load()
             for computer in computers { computer.token = tokens[computer.id] }
@@ -248,6 +266,70 @@ final class ProjectsStore {
         computer.task?.cancel()
         computers.removeAll { $0.id == computer.id }
         saveConnections()
+    }
+
+    // MARK: Sessions
+
+    /// Loads each computer's newest sessions for the chat list. `prompting` asks for Face ID even if it was cancelled.
+    func refreshSessions(prompting: Bool = false) async {
+        guard !computers.isEmpty else { return }
+        if prompting { await unlock() } else { await unlockOnce() }
+        guard isUnlocked else { return }
+        await withTaskGroup(of: Void.self) { group in
+            for computer in computers where computer.token != nil {
+                group.addTask { await self.refreshSessions(of: computer) }
+            }
+        }
+    }
+
+    private func refreshSessions(of computer: ProjectsComputer) async {
+        do {
+            let page = try await client(for: computer).sessions()
+            let known = Set(page.sessions.map(\.id))
+            // Pages loaded further down stay, so the list keeps its place, unless sessions are missing in between.
+            let overlaps = computer.sessions.contains { known.contains($0.id) }
+            let older = page.next == nil || !overlaps ? [] : computer.sessions.filter { session in
+                !known.contains(session.id) && session.updatedAt < (page.sessions.last?.updatedAt ?? 0)
+            }
+            computer.sessions = page.sessions + older
+            if older.isEmpty { computer.moreSessions = page.next }
+        } catch {
+            log.error("Loading sessions failed: \(error)")
+        }
+    }
+
+    /// Loads the next page of every computer with more.
+    func loadMoreSessions() async {
+        await withTaskGroup(of: Void.self) { group in
+            for computer in computers where computer.moreSessions != nil {
+                group.addTask { await self.loadMoreSessions(of: computer) }
+            }
+        }
+    }
+
+    private func loadMoreSessions(of computer: ProjectsComputer) async {
+        guard let cursor = computer.moreSessions else { return }
+        do {
+            let page = try await client(for: computer).sessions(cursor: cursor)
+            guard computer.moreSessions == cursor else { return }
+            let known = Set(computer.sessions.map(\.id))
+            computer.sessions += page.sessions.filter { !known.contains($0.id) }
+            computer.moreSessions = page.next
+        } catch {
+            guard !Task.isCancelled else { return }
+            log.error("Loading more sessions failed: \(error)")
+            // Pulling to refresh starts over.
+            computer.moreSessions = nil
+        }
+    }
+
+    /// Resumes a session and returns where to open it.
+    func resume(_ session: ProjectsPastSession, on computer: ProjectsComputer) async throws -> URL {
+        let resumed = try await client(for: computer).resume(id: session.id, agent: session.agent)
+        guard let url = resumed.url else {
+            throw ProjectsError("This session can only be opened on \(computer.connection.displayName).")
+        }
+        return url
     }
 
     // MARK: Requests

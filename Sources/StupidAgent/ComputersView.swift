@@ -56,6 +56,11 @@ struct ComputersView: View {
                     ComputerView(store: store, computer: computer)
                 }
             }
+            .navigationDestination(for: ProjectRoute.self) { route in
+                if let computer = store.computers.first(where: { $0.id == route.computerId }) {
+                    ProjectSessionsView(store: store, computer: computer, route: route)
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
@@ -79,7 +84,7 @@ struct ComputersView: View {
             } message: {
                 Text("Sessions on the computer keep running.")
             }
-            .errorAlert($error)
+            .projectsErrorAlert($error)
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
@@ -88,6 +93,7 @@ struct ComputersView: View {
             default: break
             }
         }
+        .task { await store.unlock() }
         .onDisappear { store.stop() }
     }
 
@@ -100,7 +106,7 @@ struct ComputersView: View {
     }
 
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
-        Task { await run(action, error: $error) }
+        Task { await runProjectsAction(error: $error, action) }
     }
 }
 
@@ -113,7 +119,7 @@ private struct ComputerView: View {
     @State private var creating = false
     @State private var projectName = ""
     @State private var stopping: ProjectsState.Session?
-    /// What's being asked of the computer, such as a project's path while its session starts.
+    /// What's being asked of the computer, such as "new" while a project is created.
     @State private var pending: Set<String> = []
     @State private var notice: String?
     @State private var error: String?
@@ -184,7 +190,7 @@ private struct ComputerView: View {
         } message: {
             Text(stopping?.agent == .opencode ? "It stops what it's doing. You can still continue the session." : "This ends the session on \(computer.connection.displayName).")
         }
-        .errorAlert($error)
+        .projectsErrorAlert($error)
     }
 
     @ViewBuilder private var statusSection: some View {
@@ -216,13 +222,13 @@ private struct ComputerView: View {
     }
 
     @ViewBuilder private func sessionRow(_ session: ProjectsState.Session) -> some View {
-        let detail = [session.title == session.folder ? nil : session.folder, session.agent.name, session.activity, session.started.map(Self.ago)]
+        let detail = [session.title == session.folder ? nil : session.folder, session.agent.name, session.activity, session.started.map(ProjectRow.ago)]
             .compactMap { $0 }.joined(separator: " · ")
         Group {
             if let url = session.remoteURL {
-                Button { openURL(url) } label: { row(title: session.title, detail: detail) }.tint(.primary)
+                Button { openURL(url) } label: { ProjectRow(title: session.title, detail: detail) }.tint(.primary)
             } else {
-                row(title: session.title, detail: detail)
+                ProjectRow(title: session.title, detail: detail)
             }
         }
         .swipeActions {
@@ -233,33 +239,9 @@ private struct ComputerView: View {
     }
 
     private func projectRow(_ project: ProjectsState.Project) -> some View {
-        Menu {
-            ForEach(ProjectsAgent.allCases, id: \.self) { agent in
-                Button("New \(agent.name) Session") { start(key: project.path) { try await $0.startSession(path: project.path, agent: agent) } }
-            }
-        } label: {
-            row(title: project.name, detail: pending.contains(project.path) ? "Starting…" : [project.lastOpened.map(Self.ago), project.path].compactMap { $0 }.joined(separator: " · "))
+        NavigationLink(value: ProjectRoute(computerId: computer.id, path: project.path, name: project.name)) {
+            ProjectRow(title: project.name, detail: [project.lastOpened.map(ProjectRow.ago), project.path].compactMap { $0 }.joined(separator: " · "))
         }
-        .tint(.primary)
-        .disabled(!isLive || pending.contains(project.path))
-    }
-
-    private func row(title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).lineLimit(1)
-            Text(detail)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    private static func ago(_ date: Date) -> String {
-        guard Date().timeIntervalSince(date) >= 60 else { return "now" }
-        return date.formatted(.relative(presentation: .numeric, unitsStyle: .narrow))
     }
 
     /// Starts a session; OpenCode answers with a link to it, which opens. Claude's appears in the list.
@@ -278,29 +260,8 @@ private struct ComputerView: View {
     private func perform(_ key: String, _ action: @escaping @MainActor () async throws -> Void) {
         pending.insert(key)
         Task {
-            await run(action, error: $error)
+            await runProjectsAction(error: $error, action)
             pending.remove(key)
-        }
-    }
-}
-
-/// Runs an action, showing why it failed; a cancelled sign-in or Face ID says nothing.
-@MainActor
-private func run(_ action: @MainActor () async throws -> Void, error: Binding<String?>) async {
-    do {
-        try await action()
-    } catch is CancellationError {
-    } catch let failure {
-        error.wrappedValue = failure.localizedDescription
-    }
-}
-
-private extension View {
-    func errorAlert(_ error: Binding<String?>) -> some View {
-        alert("Something Went Wrong", isPresented: Binding(get: { error.wrappedValue != nil }, set: { if !$0 { error.wrappedValue = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(error.wrappedValue ?? "")
         }
     }
 }
