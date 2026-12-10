@@ -11,12 +11,19 @@ public struct RemoteChatEntry: Codable, Hashable, Identifiable, Sendable {
         public let state: State
     }
 
+    public struct File: Codable, Hashable, Identifiable, Sendable {
+        public let id: String
+        public let name: String
+    }
+
     public let id: String
     /// Orders rows across pages.
     public let order: Int64
     public let kind: Kind
     public let text: String?
     public let steps: [Step]?
+    /// Files sent with the message.
+    public let files: [File]?
     /// Unix milliseconds.
     public let at: Double
 
@@ -64,9 +71,24 @@ public extension ProjectsClient {
         try await get("/api/chats/\(agent.rawValue)/messages", ["id": id, "cursor": cursor], timeout: 60)
     }
 
-    /// Sends a message; without an id, in a new chat.
-    func sendChat(_ agent: ProjectsAgent, id: String?, text: String) async throws -> SentChat {
-        try await post("/api/chats/\(agent.rawValue)/messages", ["id": id ?? "", "text": text])
+    private struct Message: Encodable {
+        let id: String
+        let text: String
+        let files: [String]
+    }
+
+    /// Sends a message with files already uploaded; without an id, in a new chat.
+    func sendChat(_ agent: ProjectsAgent, id: String?, text: String, files: [String] = []) async throws -> SentChat {
+        try await post("/api/chats/\(agent.rawValue)/messages", Message(id: id ?? "", text: text, files: files))
+    }
+
+    /// Puts a file on the computer, to send with a message.
+    func uploadChatFile(_ agent: ProjectsAgent, name: String, data: Data) async throws -> RemoteChatEntry.File {
+        try JSONDecoder().decode(RemoteChatEntry.File.self, from: try await upload(url("/api/chats/\(agent.rawValue)/upload", ["name": name]), data: data))
+    }
+
+    func chatFile(_ agent: ProjectsAgent, id: String) async throws -> Data {
+        try await download(url("/api/chats/\(agent.rawValue)/files", ["file": id]))
     }
 
     func stopChat(_ agent: ProjectsAgent, id: String) async throws {

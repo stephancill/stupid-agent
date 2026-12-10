@@ -85,14 +85,15 @@ struct RemoteChatView: View {
 /// An agent's chat on a computer as a stupid chatkit chat. The computer has the messages; while the agent works, the
 /// rows of its turn come with the state and are replaced by the stored ones when it ends.
 @MainActor @Observable
-final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable {
+final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable, ChatAlbumSending {
     /// What the agent asks permission for.
     private(set) var request: RemoteChatState.Request?
 
     @ObservationIgnored let network = ChatNetwork.agent
     @ObservationIgnored let key: String
     @ObservationIgnored let canReply = false
-    @ObservationIgnored let acceptsAttachments = false
+    /// The other agents go on in their own apps, which take files.
+    var acceptsAttachments: Bool { agent == .hermes }
     @ObservationIgnored let pollInterval: Duration? = nil
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored var onConnectionLost: ((Error?) -> Void)?
@@ -114,6 +115,9 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     /// The rows of the turn in progress, by id.
     @ObservationIgnored private var live: [String: RemoteChatEntry] = [:]
     @ObservationIgnored private var following: Task<Void, Never>?
+    /// The ids of files being fetched, and of those that couldn't be.
+    @ObservationIgnored private var fetching: Set<String> = []
+    @ObservationIgnored private var unavailable: Set<String> = []
 
     init(client: ProjectsClient, connection: ProjectsConnection, route: RemoteChatRoute) {
         self.client = client
@@ -126,11 +130,11 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         agentUser = ChatUser(id: "agent", name: route.agent.name, avatarURL: AgentAvatar.url(for: connection))
     }
 
+    private static let directory = FileManager.default.temporaryDirectory.appending(path: "remote-chats", directoryHint: .isDirectory)
     private static var clearedStores = false
 
     /// Where one opening of a chat keeps its messages, so none stay on the phone.
     static func temporaryStore() throws -> ChatStore {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "remote-chats", directoryHint: .isDirectory)
         if !clearedStores {
             try? FileManager.default.removeItem(at: directory)
             clearedStores = true
@@ -173,13 +177,52 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     private func message(for entry: RemoteChatEntry) -> ChatMessage {
         switch entry.kind {
         case .user:
-            ChatMessage(id: entry.id, sender: AgentChatAdapter.user, timestamp: entry.date, text: entry.text, isOwn: true)
+            ChatMessage(id: entry.id, sender: AgentChatAdapter.user, timestamp: entry.date, text: entry.text?.isEmpty == false ? entry.text : nil, embeds: (entry.files ?? []).map(embed), isOwn: true)
         case .agent:
             ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: entry.text, isMarkdown: true, isOwn: false)
         case .steps:
             ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: nil, embeds: [.activity(Self.activity(for: entry.steps ?? []))], isOwn: false)
         case .notice:
             ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: entry.text, isOwn: false, isNotice: true)
+        }
+    }
+
+    // MARK: Files
+
+    private static func localURL(of file: RemoteChatEntry.File) -> URL {
+        directory.appending(path: "files").appending(path: file.id)
+    }
+
+    private static func store(_ data: Data, for file: RemoteChatEntry.File) throws {
+        let url = localURL(of: file)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+    }
+
+    /// An image shows itself and anything else is a file that opens, once it's on the phone.
+    private func embed(for file: RemoteChatEntry.File) -> ChatEmbed {
+        let url = Self.localURL(of: file)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            if unavailable.contains(file.id) { return .file(url: url, filename: file.name, subtitle: "Not available", thumbnailURL: nil) }
+            fetch(file)
+            return .pending(title: file.name)
+        }
+        if AgentChatAdapter.imageExtensions.contains(url.pathExtension.lowercased()), let size = AgentChatAdapter.imageSize(at: url) {
+            return .image(url: url, aspectRatio: size.width / size.height, alt: file.name, link: nil, opensViewer: true)
+        }
+        return .file(url: url, filename: file.name, subtitle: AgentChatAdapter.fileSize(at: url), thumbnailURL: nil)
+    }
+
+    private func fetch(_ file: RemoteChatEntry.File) {
+        guard fetching.insert(file.id).inserted else { return }
+        Task {
+            do {
+                try Self.store(try await client.chatFile(agent, id: file.id), for: file)
+            } catch {
+                unavailable.insert(file.id)
+            }
+            fetching.remove(file.id)
+            onChange?()
         }
     }
 
@@ -211,7 +254,13 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
             onStart?(started.url)
             return nil
         }
-        let sent = try await client.sendChat(agent, id: sessionId, text: message.text)
+        var files: [String] = []
+        for attachment in message.attachments {
+            let file = try await client.uploadChatFile(agent, name: attachment.filename, data: attachment.data)
+            try Self.store(attachment.data, for: file)
+            files.append(file.id)
+        }
+        let sent = try await client.sendChat(agent, id: sessionId, text: message.text, files: files)
         // The kit swaps its sending copy for this row; a turn that has ended already has its stored one.
         if live[sent.entry.id] == nil {
             live[sent.entry.id] = sent.entry

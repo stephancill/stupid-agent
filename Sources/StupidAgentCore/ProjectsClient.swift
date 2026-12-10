@@ -306,6 +306,25 @@ public struct ProjectsClient: Sendable {
         return url
     }
 
+    func upload(_ url: URL, data: Data) async throws -> Data {
+        var request = URLRequest(url: url, timeoutInterval: 120)
+        request.httpMethod = "POST"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.httpBody = data
+        let (answer, response) = try await session.data(for: request)
+        try await Self.check(response) { answer }
+        return answer
+    }
+
+    func download(_ url: URL) async throws -> Data {
+        var request = URLRequest(url: url, timeoutInterval: 60)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        try await Self.check(response) { data }
+        return data
+    }
+
     func get<Answer: Decodable>(_ path: String, _ query: [String: String?], timeout: TimeInterval) async throws -> Answer {
         var request = URLRequest(url: url(path, query), timeoutInterval: timeout)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

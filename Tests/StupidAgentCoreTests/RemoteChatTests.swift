@@ -28,6 +28,25 @@ import Testing
         #expect(urls == ["https://\(host)/api/chats/hermes/messages", "https://\(host)/api/chats/hermes/messages?id=new&cursor=0", "https://\(host)/api/chats/hermes/stop"])
     }
 
+    @Test func files() async throws {
+        let host = "files.example.com"
+        OAuthMockProtocol.enqueue(host, [
+            (200, #"{"id":"0123456789abcdef/my photo.jpg","name":"my photo.jpg"}"#),
+            (200, #"{"id":"s","entry":{"id":"live-1","order":1,"kind":"user","text":"","at":1,"files":[{"id":"0123456789abcdef/my photo.jpg","name":"my photo.jpg"}]}}"#),
+            (200, "jpeg"),
+            (413, "Files can be up to 25 MB"),
+        ])
+        let client = ProjectsClient(base: URL(string: "https://\(host)")!, token: "t", session: OAuthMockProtocol.session())
+        let file = try await client.uploadChatFile(.hermes, name: "my photo.jpg", data: Data("jpeg".utf8))
+        #expect(try await client.sendChat(.hermes, id: "s", text: "", files: [file.id]).entry.files == [file])
+        #expect(try await client.chatFile(.hermes, id: file.id) == Data("jpeg".utf8))
+        await #expect(throws: ProjectsError("Files can be up to 25 MB")) { try await client.uploadChatFile(.hermes, name: "big", data: Data()) }
+        let requests = try #require(OAuthMockProtocol.lock.withLock { OAuthMockProtocol.requests[host] })
+        #expect(requests[0].url?.absoluteString == "https://\(host)/api/chats/hermes/upload?name=my%20photo.jpg")
+        #expect(requests[0].value(forHTTPHeaderField: "Content-Type") == "application/octet-stream")
+        #expect(requests[2].url?.query(percentEncoded: false) == "file=0123456789abcdef/my photo.jpg")
+    }
+
     @Test func sessionsOfUnknownAgentsAreLeftOut() throws {
         func row(_ agent: String) -> String { #"{"agent":"\#(agent)","id":"1","title":"T","preview":"","path":"","project":"Hermes","updatedAt":1}"# }
         let page = try JSONDecoder().decode(ProjectsClient.SessionsPage.self, from: Data(#"{"sessions":[\#(row("hermes")),\#(row("newer"))],"next":null}"#.utf8))

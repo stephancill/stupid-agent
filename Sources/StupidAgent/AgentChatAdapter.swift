@@ -225,11 +225,11 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         return .file(url: url, filename: name, subtitle: Self.fileSize(at: url), thumbnailURL: nil)
     }
 
-    private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp", "heic", "bmp"]
+    static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp", "heic", "bmp"]
     private static var imageSizes: [URL: CGSize] = [:]
 
     /// The image's size in pixels, read from its header once.
-    private static func imageSize(at url: URL) -> CGSize? {
+    static func imageSize(at url: URL) -> CGSize? {
         if let size = imageSizes[url] { return size }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -243,7 +243,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         return size
     }
 
-    private static func fileSize(at url: URL) -> String? {
+    static func fileSize(at url: URL) -> String? {
         guard let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
         return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
