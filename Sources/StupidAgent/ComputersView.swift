@@ -240,7 +240,14 @@ private struct ComputerView: View {
         let detail = [session.title == session.folder ? nil : session.folder, session.agent.name, session.activity, session.started.map(ProjectRow.ago)]
             .compactMap { $0 }.joined(separator: " · ")
         Group {
-            if let url = session.remoteURL {
+            if session.agent.chatsHere, let id = session.sessionId {
+                Button {
+                    openChat(RemoteChatRoute(computerId: computer.id, agent: session.agent, sessionId: id, title: session.title, project: .existing(path: session.cwd, name: session.folder)))
+                } label: {
+                    ProjectRow(title: session.title, detail: detail)
+                }
+                .tint(.primary)
+            } else if let url = session.remoteURL {
                 Button { openURL(url) } label: { ProjectRow(title: session.title, detail: detail) }.tint(.primary)
             } else {
                 ProjectRow(title: session.title, detail: detail)

@@ -187,8 +187,8 @@ struct ConversationsView: View {
 
     private func open(_ chat: RemoteChat) {
         guard let computer = model.projects.computers.first(where: { $0.id == chat.computerId }) else { return }
-        if chat.session.agent == .hermes {
-            path = [.remote(RemoteChatRoute(computerId: computer.id, agent: .hermes, sessionId: chat.session.id, title: chat.session.title))]
+        if chat.session.agent.chatsHere {
+            path = [.remote(.existing(chat.session, on: computer.id))]
             return
         }
         opening = chat.id

@@ -154,6 +154,9 @@ public enum ProjectsAgent: String, CaseIterable, Decodable, Sendable {
     /// The agents that work in a project's folder.
     public static let coding: [ProjectsAgent] = [.claude, .opencode]
 
+    /// Whether its chats are in this app, rather than in an app of its own.
+    public var chatsHere: Bool { self != .opencode }
+
     public var name: String {
         switch self {
         case .claude: "Claude Code"
@@ -248,6 +251,11 @@ public struct ProjectsPastSession: Decodable, Hashable, Identifiable, Sendable {
 
 /// Calls one instance's API with its token.
 public struct ProjectsClient: Sendable {
+    /// The computer asks before doing something; sending it again with consent goes ahead.
+    public struct NeedsConsent: Error, Equatable {
+        public let message: String
+    }
+
     public struct Unauthorized: Error, LocalizedError {
         public init() {}
         public var errorDescription: String? { "Sign in again." }
@@ -417,6 +425,7 @@ public struct ProjectsClient: Sendable {
         guard status != 401 else { throw Unauthorized() }
         guard (200 ..< 300).contains(status) else {
             let message = String(decoding: try await body(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if status == 428 { throw NeedsConsent(message: message) }
             throw ProjectsError(message.isEmpty ? "The computer couldn't do that. Try again." : message)
         }
     }

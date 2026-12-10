@@ -75,11 +75,23 @@ public extension ProjectsClient {
         let id: String
         let text: String
         let files: [String]
+        var path: String?
+        var name: String?
+        var takeOver: Bool?
     }
 
-    /// Sends a message with files already uploaded; without an id, in a new chat.
-    func sendChat(_ agent: ProjectsAgent, id: String?, text: String, files: [String] = []) async throws -> SentChat {
-        try await post("/api/chats/\(agent.rawValue)/messages", Message(id: id ?? "", text: text, files: files))
+    /// Sends a message with files already uploaded; without an id, in a new chat working in the project. `consented`
+    /// answers a `NeedsConsent` it threw.
+    func sendChat(_ agent: ProjectsAgent, id: String?, text: String, files: [String] = [], project: ProjectChoice = .none, consented: Bool = false) async throws -> SentChat {
+        var message = Message(id: id ?? "", text: text, files: files, takeOver: consented ? true : nil)
+        if id == nil {
+            switch project {
+            case .none: break
+            case let .existing(path, _): message.path = path
+            case let .new(name): message.name = name
+            }
+        }
+        return try await post("/api/chats/\(agent.rawValue)/messages", message)
     }
 
     /// Puts a file on the computer, to send with a message.

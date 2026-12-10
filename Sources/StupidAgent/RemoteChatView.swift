@@ -16,13 +16,17 @@ struct RemoteChatRoute: Hashable {
     /// Tells new chats apart.
     var newChat = UUID()
 
+    static func existing(_ session: ProjectsPastSession, on computerId: String) -> RemoteChatRoute {
+        RemoteChatRoute(computerId: computerId, agent: session.agent, sessionId: session.id, title: session.title, project: session.path.isEmpty ? .none : .existing(path: session.path, name: session.project))
+    }
+
     /// A chat that starts with its first message.
     static func new(on computer: ProjectsComputer, agent: ProjectsAgent, project: ProjectChoice = .none) -> RemoteChatRoute {
         RemoteChatRoute(computerId: computer.id, agent: agent, sessionId: nil, title: agent.name, project: project)
     }
 }
 
-/// A chat with an agent on a computer. Claude Code's and OpenCode's go on in their own apps after the first message.
+/// A chat with an agent on a computer. OpenCode's go on in its own app after the first message.
 struct RemoteChatView: View {
     let store: ProjectsStore
     let route: RemoteChatRoute
@@ -41,10 +45,19 @@ struct RemoteChatView: View {
                         isPresented: Binding(get: { chat.request != nil }, set: { _ in })
                     ) {
                         ForEach(chat.request?.choices ?? [], id: \.self) { choice in
-                            Button(Self.label(for: choice), role: choice == "deny" ? .cancel : nil) { chat.answer(choice) }
+                            Button(Self.label(for: choice, isPermission: chat.request?.choices.contains("once") == true), role: choice == "deny" ? .cancel : nil) { chat.answer(choice) }
                         }
                     } message: {
                         Text(chat.request?.detail ?? "")
+                    }
+                    .alert(
+                        "Move Chat Here?",
+                        isPresented: Binding(get: { chat.consent != nil }, set: { if !$0 { chat.resolveConsent(false) } })
+                    ) {
+                        Button("Cancel", role: .cancel) { chat.resolveConsent(false) }
+                        Button("Move Here") { chat.resolveConsent(true) }
+                    } message: {
+                        Text(chat.consent ?? "")
                     }
             } else if let error {
                 ContentUnavailableView("Couldn\u{2019}t Open Chat", systemImage: "exclamationmark.bubble", description: Text(error))
@@ -71,13 +84,13 @@ struct RemoteChatView: View {
         }
     }
 
-    private static func label(for choice: String) -> String {
+    private static func label(for choice: String, isPermission: Bool) -> String {
         switch choice {
         case "once": "Allow Once"
         case "session": "Allow for This Chat"
         case "always": "Always Allow"
-        case "deny": "Don\u{2019}t Allow"
-        default: choice.capitalized
+        case "deny": isPermission ? "Don\u{2019}t Allow" : "Skip"
+        default: choice
         }
     }
 }
@@ -88,12 +101,13 @@ struct RemoteChatView: View {
 final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable, ChatAlbumSending {
     /// What the agent asks permission for.
     private(set) var request: RemoteChatState.Request?
+    /// What sending the message would do, for the user to agree to.
+    private(set) var consent: String?
 
     @ObservationIgnored let network = ChatNetwork.agent
     @ObservationIgnored let key: String
     @ObservationIgnored let canReply = false
-    /// The other agents go on in their own apps, which take files.
-    var acceptsAttachments: Bool { agent == .hermes }
+    var acceptsAttachments: Bool { agent.chatsHere }
     @ObservationIgnored let pollInterval: Duration? = nil
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored var onConnectionLost: ((Error?) -> Void)?
@@ -109,6 +123,9 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     @ObservationIgnored private let title: String
     @ObservationIgnored private let project: ProjectChoice
     @ObservationIgnored private var isStarting = false
+    @ObservationIgnored private var hasSent = false
+    @ObservationIgnored private var answeredRequest: String?
+    @ObservationIgnored private var consentContinuation: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private let agentUser: ChatUser
     @ObservationIgnored private var sessionId: String?
     @ObservationIgnored private var turn: RemoteChatState?
@@ -243,7 +260,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     }
 
     func send(_ message: ChatOutgoing) async throws -> String? {
-        guard agent == .hermes else {
+        guard agent.chatsHere else {
             isStarting = true
             onChange?()
             defer {
@@ -260,7 +277,14 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
             try Self.store(attachment.data, for: file)
             files.append(file.id)
         }
-        let sent = try await client.sendChat(agent, id: sessionId, text: message.text, files: files)
+        let sent: ProjectsClient.SentChat
+        do {
+            sent = try await client.sendChat(agent, id: sessionId, text: message.text, files: files, project: project)
+        } catch let needed as ProjectsClient.NeedsConsent {
+            guard await askConsent(needed.message) else { throw ProjectsError("Not sent.") }
+            sent = try await client.sendChat(agent, id: sessionId, text: message.text, files: files, project: project, consented: true)
+        }
+        hasSent = true
         // The kit swaps its sending copy for this row; a turn that has ended already has its stored one.
         if live[sent.entry.id] == nil {
             live[sent.entry.id] = sent.entry
@@ -273,6 +297,17 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         return sent.entry.id
     }
 
+    private func askConsent(_ message: String) async -> Bool {
+        consent = message
+        return await withCheckedContinuation { consentContinuation = $0 }
+    }
+
+    func resolveConsent(_ agreed: Bool) {
+        consent = nil
+        consentContinuation?.resume(returning: agreed)
+        consentContinuation = nil
+    }
+
     func stop() {
         guard let sessionId else { return }
         perform { try await $0.client.stopChat($0.agent, id: sessionId) }
@@ -281,6 +316,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     func answer(_ choice: String) {
         guard let sessionId, let request else { return }
         self.request = nil
+        answeredRequest = request.id
         perform { try await $0.client.answerChat($0.agent, id: sessionId, request: request.id, choice: choice) }
     }
 
@@ -329,14 +365,16 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     private func receive(_ new: RemoteChatState, catchingUp: Bool) async {
         let old = turn
         turn = new
-        if request != new.request { request = new.request }
+        // An answer takes a moment to arrive, and until then the old request keeps coming.
+        let asked = new.request?.id == answeredRequest ? nil : new.request
+        if request != asked { request = asked }
         do {
             let entries = new.entries ?? []
             let changed = entries.filter { live[$0.id] != $0 }
             for entry in changed { live[entry.id] = entry }
             if !changed.isEmpty { try history?.write(changed.map(Self.record)) }
             // The turn ended, or the connection did and it may have: the stored messages take the rows' place.
-            if new.status == .idle, catchingUp || !live.isEmpty {
+            if new.status == .idle, catchingUp || !live.isEmpty || (old != nil && old?.turn != new.turn) {
                 let page = try await fetch(.newest)
                 try history?.apply(newest: page)
                 try history?.delete(ids: Array(live.keys))
@@ -345,7 +383,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         } catch {
             if !Task.isCancelled { onError?(error) }
         }
-        if let failure = new.error, let old, old.turn != new.turn { onError?(ProjectsError(failure)) }
+        if let failure = new.error, hasSent, old?.error != failure { onError?(ProjectsError(failure)) }
         onChange?()
     }
 

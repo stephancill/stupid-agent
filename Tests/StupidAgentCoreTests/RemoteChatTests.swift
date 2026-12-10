@@ -28,6 +28,23 @@ import Testing
         #expect(urls == ["https://\(host)/api/chats/hermes/messages", "https://\(host)/api/chats/hermes/messages?id=new&cursor=0", "https://\(host)/api/chats/hermes/stop"])
     }
 
+    @Test func consentAndProjects() async throws {
+        let host = "consent.example.com"
+        let sent = #"{"id":"s","entry":{"id":"live-1","order":1,"kind":"user","text":"hi","at":1}}"#
+        OAuthMockProtocol.enqueue(host, [(428, "Claude is busy."), (200, sent), (200, sent), (200, sent)])
+        let client = ProjectsClient(base: URL(string: "https://\(host)")!, token: "t", session: OAuthMockProtocol.session())
+        await #expect(throws: ProjectsClient.NeedsConsent(message: "Claude is busy.")) { try await client.sendChat(.claude, id: "s", text: "hi") }
+        _ = try await client.sendChat(.claude, id: "s", text: "hi", project: .new(name: "ignored"), consented: true)
+        _ = try await client.sendChat(.claude, id: nil, text: "hi", project: .existing(path: "/p", name: "p"))
+        _ = try await client.sendChat(.claude, id: nil, text: "hi", project: .new(name: "n"))
+        let bodies = try #require(OAuthMockProtocol.lock.withLock { OAuthMockProtocol.requests[host] }).map {
+            try #require(JSONSerialization.jsonObject(with: $0.httpBody ?? Data()) as? [String: Any])
+        }
+        #expect(bodies.map { $0["takeOver"] as? Bool } == [nil, true, nil, nil])
+        #expect(bodies.map { $0["path"] as? String } == [nil, nil, "/p", nil])
+        #expect(bodies.map { $0["name"] as? String } == [nil, nil, nil, "n"])
+    }
+
     @Test func files() async throws {
         let host = "files.example.com"
         OAuthMockProtocol.enqueue(host, [

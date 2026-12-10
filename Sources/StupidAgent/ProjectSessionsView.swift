@@ -95,6 +95,10 @@ struct ProjectSessionsView: View {
     }
 
     private func open(_ session: ProjectsPastSession) {
+        if session.agent.chatsHere {
+            openChat(.existing(session, on: computer.id))
+            return
+        }
         opening = session.id
         Task {
             await runProjectsAction(error: $error) { openURL(try await store.resume(session, on: computer)) }
