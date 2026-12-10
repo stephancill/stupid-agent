@@ -544,6 +544,7 @@ enum VoiceAskLog {
     }
 }
 
+#if DEBUG
 struct VoiceAskLogView: View {
     @State private var lines = VoiceAskLog.read()
     @State private var confirmingClear = false
@@ -576,4 +577,5 @@ struct VoiceAskLogView: View {
         }
     }
 }
+#endif
 #endif

@@ -36,7 +36,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Workspace")
                 } footer: {
-                    Text("The agent works in this app's folder, which you can open in the Files app under On My iPhone → stupid agent. Code it runs on your iPhone can use anything the app can, including data you've allowed it to access. It always asks before changing its instructions, skills, commands and views, and, once a request has read the web or another computer, before saving a memory or running code.")
+                    Text("The agent's files are in the Files app under On My iPhone → stupid agent. Code it runs can use anything the app can, including data you've allowed it to access. It always asks before changing its instructions, skills, commands and views, and, once a request has read the web or another computer, before saving a memory or running code.")
                 }
 
                 Section {
@@ -48,7 +48,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Tools")
                 } footer: {
-                    Text("The agent can search the web, read pages, run JavaScript, download files and run commands on your computers over SSH. Searches go to the provider chosen here; neither needs an API key.")
+                    Text("The agent's searches go to this provider. No API key needed.")
                 }
 
                 Section {
@@ -64,9 +64,9 @@ struct SettingsView: View {
                     Text(Features.keyboard ? "Keyboard" : "Fast Model")
                 } footer: {
                     if Features.keyboard {
-                        Text("Ask for reminders, events, alarms, timers and writing from the stupid agent keyboard in any app. It uses the chat model's account (\(currentAccountName)) with a fast model, which also names conversations; leave it empty for \(assistantModelPlaceholder).")
+                        Text("Answers keyboard and Action Button requests and names conversations, using your \(currentAccountName) account. Leave it empty for \(assistantModelPlaceholder).")
                     } else {
-                        Text("The Action Button and conversation titles use the chat model's account (\(currentAccountName)) with a fast model; leave it empty for \(assistantModelPlaceholder).")
+                        Text("Answers Action Button requests and names conversations, using your \(currentAccountName) account. Leave it empty for \(assistantModelPlaceholder).")
                     }
                 }
 
@@ -74,11 +74,13 @@ struct SettingsView: View {
                     if !Features.keyboard {
                         NavigationLink("Permissions") { KeyboardSetupView() }
                     }
+                    #if DEBUG
                     NavigationLink("Voice Request Log") { VoiceAskLogView() }
+                    #endif
                 } header: {
                     Text("Action Button")
                 } footer: {
-                    Text("Add the \u{201C}Ask stupid agent\u{201D} control to the Action Button in Settings → Action Button → Controls. It listens without opening the app, runs your request with the fast model and shows the reply in a Live Activity. It uses the microphone and speech permissions from \(Features.keyboard ? "Set Up Keyboard" : "Permissions").")
+                    Text("To ask without opening the app, choose the \u{201C}Ask stupid agent\u{201D} control in Settings → Action Button → Controls, and allow the microphone and speech recognition in \(Features.keyboard ? "Set Up Keyboard" : "Permissions").")
                 }
 
                 Section {
@@ -89,7 +91,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Browser")
                 } footer: {
-                    Text("The agent uses web pages in a browser it shows you, which keeps sites signed in. Clearing signs it out of every site.")
+                    Text("The agent's browser keeps you signed in to sites.")
                 }
 
                 if let error = saveError ?? model.settingsStorageError {

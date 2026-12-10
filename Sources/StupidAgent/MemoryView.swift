@@ -19,7 +19,7 @@ struct MemoryView: View {
             Section {
                 NavigationLink("Instructions") { InstructionsEditor(store: store) }
             } footer: {
-                Text("How the agent should work, in every conversation. It's AGENTS.md in the workspace.")
+                Text("How the agent should work, in every conversation.")
             }
 
             Section {

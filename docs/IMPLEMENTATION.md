@@ -299,7 +299,7 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   background task) the activity ends and stays on the Lock Screen for a minute.
 - **Diagnostics:** every step (the app's state when the intent runs, whether Live Activities are enabled, the
   activity, the audio session, the engine, the answer's duration, errors with domain and code) goes to
-  `voice-ask.log` in Application Support, shown in Settings → Action Button → Voice Request Log. It holds no
+  `voice-ask.log` in Application Support, shown in debug builds in Settings → Action Button → Voice Request Log. It holds no
   transcripts or replies.
 - **Permissions:** the microphone, speech recognition, Reminders, Calendars and alarms granted in Set Up Keyboard; the
   intent can't prompt from the background and says where to allow them. `Info.plist` adds `NSSupportsLiveActivities`
