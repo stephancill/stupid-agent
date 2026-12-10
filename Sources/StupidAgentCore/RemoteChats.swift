@@ -1,0 +1,84 @@
+import Foundation
+
+/// A row of a chat with an agent on a computer.
+public struct RemoteChatEntry: Codable, Hashable, Identifiable, Sendable {
+    public enum Kind: String, Codable, Sendable { case user, agent, steps, notice }
+
+    public struct Step: Codable, Hashable, Sendable {
+        public enum State: String, Codable, Sendable { case running, done, failed }
+        public let title: String
+        public let detail: String?
+        public let state: State
+    }
+
+    public let id: String
+    /// Orders rows across pages.
+    public let order: Int64
+    public let kind: Kind
+    public let text: String?
+    public let steps: [Step]?
+    /// Unix milliseconds.
+    public let at: Double
+
+    public var date: Date { Date(timeIntervalSince1970: at / 1000) }
+    public var isWorking: Bool { steps?.contains { $0.state == .running } == true }
+}
+
+/// What the agent is doing in a chat now.
+public struct RemoteChatState: Decodable, Equatable, Sendable {
+    public enum Status: String, Decodable, Sendable { case idle, running, waiting }
+
+    /// Something the agent may only do with permission.
+    public struct Request: Decodable, Equatable, Sendable {
+        public let id: String
+        public let title: String
+        public let detail: String
+        public let choices: [String]
+    }
+
+    public let status: Status
+    /// The rows of the turn in progress.
+    public let entries: [RemoteChatEntry]?
+    public let request: Request?
+    public let error: String?
+    /// Changes when a turn ends.
+    public let turn: String
+}
+
+public extension ProjectsClient {
+    struct ChatPage: Decodable, Sendable {
+        public let entries: [RemoteChatEntry]
+        /// The cursor of the page before this one.
+        public let next: String?
+    }
+
+    struct SentChat: Decodable, Sendable {
+        /// The chat's id, for a new one.
+        public let id: String
+        public let entry: RemoteChatEntry
+    }
+
+    private struct Done: Decodable {}
+
+    func chatMessages(_ agent: ProjectsAgent, id: String, cursor: String? = nil) async throws -> ChatPage {
+        try await get("/api/chats/\(agent.rawValue)/messages", ["id": id, "cursor": cursor], timeout: 60)
+    }
+
+    /// Sends a message; without an id, in a new chat.
+    func sendChat(_ agent: ProjectsAgent, id: String?, text: String) async throws -> SentChat {
+        try await post("/api/chats/\(agent.rawValue)/messages", ["id": id ?? "", "text": text])
+    }
+
+    func stopChat(_ agent: ProjectsAgent, id: String) async throws {
+        let _: Done = try await post("/api/chats/\(agent.rawValue)/stop", ["id": id])
+    }
+
+    func answerChat(_ agent: ProjectsAgent, id: String, request: String, choice: String) async throws {
+        let _: Done = try await post("/api/chats/\(agent.rawValue)/answer", ["id": id, "request": request, "choice": choice])
+    }
+
+    /// The chat's state now and on every change, until the connection ends.
+    func chatStates(_ agent: ProjectsAgent, id: String, onConnect: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<RemoteChatState, Error> {
+        events(url("/api/chats/\(agent.rawValue)/events", ["id": id]), onConnect: onConnect)
+    }
+}

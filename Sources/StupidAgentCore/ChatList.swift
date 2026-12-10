@@ -16,7 +16,7 @@ public struct RemoteChat: Identifiable, Hashable, Sendable {
 
     /// Where it is, and the last thing said in it.
     public var preview: String {
-        let place = "\(session.project) on \(computerName)"
+        let place = "\(session.agent == .hermes ? session.agent.name : session.project) on \(computerName)"
         return session.preview.isEmpty ? place : "\(place)\n\(plainText(markdown: session.preview))"
     }
 }

@@ -3,9 +3,15 @@
 import StupidAgentCore
 import SwiftUI
 
+/// A chat on this device, or with an agent on a computer.
+private enum ChatRoute: Hashable {
+    case conversation(UUID)
+    case remote(RemoteChatRoute)
+}
+
 struct ConversationsView: View {
     @Environment(AppModel.self) private var model
-    @State private var path: [UUID] = []
+    @State private var path: [ChatRoute] = []
     @State private var showSettings = false
     @State private var choosingModel = false
     @State private var showComputers = false
@@ -87,11 +93,17 @@ struct ConversationsView: View {
             }
             .projectsErrorAlert($error)
             .navigationTitle("Chats")
-            .navigationDestination(for: UUID.self) { id in
-                if let session = model.session(for: id) {
-                    AgentChatView(session: session)
-                } else {
-                    ContentUnavailableView("Chat Not Found", systemImage: "exclamationmark.bubble")
+            .navigationDestination(for: ChatRoute.self) { route in
+                switch route {
+                case let .conversation(id):
+                    if let session = model.session(for: id) {
+                        AgentChatView(session: session)
+                    } else {
+                        ContentUnavailableView("Chat Not Found", systemImage: "exclamationmark.bubble")
+                    }
+                case let .remote(route):
+                    RemoteChatView(store: model.projects, route: route)
+                        .id(route)
                 }
             }
             .toolbar {
@@ -114,7 +126,7 @@ struct ConversationsView: View {
                 SettingsView()
             }
             .sheet(isPresented: $showComputers, onDismiss: { Task { await model.projects.refreshSessions() } }) {
-                ComputersView(store: model.projects)
+                ComputersView(store: model.projects) { path = [.remote($0)] }
             }
             .sheet(isPresented: $choosingModel) {
                 ModelPickerView()
@@ -147,8 +159,8 @@ struct ConversationsView: View {
         guard request > handledNewChatRequest else { return }
         handledNewChatRequest = request
         guard model.isConfigured else { return }
-        if let current = path.last, model.session(for: current)?.messages.isEmpty == true { return }
-        path = [model.newConversation()]
+        if case let .conversation(current) = path.last, model.session(for: current)?.messages.isEmpty == true { return }
+        path = [.conversation(model.newConversation())]
     }
 
     @ViewBuilder private func row(_ item: ChatListItem) -> some View {
@@ -156,7 +168,7 @@ struct ConversationsView: View {
         case let .conversation(conversation):
             ConversationRow(title: conversation.title, preview: conversation.preview ?? "No messages yet", date: conversation.updatedAt)
                 // The link without its chevron: the row draws one beside the time, as Messages does.
-                .background(NavigationLink(value: conversation.id) { EmptyView() }.opacity(0))
+                .background(NavigationLink(value: ChatRoute.conversation(conversation.id)) { EmptyView() }.opacity(0))
                 .swipeActions {
                     Button("Delete", role: .destructive) { pendingDelete = conversation }
                 }
@@ -171,6 +183,10 @@ struct ConversationsView: View {
 
     private func open(_ chat: RemoteChat) {
         guard let computer = model.projects.computers.first(where: { $0.id == chat.computerId }) else { return }
+        if chat.session.agent == .hermes {
+            path = [.remote(RemoteChatRoute(computerId: computer.id, agent: .hermes, sessionId: chat.session.id, title: chat.session.title))]
+            return
+        }
         opening = chat.id
         Task {
             await runProjectsAction(error: $error) { openURL(try await model.projects.resume(chat.session, on: computer)) }
@@ -178,11 +194,29 @@ struct ConversationsView: View {
         }
     }
 
-    private var newChatButton: some View {
-        Button("New Chat", systemImage: "square.and.pencil") {
-            path = [model.newConversation()]
+    /// Tapping starts a chat here; holding offers the agents on computers.
+    @ViewBuilder private var newChatButton: some View {
+        let computers = model.projects.computers.filter(\.connection.hasHermes)
+        if computers.isEmpty {
+            Button("New Chat", systemImage: "square.and.pencil", action: startChat)
+                .disabled(!model.isConfigured)
+        } else {
+            Menu("New Chat", systemImage: "square.and.pencil") {
+                Button("New Chat", action: startChat)
+                    .disabled(!model.isConfigured)
+                ForEach(computers) { computer in
+                    Button("Hermes on \(computer.connection.displayName)") {
+                        path = [.remote(RemoteChatRoute(computerId: computer.id, agent: .hermes, sessionId: nil, title: "Hermes"))]
+                    }
+                }
+            } primaryAction: {
+                if model.isConfigured { startChat() }
+            }
         }
-        .disabled(!model.isConfigured)
+    }
+
+    private func startChat() {
+        path = [.conversation(model.newConversation())]
     }
 }
 

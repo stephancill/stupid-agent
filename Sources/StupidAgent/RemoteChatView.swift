@@ -1,0 +1,280 @@
+// The app is iOS-only; the guard lets `swift test` build the package on macOS for the core tests.
+#if os(iOS)
+import Observation
+import StupidAgentCore
+import StupidChatKit
+import SwiftUI
+
+struct RemoteChatRoute: Hashable {
+    let computerId: String
+    let agent: ProjectsAgent
+    /// Nil for a new chat.
+    let sessionId: String?
+    let title: String
+    /// Tells new chats apart.
+    var newChat = UUID()
+}
+
+/// A chat with an agent on a computer.
+struct RemoteChatView: View {
+    let store: ProjectsStore
+    let route: RemoteChatRoute
+    @State private var chat: RemoteChatAdapter?
+    @State private var messages: ChatStore?
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let chat, let messages {
+                NetworkChatView(viewModel: AdapterChatViewModel(adapter: chat, accountId: route.computerId, store: messages))
+                    .alert(
+                        chat.request?.title ?? "",
+                        isPresented: Binding(get: { chat.request != nil }, set: { _ in })
+                    ) {
+                        ForEach(chat.request?.choices ?? [], id: \.self) { choice in
+                            Button(Self.label(for: choice), role: choice == "deny" ? .cancel : nil) { chat.answer(choice) }
+                        }
+                    } message: {
+                        Text(chat.request?.detail ?? "")
+                    }
+            } else if let error {
+                ContentUnavailableView("Couldn\u{2019}t Open Chat", systemImage: "exclamationmark.bubble", description: Text(error))
+            } else {
+                ProgressView()
+            }
+        }
+        .task { open() }
+    }
+
+    private func open() {
+        guard chat == nil, let computer = store.computers.first(where: { $0.id == route.computerId }) else { return }
+        do {
+            let client = try store.client(for: computer)
+            messages = try RemoteChatAdapter.temporaryStore()
+            chat = RemoteChatAdapter(client: client, computerName: computer.connection.displayName, route: route)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private static func label(for choice: String) -> String {
+        switch choice {
+        case "once": "Allow Once"
+        case "session": "Allow for This Chat"
+        case "always": "Always Allow"
+        case "deny": "Don\u{2019}t Allow"
+        default: choice.capitalized
+        }
+    }
+}
+
+/// An agent's chat on a computer as a stupid chatkit chat. The computer has the messages; while the agent works, the
+/// rows of its turn come with the state and are replaced by the stored ones when it ends.
+@MainActor @Observable
+final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable {
+    /// What the agent asks permission for.
+    private(set) var request: RemoteChatState.Request?
+
+    @ObservationIgnored let network = ChatNetwork.agent
+    @ObservationIgnored let key: String
+    @ObservationIgnored let canReply = false
+    @ObservationIgnored let acceptsAttachments = false
+    @ObservationIgnored let pollInterval: Duration? = nil
+    @ObservationIgnored var onChange: (() -> Void)?
+    @ObservationIgnored var onConnectionLost: ((Error?) -> Void)?
+    @ObservationIgnored var onError: ((Error) -> Void)?
+    @ObservationIgnored var onCatchUp: (() -> Void)?
+    @ObservationIgnored var history: ChatHistory?
+
+    @ObservationIgnored private let client: ProjectsClient
+    @ObservationIgnored private let agent: ProjectsAgent
+    @ObservationIgnored private let computerName: String
+    @ObservationIgnored private let title: String
+    @ObservationIgnored private let agentUser: ChatUser
+    @ObservationIgnored private var sessionId: String?
+    @ObservationIgnored private var turn: RemoteChatState?
+    /// The rows of the turn in progress, by id.
+    @ObservationIgnored private var live: [String: RemoteChatEntry] = [:]
+    @ObservationIgnored private var following: Task<Void, Never>?
+
+    init(client: ProjectsClient, computerName: String, route: RemoteChatRoute) {
+        self.client = client
+        self.computerName = computerName
+        agent = route.agent
+        title = route.title
+        sessionId = route.sessionId
+        key = "agent:\(route.sessionId ?? route.newChat.uuidString)"
+        agentUser = ChatUser(id: "agent", name: route.agent.name, avatarURL: AgentAvatar.url)
+    }
+
+    private static var clearedStores = false
+
+    /// Where one opening of a chat keeps its messages, so none stay on the phone.
+    static func temporaryStore() throws -> ChatStore {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "remote-chats", directoryHint: .isDirectory)
+        if !clearedStores {
+            try? FileManager.default.removeItem(at: directory)
+            clearedStores = true
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return try ChatStore(url: directory.appending(path: "\(UUID().uuidString).sqlite"))
+    }
+
+    var info: ChatInfo { ChatInfo(title: title, subtitle: computerName, showsSenderNames: false) }
+
+    var isBusy: Bool { turn.map { $0.status != .idle } ?? false }
+
+    var typingNames: [String] {
+        guard turn?.status == .running, let last = turn?.entries?.last, last.kind != .agent, !last.isWorking else { return [] }
+        return [agentUser.name]
+    }
+
+    func typingUser(named name: String) -> ChatUser? { name == agentUser.name ? agentUser : nil }
+    func draftDidChange(_: String) {}
+
+    // MARK: Messages
+
+    func fetch(_ request: ChatPageRequest) async throws -> ChatPage {
+        guard let sessionId else { return ChatPage(records: [], earlier: nil) }
+        var cursor: String?
+        if case let .before(position) = request { cursor = position.value }
+        let page = try await client.chatMessages(agent, id: sessionId, cursor: cursor)
+        return ChatPage(records: try page.entries.map(Self.record), earlier: page.next.map(ChatCursor.init))
+    }
+
+    private static func record(_ entry: RemoteChatEntry) throws -> ChatRecord {
+        try ChatRecord(id: entry.id, sortKey: entry.order, encoding: entry)
+    }
+
+    func render(_ records: [ChatRecord]) -> ChatRendering {
+        ChatRendering(messages: records.compactMap { try? $0.decode(RemoteChatEntry.self) }.map(message))
+    }
+
+    private func message(for entry: RemoteChatEntry) -> ChatMessage {
+        switch entry.kind {
+        case .user:
+            ChatMessage(id: entry.id, sender: AgentChatAdapter.user, timestamp: entry.date, text: entry.text, isOwn: true)
+        case .agent:
+            ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: entry.text, isMarkdown: true, isOwn: false)
+        case .steps:
+            ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: nil, embeds: [.activity(Self.activity(for: entry.steps ?? []))], isOwn: false)
+        case .notice:
+            ChatMessage(id: entry.id, sender: agentUser, timestamp: entry.date, text: entry.text, isOwn: false, isNotice: true)
+        }
+    }
+
+    private static func activity(for steps: [RemoteChatEntry.Step]) -> ChatActivity {
+        let activities = steps.map { step in
+            let state: ChatActivity.State = switch step.state {
+            case .running: .running
+            case .done: .done
+            case .failed: .failed
+            }
+            return ChatActivity(title: step.title, systemImage: "wrench.and.screwdriver", detail: step.detail, state: state)
+        }
+        if activities.count == 1 { return activities[0] }
+        if let running = activities.last(where: { $0.state == .running }) {
+            return ChatActivity(title: running.title, systemImage: running.systemImage, state: .running, steps: activities)
+        }
+        return ChatActivity(title: "\(activities.count) steps", systemImage: "list.bullet", state: activities.contains { $0.state == .failed } ? .failed : .done, steps: activities)
+    }
+
+    func send(_ message: ChatOutgoing) async throws -> String? {
+        let sent = try await client.sendChat(agent, id: sessionId, text: message.text)
+        // The kit swaps its sending copy for this row; a turn that has ended already has its stored one.
+        if live[sent.entry.id] == nil {
+            live[sent.entry.id] = sent.entry
+            try history?.write([Self.record(sent.entry)])
+        }
+        if sessionId == nil {
+            sessionId = sent.id
+            follow()
+        }
+        return sent.entry.id
+    }
+
+    func stop() {
+        guard let sessionId else { return }
+        perform { try await $0.client.stopChat($0.agent, id: sessionId) }
+    }
+
+    func answer(_ choice: String) {
+        guard let sessionId, let request else { return }
+        self.request = nil
+        perform { try await $0.client.answerChat($0.agent, id: sessionId, request: request.id, choice: choice) }
+    }
+
+    private func perform(_ action: @escaping @MainActor (RemoteChatAdapter) async throws -> Void) {
+        Task {
+            do {
+                try await action(self)
+            } catch {
+                onError?(error)
+            }
+        }
+    }
+
+    // MARK: Following
+
+    func startFollowing() async { follow() }
+
+    func stopFollowing() {
+        following?.cancel()
+        following = nil
+    }
+
+    private func follow() {
+        following?.cancel()
+        guard let sessionId else { return }
+        let client = client, agent = agent
+        following = Task { [weak self] in
+            var reconnecting = false
+            while !Task.isCancelled {
+                do {
+                    for try await state in client.chatStates(agent, id: sessionId, onConnect: {}) {
+                        guard let self, !Task.isCancelled else { return }
+                        await receive(state, catchingUp: reconnecting)
+                        reconnecting = false
+                    }
+                } catch let error as ProjectsClient.Unauthorized {
+                    self?.onError?(error)
+                    return
+                } catch {}
+                reconnecting = true
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    private func receive(_ new: RemoteChatState, catchingUp: Bool) async {
+        let old = turn
+        turn = new
+        if request != new.request { request = new.request }
+        do {
+            let entries = new.entries ?? []
+            let changed = entries.filter { live[$0.id] != $0 }
+            for entry in changed { live[entry.id] = entry }
+            if !changed.isEmpty { try history?.write(changed.map(Self.record)) }
+            // The turn ended, or the connection did and it may have: the stored messages take the rows' place.
+            if new.status == .idle, catchingUp || !live.isEmpty {
+                let page = try await fetch(.newest)
+                try history?.apply(newest: page)
+                try history?.delete(ids: Array(live.keys))
+                live = [:]
+            }
+        } catch {
+            if !Task.isCancelled { onError?(error) }
+        }
+        if let failure = new.error, let old, old.turn != new.turn { onError?(ProjectsError(failure)) }
+        onChange?()
+    }
+
+    // MARK: Unused abilities
+
+    func isAfterReadPosition(_: ChatMessage) -> Bool { false }
+    func markRead(upTo _: ChatMessage) -> (@MainActor () async throws -> Void)? { nil }
+    func reactors(of _: String, on _: String) -> [ChatReactor] { [] }
+    func state() -> Data? { nil }
+    func restore(state _: Data) {}
+}
+#endif

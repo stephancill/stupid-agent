@@ -9,6 +9,11 @@ public struct ProjectsConnection: Codable, Identifiable, Hashable, Sendable {
     public var platform: String?
     /// For waking it while it sleeps.
     public var wakeMAC: String?
+    /// The agents it has; nil from a version that doesn't say, which has the coding ones.
+    public var agents: [String]?
+
+    public var hasHermes: Bool { agents?.contains(ProjectsAgent.hermes.rawValue) == true }
+    public var hasCodingAgents: Bool { agents.map { agents in ProjectsAgent.coding.contains { agents.contains($0.rawValue) } } ?? true }
 
     public init(base: URL, name: String? = nil, platform: String? = nil, wakeMAC: String? = nil) {
         self.base = base
@@ -104,12 +109,16 @@ public enum ProjectsSignIn {
 }
 
 public enum ProjectsAgent: String, CaseIterable, Decodable, Sendable {
-    case claude, opencode
+    case claude, opencode, hermes
+
+    /// The agents that work in a project's folder.
+    public static let coding: [ProjectsAgent] = [.claude, .opencode]
 
     public var name: String {
         switch self {
         case .claude: "Claude Code"
         case .opencode: "OpenCode"
+        case .hermes: "Hermes"
         }
     }
 }
@@ -120,6 +129,7 @@ public struct ProjectsState: Decodable, Equatable, Sendable {
         public let name: String
         public let platform: String?
         public let wakeMACs: [String]?
+        public let agents: [String]?
     }
 
     public struct Project: Decodable, Equatable, Identifiable, Sendable {
@@ -223,23 +233,45 @@ public struct ProjectsClient: Sendable {
         public let sessions: [ProjectsPastSession]
         /// The next page's cursor; nil on the last one.
         public let next: String?
+
+        private enum CodingKeys: CodingKey { case sessions, next }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            // An agent this version doesn't know is left out.
+            sessions = try container.decode([Lossy<ProjectsPastSession>].self, forKey: .sessions).compactMap(\.value)
+            next = try container.decodeIfPresent(String.self, forKey: .next)
+        }
+
+        private struct Lossy<Value: Decodable>: Decodable {
+            let value: Value?
+            init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
+        }
     }
 
     /// A page of a project's sessions, newest first, or of every project's without a path.
     public func sessions(path: String? = nil, cursor: String? = nil) async throws -> SessionsPage {
-        var url = base.appending(path: "/api/sessions")
-        let items = [path.map { URLQueryItem(name: "path", value: $0) }, cursor.map { URLQueryItem(name: "cursor", value: $0) }].compactMap(\.self)
+        try await get("/api/sessions", ["path": path, "cursor": cursor], timeout: 30)
+    }
+
+    func url(_ path: String, _ query: [String: String?]) -> URL {
+        var url = base.appending(path: path)
+        let items = query.sorted { $0.key > $1.key }.compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
         if !items.isEmpty { url.append(queryItems: items) }
         // URLs keep `+` as it is in a query, where the server reads it as a space.
         if let query = url.query(percentEncoded: true), query.contains("+"), var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             components.percentEncodedQuery = query.replacingOccurrences(of: "+", with: "%2B")
             url = components.url ?? url
         }
-        var request = URLRequest(url: url, timeoutInterval: 15)
+        return url
+    }
+
+    func get<Answer: Decodable>(_ path: String, _ query: [String: String?], timeout: TimeInterval) async throws -> Answer {
+        var request = URLRequest(url: url(path, query), timeoutInterval: timeout)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         try await Self.check(response) { data }
-        return try JSONDecoder().decode(SessionsPage.self, from: data)
+        return try JSONDecoder().decode(Answer.self, from: data)
     }
 
     /// Continues a session in the background on the computer.
@@ -269,12 +301,16 @@ public struct ProjectsClient: Sendable {
     /// The instance's state now and on every change, until it goes quiet: it pings every 15 seconds, so 40 without a
     /// byte means it's gone, such as asleep.
     public func states(onConnect: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<ProjectsState, Error> {
+        events(base.appending(path: "/events"), onConnect: onConnect)
+    }
+
+    func events<Event: Decodable & Sendable>(_ url: URL, onConnect: @escaping @Sendable () async -> Void) -> AsyncThrowingStream<Event, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     // An unreachable computer fails here, sooner than the stream's own timeout.
                     _ = try await session.data(for: URLRequest(url: base.appending(path: "/api/auth"), timeoutInterval: 8))
-                    var request = URLRequest(url: base.appending(path: "/events"), timeoutInterval: 40)
+                    var request = URLRequest(url: url, timeoutInterval: 40)
                     request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                     let (bytes, response) = try await session.bytes(for: request)
                     try await Self.check(response) {
@@ -285,7 +321,7 @@ public struct ProjectsClient: Sendable {
                     await onConnect()
                     // Each state is one `data: ` line.
                     for try await line in bytes.lines where line.hasPrefix("data: ") {
-                        continuation.yield(try JSONDecoder().decode(ProjectsState.self, from: Data(line.dropFirst(6).utf8)))
+                        continuation.yield(try JSONDecoder().decode(Event.self, from: Data(line.dropFirst(6).utf8)))
                     }
                     continuation.finish()
                 } catch {
@@ -296,7 +332,7 @@ public struct ProjectsClient: Sendable {
         }
     }
 
-    private func post<Answer: Decodable>(_ path: String, _ body: [String: String]) async throws -> Answer {
+    func post<Answer: Decodable>(_ path: String, _ body: [String: String]) async throws -> Answer {
         var request = URLRequest(url: base.appending(path: path), timeoutInterval: 60)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

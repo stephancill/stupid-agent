@@ -24,6 +24,7 @@ Sources/
     SettingsView.swift    # Accounts, on-device model, workspace, tools and the other settings
     ComputersView.swift   # Computers: connected stupid projects instances, their sessions and projects
     ProjectSessionsView.swift # A project's sessions on a computer, paged; opening one resumes it
+    RemoteChatView.swift  # A chat with an agent on a computer (Hermes): the screen and its chatkit adapter
     ProjectsStore.swift   # Their connections and live state; tokens in the Keychain behind Face ID
     SSHSettingsView.swift # Settings → SSH: the app's public key, a new key, known computers
     AccountsView.swift    # Account rows, Add Account (sign in or a server and key), an account's settings
@@ -63,6 +64,7 @@ Sources/
     ShellPrograms.swift   # Built-in programs: curl, ssh, scp, echo, true, false; RemoteShell
     SavedCommands.swift   # Saved commands (commands/*.js) and the host functions scripts call (host.ssh, host.download, host.exec)
     ChatList.swift        # The chat list's rows: conversations here merged with sessions on connected computers
+    RemoteChats.swift     # stupid projects' chat API: messages, the turn in progress, requests
     ProjectsClient.swift  # stupid projects' API: addresses, sign-in link, live state, sessions
     SSHKeys.swift         # SSHIdentity (the app's Ed25519 key in the Keychain) and KnownHosts
     AgentSession.swift    # One conversation: the swift pi Agent, tool sets, approvals, prompt sections, compaction, saving

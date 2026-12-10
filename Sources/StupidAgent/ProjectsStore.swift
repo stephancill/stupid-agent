@@ -217,6 +217,7 @@ final class ProjectsStore {
         var connection = computer.connection
         connection.name = state.host.name
         connection.platform = state.host.platform
+        connection.agents = state.host.agents
         connection.wakeMAC = state.host.wakeMACs?.first ?? connection.wakeMAC
         guard connection != computer.connection else { return }
         computer.connection = connection

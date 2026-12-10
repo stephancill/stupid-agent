@@ -54,7 +54,7 @@ struct ProjectSessionsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("New Session", systemImage: "plus") {
-                    ForEach(ProjectsAgent.allCases, id: \.self) { agent in
+                    ForEach(ProjectsAgent.coding, id: \.self) { agent in
                         Button("New \(agent.name) Session") { start(agent) }
                     }
                 }

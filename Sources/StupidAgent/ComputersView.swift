@@ -6,6 +6,7 @@ import SwiftUI
 /// The computers running stupid projects that this app is connected to.
 struct ComputersView: View {
     let store: ProjectsStore
+    let openChat: (RemoteChatRoute) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var adding = false
@@ -53,7 +54,10 @@ struct ComputersView: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { id in
                 if let computer = store.computers.first(where: { $0.id == id }) {
-                    ComputerView(store: store, computer: computer)
+                    ComputerView(store: store, computer: computer) { route in
+                        dismiss()
+                        openChat(route)
+                    }
                 }
             }
             .navigationDestination(for: ProjectRoute.self) { route in
@@ -114,6 +118,7 @@ struct ComputersView: View {
 private struct ComputerView: View {
     let store: ProjectsStore
     let computer: ProjectsComputer
+    let openChat: (RemoteChatRoute) -> Void
     @Environment(\.openURL) private var openURL
     @State private var query = ""
     @State private var creating = false
@@ -140,7 +145,13 @@ private struct ComputerView: View {
     var body: some View {
         List {
             if !isLive || computer.state?.error != nil || computer.state?.openCodeError != nil { statusSection }
-            if computer.state != nil {
+            if computer.connection.hasHermes {
+                Button("New Hermes Chat") {
+                    openChat(RemoteChatRoute(computerId: computer.id, agent: .hermes, sessionId: nil, title: "Hermes"))
+                }
+                .disabled(!isLive)
+            }
+            if computer.state != nil, computer.connection.hasCodingAgents {
                 if query.isEmpty {
                     Section("Sessions") {
                         if sessions.isEmpty { Text("No active sessions").foregroundStyle(.secondary) }
@@ -155,21 +166,23 @@ private struct ComputerView: View {
         }
         .navigationTitle(computer.connection.displayName)
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "Search Projects")
+        .modifier(ProjectSearch(query: $query, isShown: computer.connection.hasCodingAgents))
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("New Project", systemImage: "plus") {
-                    projectName = ""
-                    creating = true
+            if computer.connection.hasCodingAgents {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("New Project", systemImage: "plus") {
+                        projectName = ""
+                        creating = true
+                    }
+                    .disabled(!isLive || pending.contains("new"))
                 }
-                .disabled(!isLive || pending.contains("new"))
             }
         }
         .alert("New Project", isPresented: $creating) {
             TextField("Folder name", text: $projectName)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            ForEach(ProjectsAgent.allCases, id: \.self) { agent in
+            ForEach(ProjectsAgent.coding, id: \.self) { agent in
                 Button("Start \(agent.name)") {
                     let name = projectName.trimmingCharacters(in: .whitespaces)
                     start(key: "new") { try await $0.createProject(name: name, agent: agent) }
@@ -262,6 +275,19 @@ private struct ComputerView: View {
         Task {
             await runProjectsAction(error: $error, action)
             pending.remove(key)
+        }
+    }
+}
+
+private struct ProjectSearch: ViewModifier {
+    @Binding var query: String
+    let isShown: Bool
+
+    func body(content: Content) -> some View {
+        if isShown {
+            content.searchable(text: $query, prompt: "Search Projects")
+        } else {
+            content
         }
     }
 }
