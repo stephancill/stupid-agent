@@ -14,11 +14,14 @@ public struct RemoteChat: Identifiable, Hashable, Sendable {
 
     public var id: String { "\(computerId) \(session.id)" }
 
-    /// Where it is, and the last thing said in it.
-    public var preview: String {
-        let place = "\(session.agent == .hermes ? session.agent.name : session.project) on \(computerName)"
-        return session.preview.isEmpty ? place : "\(place)\n\(plainText(markdown: session.preview))"
+    /// What comes before the title, as in "project / title"; nil when the title says it.
+    public var titlePrefix: String? {
+        let prefix = session.agent == .hermes ? session.agent.name : session.project
+        return prefix == session.title ? nil : prefix
     }
+
+    /// The last thing said in it, or empty.
+    public var preview: String { plainText(markdown: session.preview) }
 }
 
 /// A row of the chat list: a conversation on this device, or a session on a computer.
@@ -43,7 +46,7 @@ public enum ChatListItem: Identifiable, Hashable, Sendable {
     func matches(_ query: String) -> Bool {
         let texts = switch self {
         case let .conversation(conversation): [conversation.title, conversation.preview ?? ""]
-        case let .remote(chat): [chat.session.title, chat.preview]
+        case let .remote(chat): [chat.session.title, chat.titlePrefix ?? "", chat.computerName, chat.preview]
         }
         return texts.contains { $0.localizedCaseInsensitiveContains(query) }
     }

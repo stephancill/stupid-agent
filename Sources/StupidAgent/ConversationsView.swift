@@ -178,7 +178,7 @@ struct ConversationsView: View {
                 }
         case let .remote(chat):
             Button { open(chat) } label: {
-                ConversationRow(title: chat.session.title, preview: opening == chat.id ? "Opening…" : chat.preview, date: chat.session.updated, connection: model.projects.computers.first { $0.id == chat.computerId }?.connection)
+                ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: opening == chat.id ? "Opening…" : chat.preview, date: chat.session.updated, connection: model.projects.computers.first { $0.id == chat.computerId }?.connection)
             }
             .buttonStyle(.plain)
             .disabled(opening != nil)
@@ -214,6 +214,8 @@ struct ConversationsView: View {
 /// message under it.
 struct ConversationRow: View {
     let title: String
+    /// The project the chat is in, before its title.
+    var titlePrefix: String?
     let preview: String
     let date: Date
     /// The computer it's on; nil for this device.
@@ -226,8 +228,8 @@ struct ConversationRow: View {
             ChatAvatar(connection: connection)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(title)
-                        .font(.body.weight(.semibold))
+                    styledTitle
+                        .font(.body)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Text(Self.shortDate(date))
@@ -247,6 +249,12 @@ struct ConversationRow: View {
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
+    }
+
+    private var styledTitle: Text {
+        let title = Text(title).fontWeight(.semibold)
+        guard let titlePrefix else { return title }
+        return Text("\(Text("\(titlePrefix) / ").foregroundStyle(.secondary))\(title)")
     }
 
     /// As Messages shows dates: the time today, "Yesterday", the weekday within a week, else the date.

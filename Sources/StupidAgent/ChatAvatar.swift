@@ -38,7 +38,7 @@ struct ChatAvatar: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("On a computer")
+            .accessibilityLabel(connection.map { "On \($0.displayName)" } ?? "")
             .accessibilityHidden(connection == nil)
     }
 }

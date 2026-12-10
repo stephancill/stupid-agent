@@ -41,8 +41,11 @@ import Testing
     }
 
     @Test func previews() {
-        #expect(chat("1", at: 1).preview == "app on my-pc")
-        #expect(chat("1", at: 1, preview: "**done**").preview == "app on my-pc\ndone")
+        #expect(chat("1", at: 1).titlePrefix == "app")
+        let untitled = ProjectsPastSession(agent: .claude, id: "1", title: "app", preview: "", path: "/p", project: "app", updatedAt: 1)
+        #expect(RemoteChat(computerId: "c", computerName: "my-pc", session: untitled).titlePrefix == nil)
+        #expect(chat("1", at: 1).preview.isEmpty)
+        #expect(chat("1", at: 1, preview: "**done**").preview == "done")
     }
 
     @Test func sessionsPage() async throws {
