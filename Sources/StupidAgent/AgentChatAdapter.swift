@@ -7,34 +7,6 @@ import StupidAgentCore
 import StupidChatKit
 import SwiftUI
 
-/// The agent's avatar in the chat: the brain in white on gray, as on the conversation rows, written once to Caches as
-/// a PNG that chatkit loads like any avatar URL (it crops it to a circle).
-@MainActor
-enum AgentAvatar {
-    static let url: URL = {
-        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "agent-avatar.png")
-        // Chatkit's message avatars are 34 points; the brain keeps the rows' proportion (title3 in 44).
-        let size: CGFloat = 34
-        let renderer = ImageRenderer(content: Image(systemName: "brain")
-            .font(.system(size: 20 * size / 44))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(Color.gray.gradient))
-        renderer.scale = 3
-        guard let image = renderer.uiImage, let png = image.pngData() else {
-            preconditionFailure("Rendering the agent avatar failed")
-        }
-        do {
-            try png.write(to: url, options: .atomic)
-        } catch {
-            preconditionFailure("Writing the agent avatar failed: \(error)")
-        }
-        // In memory too, so the first frame draws it.
-        ImageCache.shared.setImage(image, for: url)
-        return url
-    }()
-}
-
 extension ChatNetwork {
     static let agent = ChatNetwork(rawValue: "agent")
 }
@@ -71,7 +43,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     private var order: [String] = []
     private var following = false
 
-    static let agentUser = ChatUser(id: "agent", name: "stupid agent", avatarURL: AgentAvatar.url)
+    static let agentUser = ChatUser(id: "agent", name: "stupid agent", avatarURL: AgentAvatar.url())
     static let user = ChatUser(id: "you", name: "You", avatarURL: nil)
     static let system = ChatUser(id: "system", name: nil, avatarURL: nil, isSystem: true)
     static let retryButton = ChatMessageButton(id: "retry", title: "Retry", action: .press)

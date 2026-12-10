@@ -11,9 +11,12 @@ public struct ProjectsConnection: Codable, Identifiable, Hashable, Sendable {
     public var wakeMAC: String?
     /// The agents it has; nil from a version that doesn't say, which has the coding ones.
     public var agents: [String]?
+    /// Which of the avatar colors is its own.
+    public var color: Int?
 
     public var hasHermes: Bool { agents?.contains(ProjectsAgent.hermes.rawValue) == true }
-    public var hasCodingAgents: Bool { agents.map { agents in ProjectsAgent.coding.contains { agents.contains($0.rawValue) } } ?? true }
+    public var hasCodingAgents: Bool { availableAgents.contains { $0 != .hermes } }
+    public var availableAgents: [ProjectsAgent] { agents.map { agents in ProjectsAgent.allCases.filter { agents.contains($0.rawValue) } } ?? ProjectsAgent.coding }
 
     public init(base: URL, name: String? = nil, platform: String? = nil, wakeMAC: String? = nil) {
         self.base = base
@@ -25,6 +28,20 @@ public struct ProjectsConnection: Codable, Identifiable, Hashable, Sendable {
     public var id: String { base.absoluteString }
     public var host: String { base.host() ?? base.absoluteString }
     public var displayName: String { name ?? host }
+}
+
+public extension [ProjectsConnection] {
+    /// Gives each connection without a color one that no other has, while there are any left. It starts from the
+    /// address, and is kept, so adding or removing others never changes it.
+    mutating func assignColors(count: Int) {
+        for index in indices where self[index].color.map({ !(0 ..< count).contains($0) }) ?? true {
+            let used = Set(enumerated().compactMap { $0.offset == index ? nil : $0.element.color })
+            // FNV-1a, since Swift's own hashes differ on every launch.
+            let hash = self[index].id.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
+            let first = Int(hash % UInt32(count))
+            self[index].color = (0 ..< count).map { (first + $0) % count }.first { !used.contains($0) } ?? first
+        }
+    }
 }
 
 public struct ProjectsError: Error, LocalizedError, Equatable {
@@ -105,6 +122,19 @@ public enum ProjectsSignIn {
               let token = components.queryItems?.first(where: { $0.name == "token" })?.value, !token.isEmpty
         else { throw ProjectsError("The connection was not approved.") }
         return token
+    }
+}
+
+/// Where a new session on a computer works.
+public enum ProjectChoice: Hashable, Sendable {
+    /// The computer's scratch folder.
+    case none
+    case existing(path: String, name: String)
+    case new(name: String)
+
+    /// Whether the name can be a new project's folder, as the computer decides it.
+    public static func isValidName(_ name: String) -> Bool {
+        name.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._\-]{0,99}/) != nil
     }
 }
 
@@ -279,12 +309,29 @@ public struct ProjectsClient: Sendable {
         try await post("/api/sessions/resume", ["id": id, "agent": agent.rawValue])
     }
 
-    public func startSession(path: String, agent: ProjectsAgent) async throws -> Started {
-        try await post("/api/sessions", ["path": path, "agent": agent.rawValue])
+    private struct Start: Encodable {
+        var path: String?
+        var name: String?
+        let agent: String
+        /// Answers once the session has its link.
+        var wait = true
+    }
+
+    /// Starts a session in a project, or in the computer's scratch folder without one.
+    public func startSession(path: String?, agent: ProjectsAgent) async throws -> Started {
+        try await post("/api/sessions", Start(path: path, agent: agent.rawValue))
     }
 
     public func createProject(name: String, agent: ProjectsAgent) async throws -> Started {
-        try await post("/api/projects", ["name": name, "agent": agent.rawValue])
+        try await post("/api/projects", Start(name: name, agent: agent.rawValue))
+    }
+
+    public func start(_ project: ProjectChoice, agent: ProjectsAgent) async throws -> Started {
+        switch project {
+        case .none: try await startSession(path: nil, agent: agent)
+        case let .existing(path, _): try await startSession(path: path, agent: agent)
+        case let .new(name): try await createProject(name: name, agent: agent)
+        }
     }
 
     public func stop(id: String, agent: ProjectsAgent) async throws {
@@ -332,7 +379,7 @@ public struct ProjectsClient: Sendable {
         }
     }
 
-    func post<Answer: Decodable>(_ path: String, _ body: [String: String]) async throws -> Answer {
+    func post<Answer: Decodable>(_ path: String, _ body: some Encodable) async throws -> Answer {
         var request = URLRequest(url: base.appending(path: path), timeoutInterval: 60)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

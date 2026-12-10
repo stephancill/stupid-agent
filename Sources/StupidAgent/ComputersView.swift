@@ -8,7 +8,6 @@ struct ComputersView: View {
     let store: ProjectsStore
     let openChat: (RemoteChatRoute) -> Void
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var scenePhase
     @State private var adding = false
     @State private var address = ""
     @State private var connecting = false
@@ -28,11 +27,15 @@ struct ComputersView: View {
                 Section {
                     ForEach(store.computers) { computer in
                         NavigationLink(value: computer.id) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(computer.connection.displayName)
-                                Text(store.isUnlocked ? computer.statusText : computer.connection.host)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                            HStack(spacing: 12) {
+                                ChatAvatar(connection: computer.connection)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(computer.connection.displayName)
+                                    Text(store.isUnlocked ? computer.statusText : computer.connection.host)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                         .swipeActions {
@@ -90,15 +93,7 @@ struct ComputersView: View {
             }
             .projectsErrorAlert($error)
         }
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            switch phase {
-            case .active: store.start()
-            case .background: store.stop()
-            default: break
-            }
-        }
-        .task { await store.unlock() }
-        .onDisappear { store.stop() }
+        .followsComputers(store)
     }
 
     private func connect() {
@@ -257,7 +252,7 @@ private struct ComputerView: View {
         }
     }
 
-    /// Starts a session; OpenCode answers with a link to it, which opens. Claude's appears in the list.
+    /// Starts a session, and opens it when it has a link.
     private func start(key: String, _ request: @escaping @MainActor (ProjectsClient) async throws -> ProjectsClient.Started) {
         perform(key) {
             let started = try await request(store.client(for: computer))

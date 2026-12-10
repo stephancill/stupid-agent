@@ -34,6 +34,28 @@ import Testing
         #expect(page.sessions.map(\.agent) == [.hermes])
     }
 
+    @Test func colors() {
+        func connections(_ names: [String]) -> [ProjectsConnection] { names.map { ProjectsConnection(base: URL(string: "https://\($0).example.com")!) } }
+        var all = connections((0 ..< 8).map { "pc-\($0)" })
+        all.assignColors(count: 8)
+        #expect(Set(all.map(\.color)).count == 8)
+        // Removing one changes no other, and a new one takes the color it left.
+        let freed = all.remove(at: 3).color
+        let before = all.map(\.color)
+        all += connections(["new"])
+        all.assignColors(count: 8)
+        #expect(all.dropLast().map(\.color) == before)
+        #expect(all.last?.color == freed)
+        // More connections than colors share them.
+        all += connections(["extra"])
+        all.assignColors(count: 8)
+        #expect(all.last?.color != nil)
+        var one = connections(["pc"]), same = connections(["pc"])
+        one.assignColors(count: 8)
+        same.assignColors(count: 8)
+        #expect(one == same)
+    }
+
     @Test func agents() {
         var connection = ProjectsConnection(base: URL(string: "https://a.example.com")!)
         #expect(connection.hasCodingAgents && !connection.hasHermes)

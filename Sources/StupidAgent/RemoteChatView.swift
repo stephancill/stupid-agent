@@ -51,7 +51,7 @@ struct RemoteChatView: View {
         do {
             let client = try store.client(for: computer)
             messages = try RemoteChatAdapter.temporaryStore()
-            chat = RemoteChatAdapter(client: client, computerName: computer.connection.displayName, route: route)
+            chat = RemoteChatAdapter(client: client, connection: computer.connection, route: route)
         } catch {
             self.error = error.localizedDescription
         }
@@ -97,14 +97,14 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     @ObservationIgnored private var live: [String: RemoteChatEntry] = [:]
     @ObservationIgnored private var following: Task<Void, Never>?
 
-    init(client: ProjectsClient, computerName: String, route: RemoteChatRoute) {
+    init(client: ProjectsClient, connection: ProjectsConnection, route: RemoteChatRoute) {
         self.client = client
-        self.computerName = computerName
+        computerName = connection.displayName
         agent = route.agent
         title = route.title
         sessionId = route.sessionId
         key = "agent:\(route.sessionId ?? route.newChat.uuidString)"
-        agentUser = ChatUser(id: "agent", name: route.agent.name, avatarURL: AgentAvatar.url)
+        agentUser = ChatUser(id: "agent", name: route.agent.name, avatarURL: AgentAvatar.url(for: connection))
     }
 
     private static var clearedStores = false

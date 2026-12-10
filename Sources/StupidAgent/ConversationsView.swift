@@ -15,6 +15,7 @@ struct ConversationsView: View {
     @State private var showSettings = false
     @State private var choosingModel = false
     @State private var showComputers = false
+    @State private var startingSession = false
     @State private var pendingDelete: ConversationSummary?
     @State private var query = ""
     /// The last new-chat request handled: the list's `onChange(initial:)` runs again whenever the list reappears, such
@@ -128,6 +129,9 @@ struct ConversationsView: View {
             .sheet(isPresented: $showComputers, onDismiss: { Task { await model.projects.refreshSessions() } }) {
                 ComputersView(store: model.projects) { path = [.remote($0)] }
             }
+            .sheet(isPresented: $startingSession, onDismiss: { Task { await model.projects.refreshSessions() } }) {
+                NewSessionView(store: model.projects, canChatHere: model.isConfigured, startHere: startChat) { path = [.remote($0)] }
+            }
             .sheet(isPresented: $choosingModel) {
                 ModelPickerView()
             }
@@ -174,7 +178,7 @@ struct ConversationsView: View {
                 }
         case let .remote(chat):
             Button { open(chat) } label: {
-                ConversationRow(title: chat.session.title, preview: opening == chat.id ? "Opening…" : chat.preview, date: chat.session.updated, isRemote: true)
+                ConversationRow(title: chat.session.title, preview: opening == chat.id ? "Opening…" : chat.preview, date: chat.session.updated, connection: model.projects.computers.first { $0.id == chat.computerId }?.connection)
             }
             .buttonStyle(.plain)
             .disabled(opening != nil)
@@ -194,25 +198,11 @@ struct ConversationsView: View {
         }
     }
 
-    /// Tapping starts a chat here; holding offers the agents on computers.
-    @ViewBuilder private var newChatButton: some View {
-        let computers = model.projects.computers.filter(\.connection.hasHermes)
-        if computers.isEmpty {
-            Button("New Chat", systemImage: "square.and.pencil", action: startChat)
-                .disabled(!model.isConfigured)
-        } else {
-            Menu("New Chat", systemImage: "square.and.pencil") {
-                Button("New Chat", action: startChat)
-                    .disabled(!model.isConfigured)
-                ForEach(computers) { computer in
-                    Button("Hermes on \(computer.connection.displayName)") {
-                        path = [.remote(RemoteChatRoute(computerId: computer.id, agent: .hermes, sessionId: nil, title: "Hermes"))]
-                    }
-                }
-            } primaryAction: {
-                if model.isConfigured { startChat() }
-            }
+    private var newChatButton: some View {
+        Button("New Chat", systemImage: "square.and.pencil") {
+            if model.projects.computers.isEmpty { startChat() } else { startingSession = true }
         }
+        .disabled(!model.isConfigured && model.projects.computers.isEmpty)
     }
 
     private func startChat() {
@@ -226,33 +216,14 @@ struct ConversationRow: View {
     let title: String
     let preview: String
     let date: Date
-    /// On a computer rather than this device, which the avatar shows.
-    var isRemote = false
+    /// The computer it's on; nil for this device.
+    var connection: ProjectsConnection?
 
-    static let avatarSize: CGFloat = 44
-    static let textInset: CGFloat = avatarSize + 12
+    static let textInset: CGFloat = ChatAvatar.size + 12
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "brain")
-                .font(.title3)
-                .foregroundStyle(.white)
-                .frame(width: Self.avatarSize, height: Self.avatarSize)
-                .background(Circle().fill(Color.gray.gradient))
-                .overlay(alignment: .bottomTrailing) {
-                    if isRemote {
-                        Image(systemName: "desktopcomputer")
-                            .font(.caption2)
-                            .foregroundStyle(.white)
-                            .frame(width: 20, height: 20)
-                            .background(Circle().fill(.blue))
-                            .background(Circle().fill(Color(.systemBackground)).padding(-2))
-                            .offset(x: 4, y: 4)
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("On a computer")
-                .accessibilityHidden(!isRemote)
+            ChatAvatar(connection: connection)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(title)

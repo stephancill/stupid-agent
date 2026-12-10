@@ -120,7 +120,8 @@ final class ProjectsStore {
     private static let signIn = BrowserSignIn()
 
     init() {
-        let saved = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([ProjectsConnection].self, from: $0) } ?? []
+        var saved = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([ProjectsConnection].self, from: $0) } ?? []
+        saved.assignColors(count: ChatAvatar.colors.count)
         computers = saved.map(ProjectsComputer.init)
         isUnlocked = saved.isEmpty
     }
@@ -248,7 +249,9 @@ final class ProjectsStore {
         guard isUnlocked else { throw ProjectsError(unlockError ?? "Unlock your computers first.") }
         let token = try ProjectsSignIn.token(from: await Self.signIn.run(url: ProjectsSignIn.url(base: base)))
         let existing = computers.first { $0.connection.base == base }
-        let computer = existing ?? ProjectsComputer(connection: ProjectsConnection(base: base))
+        var connections = computers.map(\.connection) + [ProjectsConnection(base: base)]
+        connections.assignColors(count: ChatAvatar.colors.count)
+        let computer = existing ?? ProjectsComputer(connection: connections[connections.count - 1])
         var saved = tokens
         saved[computer.id] = token
         try ProjectsTokens.save(saved)
