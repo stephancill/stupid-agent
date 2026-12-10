@@ -132,6 +132,16 @@ public enum ProjectChoice: Hashable, Sendable {
     case existing(path: String, name: String)
     case new(name: String)
 
+    /// Nil for none.
+    public var name: String? {
+        switch self {
+        case .none: nil
+        case let .existing(_, name), let .new(name): name
+        }
+    }
+
+    public static let nameRule = "Use letters, numbers, dots, dashes and underscores, starting with a letter or number."
+
     /// Whether the name can be a new project's folder, as the computer decides it.
     public static func isValidName(_ name: String) -> Bool {
         name.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._\-]{0,99}/) != nil
@@ -313,24 +323,17 @@ public struct ProjectsClient: Sendable {
         var path: String?
         var name: String?
         let agent: String
+        let text: String
         /// Answers once the session has its link.
         var wait = true
     }
 
-    /// Starts a session in a project, or in the computer's scratch folder without one.
-    public func startSession(path: String?, agent: ProjectsAgent) async throws -> Started {
-        try await post("/api/sessions", Start(path: path, agent: agent.rawValue))
-    }
-
-    public func createProject(name: String, agent: ProjectsAgent) async throws -> Started {
-        try await post("/api/projects", Start(name: name, agent: agent.rawValue))
-    }
-
-    public func start(_ project: ProjectChoice, agent: ProjectsAgent) async throws -> Started {
+    /// Starts a session on its first message.
+    public func start(_ project: ProjectChoice, agent: ProjectsAgent, text: String) async throws -> Started {
         switch project {
-        case .none: try await startSession(path: nil, agent: agent)
-        case let .existing(path, _): try await startSession(path: path, agent: agent)
-        case let .new(name): try await createProject(name: name, agent: agent)
+        case .none: try await post("/api/sessions", Start(agent: agent.rawValue, text: text))
+        case let .existing(path, _): try await post("/api/sessions", Start(path: path, agent: agent.rawValue, text: text))
+        case let .new(name): try await post("/api/projects", Start(name: name, agent: agent.rawValue, text: text))
         }
     }
 

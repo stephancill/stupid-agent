@@ -11,14 +11,23 @@ struct RemoteChatRoute: Hashable {
     /// Nil for a new chat.
     let sessionId: String?
     let title: String
+    /// Where a new chat works.
+    var project = ProjectChoice.none
     /// Tells new chats apart.
     var newChat = UUID()
+
+    /// A chat that starts with its first message.
+    static func new(on computer: ProjectsComputer, agent: ProjectsAgent, project: ProjectChoice = .none) -> RemoteChatRoute {
+        RemoteChatRoute(computerId: computer.id, agent: agent, sessionId: nil, title: agent.name, project: project)
+    }
 }
 
-/// A chat with an agent on a computer.
+/// A chat with an agent on a computer. Claude Code's and OpenCode's go on in their own apps after the first message.
 struct RemoteChatView: View {
     let store: ProjectsStore
     let route: RemoteChatRoute
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var chat: RemoteChatAdapter?
     @State private var messages: ChatStore?
     @State private var error: String?
@@ -51,7 +60,12 @@ struct RemoteChatView: View {
         do {
             let client = try store.client(for: computer)
             messages = try RemoteChatAdapter.temporaryStore()
-            chat = RemoteChatAdapter(client: client, connection: computer.connection, route: route)
+            let adapter = RemoteChatAdapter(client: client, connection: computer.connection, route: route)
+            adapter.onStart = { url in
+                dismiss()
+                if let url { openURL(url) }
+            }
+            chat = adapter
         } catch {
             self.error = error.localizedDescription
         }
@@ -85,11 +99,15 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     @ObservationIgnored var onError: ((Error) -> Void)?
     @ObservationIgnored var onCatchUp: (() -> Void)?
     @ObservationIgnored var history: ChatHistory?
+    /// A session that goes on in its own app has started, with its link if it has one yet.
+    @ObservationIgnored var onStart: ((URL?) -> Void)?
 
     @ObservationIgnored private let client: ProjectsClient
     @ObservationIgnored private let agent: ProjectsAgent
     @ObservationIgnored private let computerName: String
     @ObservationIgnored private let title: String
+    @ObservationIgnored private let project: ProjectChoice
+    @ObservationIgnored private var isStarting = false
     @ObservationIgnored private let agentUser: ChatUser
     @ObservationIgnored private var sessionId: String?
     @ObservationIgnored private var turn: RemoteChatState?
@@ -102,6 +120,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         computerName = connection.displayName
         agent = route.agent
         title = route.title
+        project = route.project
         sessionId = route.sessionId
         key = "agent:\(route.sessionId ?? route.newChat.uuidString)"
         agentUser = ChatUser(id: "agent", name: route.agent.name, avatarURL: AgentAvatar.url(for: connection))
@@ -120,11 +139,12 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         return try ChatStore(url: directory.appending(path: "\(UUID().uuidString).sqlite"))
     }
 
-    var info: ChatInfo { ChatInfo(title: title, subtitle: computerName, showsSenderNames: false) }
+    var info: ChatInfo { ChatInfo(title: title, subtitle: project.name.map { "\($0) on \(computerName)" } ?? computerName, showsSenderNames: false) }
 
     var isBusy: Bool { turn.map { $0.status != .idle } ?? false }
 
     var typingNames: [String] {
+        if isStarting { return [agentUser.name] }
         guard turn?.status == .running, let last = turn?.entries?.last, last.kind != .agent, !last.isWorking else { return [] }
         return [agentUser.name]
     }
@@ -180,6 +200,17 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     }
 
     func send(_ message: ChatOutgoing) async throws -> String? {
+        guard agent == .hermes else {
+            isStarting = true
+            onChange?()
+            defer {
+                isStarting = false
+                onChange?()
+            }
+            let started = try await client.start(project, agent: agent, text: message.text)
+            onStart?(started.url)
+            return nil
+        }
         let sent = try await client.sendChat(agent, id: sessionId, text: message.text)
         // The kit swaps its sending copy for this row; a turn that has ended already has its stored one.
         if live[sent.entry.id] == nil {

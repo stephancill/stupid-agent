@@ -14,13 +14,13 @@ struct ProjectSessionsView: View {
     let store: ProjectsStore
     let computer: ProjectsComputer
     let route: ProjectRoute
+    let openChat: (RemoteChatRoute) -> Void
     @Environment(\.openURL) private var openURL
     @State private var sessions: [ProjectsPastSession] = []
     @State private var next: String?
     @State private var loaded = false
     @State private var loading = false
     @State private var loadFailed = false
-    @State private var starting = false
     @State private var opening: String?
     @State private var error: String?
 
@@ -53,12 +53,14 @@ struct ProjectSessionsView: View {
         .refreshable { await reload() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Menu("New Session", systemImage: "plus") {
-                    ForEach(ProjectsAgent.coding, id: \.self) { agent in
-                        Button("New \(agent.name) Session") { start(agent) }
+                Menu("New Chat", systemImage: "plus") {
+                    ForEach(ProjectsAgent.coding.filter(computer.connection.availableAgents.contains), id: \.self) { agent in
+                        Button("New \(agent.name) Chat") {
+                            openChat(.new(on: computer, agent: agent, project: .existing(path: route.path, name: route.name)))
+                        }
                     }
                 }
-                .disabled(starting || !isLive)
+                .disabled(!isLive)
             }
         }
         .projectsErrorAlert($error)
@@ -97,18 +99,6 @@ struct ProjectSessionsView: View {
         Task {
             await runProjectsAction(error: $error) { openURL(try await store.resume(session, on: computer)) }
             opening = nil
-        }
-    }
-
-    private func start(_ agent: ProjectsAgent) {
-        starting = true
-        Task {
-            await runProjectsAction(error: $error) {
-                let started = try await store.client(for: computer).startSession(path: route.path, agent: agent)
-                if let url = started.url { openURL(url) }
-                await reload()
-            }
-            starting = false
         }
     }
 }

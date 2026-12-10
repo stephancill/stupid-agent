@@ -61,14 +61,14 @@ import Testing
         let host = "projects.tail12.ts.net"
         OAuthMockProtocol.enqueue(host, [(200, #"{"id":"ab","path":"/p"}"#), (401, "Log in first"), (409, "/p already exists")])
         let client = ProjectsClient(base: URL(string: "https://\(host)")!, token: "secret", session: OAuthMockProtocol.session())
-        #expect(try await client.startSession(path: "/p", agent: .claude).path == "/p")
+        #expect(try await client.start(.existing(path: "/p", name: "p"), agent: .claude, text: "hi").path == "/p")
         await #expect(throws: ProjectsClient.Unauthorized.self) { try await client.stop(id: "ab", agent: .claude) }
-        await #expect(throws: ProjectsError("/p already exists")) { try await client.createProject(name: "p", agent: .opencode) }
+        await #expect(throws: ProjectsError("/p already exists")) { try await client.start(.new(name: "p"), agent: .opencode, text: "hi") }
         let first = try #require(OAuthMockProtocol.lock.withLock { OAuthMockProtocol.requests[host]?.first })
         #expect(first.url?.path() == "/api/sessions")
         #expect(first.value(forHTTPHeaderField: "Authorization") == "Bearer secret")
         #expect(first.value(forHTTPHeaderField: "Content-Type") == "application/json")
-        #expect(try Self.body(first) == #"{"agent":"claude","path":"\/p","wait":true}"#)
+        #expect(try Self.body(first) == #"{"agent":"claude","path":"\/p","text":"hi","wait":true}"#)
     }
 
     private static func body(_ request: URLRequest) throws -> String {
@@ -81,12 +81,12 @@ import Testing
         OAuthMockProtocol.enqueue(host, Array(repeating: (200, #"{"id":"ab","path":"/p","url":"https://claude.ai/code/session_1"}"#), count: 3))
         let client = ProjectsClient(base: URL(string: "https://\(host)")!, token: "t", session: OAuthMockProtocol.session())
         for project in [ProjectChoice.none, .existing(path: "/p", name: "p"), .new(name: "new")] {
-            #expect(try await client.start(project, agent: .opencode).url != nil)
+            #expect(try await client.start(project, agent: .opencode, text: "hi").url != nil)
         }
         let requests = try #require(OAuthMockProtocol.lock.withLock { OAuthMockProtocol.requests[host] })
         #expect(requests.map { $0.url?.path() } == ["/api/sessions", "/api/sessions", "/api/projects"])
         #expect(try requests.map(Self.body) == [
-            #"{"agent":"opencode","wait":true}"#, #"{"agent":"opencode","path":"\/p","wait":true}"#, #"{"agent":"opencode","name":"new","wait":true}"#,
+            #"{"agent":"opencode","text":"hi","wait":true}"#, #"{"agent":"opencode","path":"\/p","text":"hi","wait":true}"#, #"{"agent":"opencode","name":"new","text":"hi","wait":true}"#,
         ])
     }
 

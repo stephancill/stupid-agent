@@ -17,13 +17,9 @@ struct NewSessionView: View {
     }
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @State private var place: Place?
     @State private var agent: ProjectsAgent = .claude
     @State private var project: ProjectChoice = .none
-    @State private var starting = false
-    @State private var startedWithoutLink = false
-    @State private var error: String?
 
     private var computer: ProjectsComputer? {
         guard case let .computer(id) = place else { return nil }
@@ -33,7 +29,7 @@ struct NewSessionView: View {
     private var canStart: Bool {
         switch place {
         case .here: canChatHere
-        case .computer: computer?.status == .live && computer?.connection.availableAgents.contains(agent) == true && !starting
+        case .computer: computer?.status == .live && computer?.connection.availableAgents.contains(agent) == true
         case nil: false
         }
     }
@@ -65,42 +61,24 @@ struct NewSessionView: View {
                             NavigationLink {
                                 ProjectPicker(computer: computer, selection: $project)
                             } label: {
-                                LabeledContent("Project", value: projectName)
+                                LabeledContent("Project", value: project.name ?? "None")
                             }
                         }
                     }
                 }
             }
-            .disabled(starting)
             .navigationTitle("New Chat")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if starting {
-                        ProgressView()
-                    } else {
-                        Button("Start", action: start).disabled(!canStart)
-                    }
+                    Button("Start", action: start).disabled(!canStart)
                 }
-            }
-            .projectsErrorAlert($error)
-            .alert("Session Started", isPresented: $startedWithoutLink) {
-                Button("OK") { dismiss() }
-            } message: {
-                Text("Open it from \(computer?.connection.displayName ?? "the computer") in Computers.")
             }
         }
         .followsComputers(store)
         .onAppear {
             if place == nil, canChatHere { place = .here }
-        }
-    }
-
-    private var projectName: String {
-        switch project {
-        case .none: "None"
-        case let .existing(_, name), let .new(name): name
         }
     }
 
@@ -139,24 +117,8 @@ struct NewSessionView: View {
             startHere()
             return
         }
-        if agent == .hermes {
-            dismiss()
-            openChat(RemoteChatRoute(computerId: computer.id, agent: .hermes, sessionId: nil, title: "Hermes"))
-            return
-        }
-        starting = true
-        Task {
-            await runProjectsAction(error: $error) {
-                let started = try await store.client(for: computer).start(project, agent: agent)
-                if let url = started.url {
-                    dismiss()
-                    openURL(url)
-                } else {
-                    startedWithoutLink = true
-                }
-            }
-            starting = false
-        }
+        dismiss()
+        openChat(.new(on: computer, agent: agent, project: agent == .hermes ? .none : project))
     }
 }
 
@@ -214,7 +176,7 @@ private struct ProjectPicker: View {
             Button("Cancel", role: .cancel) {}
             Button("Choose", action: chooseNew)
         } message: {
-            Text("The folder is created on \(computer.connection.displayName) when you start the chat.")
+            Text("The folder is created on \(computer.connection.displayName) when you send the first message.")
         }
         .projectsErrorAlert($error)
     }
@@ -222,7 +184,7 @@ private struct ProjectPicker: View {
     private func chooseNew() {
         let name = name.trimmingCharacters(in: .whitespaces)
         guard ProjectChoice.isValidName(name) else {
-            error = "Use letters, numbers, dots, dashes and underscores, starting with a letter or number."
+            error = ProjectChoice.nameRule
             return
         }
         selection = .new(name: name)

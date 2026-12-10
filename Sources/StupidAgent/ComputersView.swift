@@ -65,7 +65,10 @@ struct ComputersView: View {
             }
             .navigationDestination(for: ProjectRoute.self) { route in
                 if let computer = store.computers.first(where: { $0.id == route.computerId }) {
-                    ProjectSessionsView(store: store, computer: computer, route: route)
+                    ProjectSessionsView(store: store, computer: computer, route: route) { route in
+                        dismiss()
+                        openChat(route)
+                    }
                 }
             }
             .toolbar {
@@ -119,7 +122,7 @@ private struct ComputerView: View {
     @State private var creating = false
     @State private var projectName = ""
     @State private var stopping: ProjectsState.Session?
-    /// What's being asked of the computer, such as "new" while a project is created.
+    /// What's being asked of the computer, such as "wake".
     @State private var pending: Set<String> = []
     @State private var notice: String?
     @State private var error: String?
@@ -142,7 +145,7 @@ private struct ComputerView: View {
             if !isLive || computer.state?.error != nil || computer.state?.openCodeError != nil { statusSection }
             if computer.connection.hasHermes {
                 Button("New Hermes Chat") {
-                    openChat(RemoteChatRoute(computerId: computer.id, agent: .hermes, sessionId: nil, title: "Hermes"))
+                    openChat(.new(on: computer, agent: .hermes))
                 }
                 .disabled(!isLive)
             }
@@ -169,7 +172,7 @@ private struct ComputerView: View {
                         projectName = ""
                         creating = true
                     }
-                    .disabled(!isLive || pending.contains("new"))
+                    .disabled(!isLive)
                 }
             }
         }
@@ -177,15 +180,19 @@ private struct ComputerView: View {
             TextField("Folder name", text: $projectName)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            ForEach(ProjectsAgent.coding, id: \.self) { agent in
-                Button("Start \(agent.name)") {
+            ForEach(ProjectsAgent.coding.filter(computer.connection.availableAgents.contains), id: \.self) { agent in
+                Button("New \(agent.name) Chat") {
                     let name = projectName.trimmingCharacters(in: .whitespaces)
-                    start(key: "new") { try await $0.createProject(name: name, agent: agent) }
+                    guard ProjectChoice.isValidName(name) else {
+                        error = ProjectChoice.nameRule
+                        return
+                    }
+                    openChat(.new(on: computer, agent: agent, project: .new(name: name)))
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Creates a folder on \(computer.connection.displayName) and starts a session in it.")
+            Text("The folder is created on \(computer.connection.displayName) when you send the first message.")
         }
         .alert(
             "\(stopping?.agent == .opencode ? "Interrupt" : "Stop") \u{201C}\(stopping?.title ?? "")\u{201D}?",
@@ -249,14 +256,6 @@ private struct ComputerView: View {
     private func projectRow(_ project: ProjectsState.Project) -> some View {
         NavigationLink(value: ProjectRoute(computerId: computer.id, path: project.path, name: project.name)) {
             ProjectRow(title: project.name, detail: [project.lastOpened.map(ProjectRow.ago), project.path].compactMap { $0 }.joined(separator: " · "))
-        }
-    }
-
-    /// Starts a session, and opens it when it has a link.
-    private func start(key: String, _ request: @escaping @MainActor (ProjectsClient) async throws -> ProjectsClient.Started) {
-        perform(key) {
-            let started = try await request(store.client(for: computer))
-            if let url = started.url { openURL(url) }
         }
     }
 
