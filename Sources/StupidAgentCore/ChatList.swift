@@ -24,6 +24,38 @@ public struct RemoteChat: Identifiable, Hashable, Sendable {
     public var preview: String { plainText(markdown: session.preview) }
 }
 
+/// What an agent is doing in a chat.
+public enum ChatWork: Hashable, Sendable {
+    /// Its latest step or words, or empty.
+    case running(String)
+    /// It can't go on without the user.
+    case waiting
+
+    public var text: String {
+        switch self {
+        case let .running(doing): doing.isEmpty ? "Working…" : doing
+        case .waiting: "Needs your reply"
+        }
+    }
+
+    /// The last thing the rows of a running turn show. Rows before its user message are earlier turns'.
+    public init(entries: [ChatEntry]) {
+        for entry in entries.reversed() where entry.kind != .notice && !entry.isSending {
+            if entry.kind == .user { break }
+            let doing = switch entry.steps.last {
+            case .thinking: "Thinking…"
+            case let .tool(call): call.title
+            case nil: plainText(markdown: entry.text ?? "")
+            }
+            if !doing.isEmpty {
+                self = .running(doing)
+                return
+            }
+        }
+        self = .running("")
+    }
+}
+
 /// A row of the chat list: a conversation on this device, or a session on a computer.
 public enum ChatListItem: Identifiable, Hashable, Sendable {
     case conversation(ConversationSummary)

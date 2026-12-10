@@ -218,18 +218,19 @@ extension View {
 private struct FollowsComputers: ViewModifier {
     let store: ProjectsStore
     @Environment(\.scenePhase) private var scenePhase
+    @State private var id = UUID()
 
     func body(content: Content) -> some View {
         content
             .onChange(of: scenePhase, initial: true) { _, phase in
                 switch phase {
-                case .active: store.start()
-                case .background: store.stop()
+                case .active: store.start(for: id)
+                case .background: store.stop(for: id)
                 default: break
                 }
             }
             .task { await store.unlock() }
-            .onDisappear { store.stop() }
+            .onDisappear { store.stop(for: id) }
     }
 }
 #endif

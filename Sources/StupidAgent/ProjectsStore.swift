@@ -90,6 +90,12 @@ final class ProjectsComputer: Identifiable {
         id = connection.id
     }
 
+    /// What the agent is doing in a session now; nil when it isn't, or the computer can't say.
+    func work(in session: ProjectsPastSession) -> ChatWork? {
+        guard status == .live else { return nil }
+        return state?.working?.first { $0.id == session.id }?.work
+    }
+
     var statusText: String {
         switch status {
         case .connecting: "Connecting…"
@@ -105,8 +111,8 @@ final class ProjectsComputer: Identifiable {
     }
 }
 
-/// The connected stupid projects instances. Streams run only while the Computers screens are open and the app is
-/// active.
+/// The connected stupid projects instances. Streams run only while a screen that shows their
+/// state is open and the app is active.
 @MainActor @Observable
 final class ProjectsStore {
     private(set) var computers: [ProjectsComputer]
@@ -114,7 +120,8 @@ final class ProjectsStore {
     private(set) var unlockError: String?
     private var unlocking: Task<Void, Never>?
     private var promptedForUnlock = false
-    private var active = false
+    /// The screens showing the computers' state.
+    private var followers: Set<UUID> = []
 
     private static let key = "projectsConnections"
     private static let signIn = BrowserSignIn()
@@ -132,8 +139,13 @@ final class ProjectsStore {
 
     // MARK: Connecting
 
-    func start() {
-        active = true
+    func start(for follower: UUID) {
+        followers.insert(follower)
+        follow()
+    }
+
+    private func follow() {
+        guard !followers.isEmpty else { return }
         if isUnlocked {
             for computer in computers where computer.task == nil { follow(computer) }
         } else {
@@ -141,8 +153,8 @@ final class ProjectsStore {
         }
     }
 
-    func stop() {
-        active = false
+    func stop(for follower: UUID) {
+        guard followers.remove(follower) != nil, followers.isEmpty else { return }
         for computer in computers {
             computer.task?.cancel()
             computer.task = nil
@@ -173,7 +185,7 @@ final class ProjectsStore {
             for computer in computers { computer.token = tokens[computer.id] }
             isUnlocked = true
             unlockError = nil
-            if active { start() }
+            follow()
         } catch is CancellationError {
             unlockError = nil
         } catch {
@@ -213,6 +225,10 @@ final class ProjectsStore {
 
     private func receive(_ state: ProjectsState, from computer: ProjectsComputer?) {
         guard let computer, !Task.isCancelled else { return }
+        // A session that starts or ends a turn moves up the list and says something new.
+        if let known = computer.state?.working, let working = state.working, Set(known.map(\.id)) != Set(working.map(\.id)) {
+            Task { await refreshSessions(of: computer) }
+        }
         computer.state = state
         computer.lastSeen = Date()
         var connection = computer.connection
@@ -258,7 +274,7 @@ final class ProjectsStore {
         computer.token = token
         if existing == nil { computers.append(computer) }
         saveConnections()
-        if active { follow(computer) }
+        if !followers.isEmpty { follow(computer) }
     }
 
     func remove(_ computer: ProjectsComputer) async throws {

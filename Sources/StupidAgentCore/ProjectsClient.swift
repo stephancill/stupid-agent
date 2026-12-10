@@ -228,9 +228,23 @@ public struct ProjectsState: Decodable, Equatable, Sendable {
         }
     }
 
+    /// A session in the middle of a turn.
+    public struct Working: Decodable, Equatable, Identifiable, Sendable {
+        public enum Status: String, Decodable, Sendable { case running, waiting }
+        /// A `ProjectsPastSession`'s.
+        public let id: String
+        public let status: Status
+        /// Its latest step or words, or empty.
+        public let doing: String
+
+        public var work: ChatWork { status == .waiting ? .waiting : .running(plainText(markdown: doing)) }
+    }
+
     public let host: Host
     public let projects: [Project]
     public let sessions: [Session]
+    /// Nil from a version that doesn't say, or while it's finding out.
+    public let working: [Working]?
     public let error: String?
     public let openCodeError: String?
 }

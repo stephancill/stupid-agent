@@ -401,6 +401,9 @@ final class AppModel {
         return session
     }
 
+    /// The session of a chat opened since launch; only those can be working.
+    func openSession(for id: UUID) -> AgentSession? { sessions[id] }
+
     func refresh() {
         conversations = store.list()
     }

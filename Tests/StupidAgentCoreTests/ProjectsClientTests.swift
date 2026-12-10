@@ -46,7 +46,8 @@ import Testing
          "sessions":[
           {"id":"ab12","kind":"background","name":"app","cwd":"C:\\code\\app","startedAt":1760000000000,"state":"blocked","remoteURL":null,"sessionId":"x"},
           {"pid":42,"kind":"interactive","cwd":"/new","startedAt":1,"status":"busy"},
-          {"id":"ses_1","kind":"opencode","name":"","cwd":"/new","startedAt":1.5,"status":"idle","remoteURL":"http://100.64.0.1/x"}]}
+          {"id":"ses_1","kind":"opencode","name":"","cwd":"/new","startedAt":1.5,"status":"idle","remoteURL":"http://100.64.0.1/x"}],
+         "working":[{"id":"x","status":"running","doing":"Run **tests**"},{"id":"y","status":"waiting","doing":""},{"id":"ses_1","status":"running","doing":""}]}
         """#
         let state = try JSONDecoder().decode(ProjectsState.self, from: Data(json.utf8))
         #expect(state.sessions.map(\.id) == ["ab12", "42", "ses_1"])
@@ -55,6 +56,7 @@ import Testing
         #expect(state.sessions.map(\.activity) == ["Needs your reply", "Working", nil])
         #expect(state.sessions[0].folder == "app")
         #expect(state.sessions[2].agent == .opencode)
+        #expect(state.working?.map(\.work.text) == ["Run tests", "Needs your reply", "Working…"])
     }
 
     @Test func requests() async throws {

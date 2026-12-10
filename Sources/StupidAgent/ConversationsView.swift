@@ -24,6 +24,8 @@ struct ConversationsView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    /// What this screen follows the computers' state as.
+    @State private var followerId = UUID()
     /// The computer's session being opened.
     @State private var opening: String?
     @State private var error: String?
@@ -90,7 +92,11 @@ struct ConversationsView: View {
                 // A launch passes through the list on its way to a new chat.
                 try? await Task.sleep(for: .milliseconds(600))
                 guard !Task.isCancelled else { return }
+                model.projects.start(for: followerId)
                 await model.projects.refreshSessions()
+            }
+            .onChange(of: !path.isEmpty || scenePhase == .background) { _, isAway in
+                if isAway { model.projects.stop(for: followerId) }
             }
             .projectsErrorAlert($error)
             .navigationTitle("Chats")
@@ -170,15 +176,16 @@ struct ConversationsView: View {
     @ViewBuilder private func row(_ item: ChatListItem) -> some View {
         switch item {
         case let .conversation(conversation):
-            ConversationRow(title: conversation.title, preview: conversation.preview ?? "No messages yet", date: conversation.updatedAt)
+            LocalConversationRow(conversation: conversation, session: model.openSession(for: conversation.id)) { model.refresh() }
                 // The link without its chevron: the row draws one beside the time, as Messages does.
                 .background(NavigationLink(value: ChatRoute.conversation(conversation.id)) { EmptyView() }.opacity(0))
                 .swipeActions {
                     Button("Delete", role: .destructive) { pendingDelete = conversation }
                 }
         case let .remote(chat):
+            let computer = model.projects.computers.first { $0.id == chat.computerId }
             Button { open(chat) } label: {
-                ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: opening == chat.id ? "Opening…" : chat.preview, date: chat.session.updated, connection: model.projects.computers.first { $0.id == chat.computerId }?.connection)
+                ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: opening == chat.id ? "Opening…" : chat.preview, work: opening == chat.id ? nil : computer?.work(in: chat.session), date: chat.session.updated, connection: computer?.connection)
             }
             .buttonStyle(.plain)
             .disabled(opening != nil)
@@ -210,6 +217,20 @@ struct ConversationsView: View {
     }
 }
 
+/// A chat on this device. A view of its own, so a run's changes only redraw its row.
+private struct LocalConversationRow: View {
+    let conversation: ConversationSummary
+    let session: AgentSession?
+    let ended: () -> Void
+
+    var body: some View {
+        ConversationRow(title: conversation.title, preview: conversation.preview ?? "No messages yet", work: session?.work, date: conversation.updatedAt)
+            .onChange(of: session?.isRunning) { _, isRunning in
+                if isRunning != true { ended() }
+            }
+    }
+}
+
 /// A conversation in the list, laid out like a Messages row: avatar, title with the time and a chevron, and the last
 /// message under it.
 struct ConversationRow: View {
@@ -217,6 +238,8 @@ struct ConversationRow: View {
     /// The project the chat is in, before its title.
     var titlePrefix: String?
     let preview: String
+    /// What the agent is doing in it now, shown instead of the preview.
+    var work: ChatWork?
     let date: Date
     /// The computer it's on; nil for this device.
     var connection: ProjectsConnection?
@@ -241,14 +264,19 @@ struct ConversationRow: View {
                         .imageScale(.small)
                         .foregroundStyle(.tertiary)
                 }
-                Text(preview)
+                Text(work?.text ?? preview)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isRunning ? .primary : .secondary)
                     .lineLimit(2, reservesSpace: true)
+                    .glimmering(isRunning)
             }
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
+    }
+
+    private var isRunning: Bool {
+        if case .running = work { true } else { false }
     }
 
     private var styledTitle: Text {

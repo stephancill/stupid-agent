@@ -19,6 +19,7 @@ Sources/
   StupidAgent/            # SwiftUI screens (iOS only)
     StupidAgent.swift     # @main and AppModel: settings, workspace, sessions, conversation list
     ConversationsView.swift
+    Glimmer.swift         # The sweep of light over what a working chat is doing
     AgentChatView.swift   # Chat screen: stupid chatkit's chat, the model menu (top right), Stop, the file-change alert
     AgentChatAdapter.swift # ChatAdapter: session entries → chat kit messages, sends through the session
     SettingsView.swift    # Accounts, on-device model, workspace, tools and the other settings
@@ -65,7 +66,7 @@ Sources/
     ShellTool.swift       # The shell tool, ShellProgram, ShellHost (the programs), ShellRunner
     ShellPrograms.swift   # Built-in programs: curl, ssh, scp, echo, true, false; RemoteShell
     SavedCommands.swift   # Saved commands (commands/*.js) and the host functions scripts call (host.ssh, host.download, host.exec)
-    ChatList.swift        # The chat list's rows: conversations here merged with sessions on connected computers
+    ChatList.swift        # The chat list's rows: conversations here merged with sessions on connected computers; ChatWork, what a working one is doing
     RemoteChats.swift     # stupid projects' chat API: messages, the turn in progress, requests
     ProjectsClient.swift  # stupid projects' API: addresses, sign-in link, live state, sessions
     SSHKeys.swift         # SSHIdentity (the app's Ed25519 key in the Keychain) and KnownHosts

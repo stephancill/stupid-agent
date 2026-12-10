@@ -159,6 +159,15 @@ public final class AgentSession {
         chatEntries(messages: messages, streaming: streamingMessage, runningToolCalls: runningToolCalls, isRunning: isRunning, queued: queued, queuedIds: queuedIds)
     }
 
+    /// What the run in progress is doing; nil without one.
+    public var work: ChatWork? {
+        guard isRunning else { return nil }
+        if pendingApproval != nil { return .waiting }
+        // Only this turn's messages, since the list asks again with every change.
+        let start = messages.lastIndex { if case .llm(.user) = $0 { true } else { false } } ?? messages.startIndex
+        return ChatWork(entries: chatEntries(messages: Array(messages[start...]), streaming: streamingMessage, runningToolCalls: runningToolCalls, isRunning: true))
+    }
+
     public init(
         conversation: Conversation,
         settings: ModelSettings,
