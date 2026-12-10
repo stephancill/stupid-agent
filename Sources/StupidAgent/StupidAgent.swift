@@ -111,6 +111,8 @@ final class AppModel {
     let backgroundRuns = BackgroundRuns()
     /// The downloadable on-device model, for conversations and the Action Button.
     let onDeviceModel = OnDeviceModelStore()
+    /// The computers running stupid projects that the user connected.
+    let projects = ProjectsStore()
 
     init() {
         Connectivity.start()

@@ -22,6 +22,8 @@ Sources/
     AgentChatView.swift   # Chat screen: stupid chatkit's chat, the model menu (top right), Stop, the file-change alert
     AgentChatAdapter.swift # ChatAdapter: session entries → chat kit messages, sends through the session
     SettingsView.swift    # Accounts, on-device model, workspace, tools and the other settings
+    ComputersView.swift   # Computers: connected stupid projects instances, their sessions and projects
+    ProjectsStore.swift   # Their connections and live state; tokens in the Keychain behind Face ID
     SSHSettingsView.swift # Settings → SSH: the app's public key, a new key, known computers
     AccountsView.swift    # Account rows, Add Account (sign in or a server and key), an account's settings
     ModelPickerView.swift # Choose Model…: every account's models, with what each supports
@@ -59,6 +61,7 @@ Sources/
     ShellTool.swift       # The shell tool, ShellProgram, ShellHost (the programs), ShellRunner
     ShellPrograms.swift   # Built-in programs: curl, ssh, scp, echo, true, false; RemoteShell
     SavedCommands.swift   # Saved commands (commands/*.js) and the host functions scripts call (host.ssh, host.download, host.exec)
+    ProjectsClient.swift  # stupid projects' API: addresses, sign-in link, live state, sessions
     SSHKeys.swift         # SSHIdentity (the app's Ed25519 key in the Keychain) and KnownHosts
     AgentSession.swift    # One conversation: the swift pi Agent, tool sets, approvals, prompt sections, compaction, saving
     AgentPrompt.swift     # The fixed system prompt, the generated tools section, the date and time section, memory guidance

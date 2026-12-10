@@ -8,6 +8,7 @@ struct ConversationsView: View {
     @State private var path: [UUID] = []
     @State private var showSettings = false
     @State private var choosingModel = false
+    @State private var showComputers = false
     @State private var pendingDelete: ConversationSummary?
     @State private var query = ""
     /// The last new-chat request handled: the list's `onChange(initial:)` runs again whenever the list reappears, such
@@ -75,6 +76,9 @@ struct ConversationsView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Settings", systemImage: "gear") { showSettings = true }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Computers", systemImage: "desktopcomputer") { showComputers = true }
+                }
                 // As in Messages on iOS 26: the search field and the compose button share the bottom bar.
                 if #available(iOS 26.0, *) {
                     DefaultToolbarItem(kind: .search, placement: .bottomBar)
@@ -86,6 +90,9 @@ struct ConversationsView: View {
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
+            }
+            .sheet(isPresented: $showComputers) {
+                ComputersView(store: model.projects)
             }
             .sheet(isPresented: $choosingModel) {
                 ModelPickerView()

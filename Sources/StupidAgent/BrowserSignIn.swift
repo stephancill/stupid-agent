@@ -155,6 +155,32 @@ final class BrowserSignIn: NSObject, ASWebAuthenticationPresentationContextProvi
         }
     }
 
+    /// For a page that answers with a stupidagent:// link, which the sheet hands back.
+    func run(url: URL) async throws -> URL {
+        defer { session = nil }
+        return try await withCheckedThrowingContinuation { continuation in
+            let once = Once()
+            let finish: @Sendable (Result<URL, Error>) -> Void = { result in
+                if once.claim() { continuation.resume(with: result) }
+            }
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "stupidagent") { callback, error in
+                if let callback {
+                    finish(.success(callback))
+                } else if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
+                    finish(.failure(CancellationError()))
+                } else {
+                    finish(.failure(error ?? AssistantSignInError("The sign-in page closed without signing in.")))
+                }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = false
+            self.session = session
+            guard session.start() else {
+                return finish(.failure(AssistantSignInError("Couldn't open the sign-in page.")))
+            }
+        }
+    }
+
     nonisolated func presentationAnchor(for _: ASWebAuthenticationSession) -> ASPresentationAnchor {
         MainActor.assumeIsolated {
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
