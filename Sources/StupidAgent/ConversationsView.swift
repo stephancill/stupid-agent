@@ -19,9 +19,6 @@ struct ConversationsView: View {
     @State private var pendingDelete: ConversationSummary?
     @State private var query = ""
     @State private var order = ChatListOrder()
-    /// The last new-chat request handled: the list's `onChange(initial:)` runs again whenever the list reappears, such
-    /// as on going back from a chat, which opened a new chat each time.
-    @State private var handledNewChatRequest = 0
 
     @Environment(\.scenePhase) private var scenePhase
     /// What this screen follows the computers' state as.
@@ -173,20 +170,7 @@ struct ConversationsView: View {
             .onChange(of: path.isEmpty, initial: true) { _, isEmpty in
                 withAnimation(.smooth(duration: 0.35)) { model.showsChatList = isEmpty }
             }
-            .onChange(of: model.newChatRequest, initial: true) { _, request in
-                openNewChat(request: request)
-            }
         }
-    }
-
-    /// Opens a new chat when the app asks (at launch, or back after a while), unless no model is set up or the chat
-    /// on screen is already an empty one.
-    private func openNewChat(request: Int) {
-        guard request > handledNewChatRequest else { return }
-        handledNewChatRequest = request
-        guard model.isConfigured else { return }
-        if case let .conversation(current) = path.last, model.session(for: current)?.messages.isEmpty == true { return }
-        path = [.conversation(model.newConversation())]
     }
 
     @ViewBuilder private func row(_ item: ChatListItem) -> some View {

@@ -59,11 +59,12 @@ public final class LlamaRunner: @unchecked Sendable {
     private var batch: OpaquePointer?
     private var systemSnapshot: Snapshot?
     private var lastSnapshot: Snapshot?
+    /// Whether llama.cpp's backends are set up. Done on the first load, not in `init`: setting up Metal compiles its
+    /// shader library, which took over 9 seconds on an iPhone, and `shared` is touched on the main thread.
+    private var backendReady = false
     private static let batchSize = 512
 
-    private init() {
-        llama_backend_init()
-    }
+    private init() {}
 
     /// Stops the request in progress: prompt processing at the next step, generation at the next token.
     public func cancel() {
@@ -212,6 +213,10 @@ public final class LlamaRunner: @unchecked Sendable {
     private func load(_ settings: Settings) throws {
         if loaded == settings, context != nil { return }
         free()
+        if !backendReady {
+            llama_backend_init()
+            backendReady = true
+        }
         guard FileManager.default.fileExists(atPath: settings.path) else {
             throw Failure(message: "The on-device model isn't downloaded. Download it in Settings → On-Device Model.")
         }

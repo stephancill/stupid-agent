@@ -16,14 +16,9 @@ struct StupidAgentApp: App {
     @State private var model = AppModel()
     @State private var alarms = AlarmScheduler.shared
     @Environment(\.scenePhase) private var scenePhase
-    /// Whether the app has been in the foreground since it launched, and when it last went to the background: the
-    /// first activation, and coming back after `freshStartAfter`, open a new chat.
-    @State private var hasBeenActive = false
-    @State private var backgroundedAt: Date?
     /// Whether the on-screen keyboard (or a hardware keyboard's shortcut bar) is up: the minimized browser's bar hides.
     @State private var keyboardShown = false
     private var showsBrowserBar: Bool { model.webBrowser.bar.isShown && !keyboardShown }
-    private static let freshStartAfter: TimeInterval = 10 * 60
 
     var body: some Scene {
         WindowGroup {
@@ -58,15 +53,8 @@ struct StupidAgentApp: App {
                 }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     model.backgroundRuns.sceneChanged(to: phase)
-                    if phase == .background { backgroundedAt = Date() }
                     guard phase == .active else { return }
                     Task { await alarms.runPending() }
-                    // As the ChatGPT app does: a launch, or a return after a while, starts a new chat; a quick switch
-                    // back keeps the screen the user left.
-                    let awayLong = backgroundedAt.map { Date().timeIntervalSince($0) >= Self.freshStartAfter } ?? false
-                    if !hasBeenActive || awayLong { model.requestNewChat() }
-                    hasBeenActive = true
-                    backgroundedAt = nil
                 }
                 .alert("Alarms", isPresented: Binding(get: { alarms.outcome != nil }, set: { if !$0 { alarms.outcome = nil } })) {
                     Button("OK") {}
@@ -385,13 +373,6 @@ final class AppModel {
     var barFloatsAboveToolbar: Bool {
         guard #available(iOS 26.0, *) else { return false }
         return showsChatList
-    }
-
-    /// Bumped to ask the chat list to open a new chat (`ConversationsView`).
-    private(set) var newChatRequest = 0
-
-    func requestNewChat() {
-        newChatRequest += 1
     }
 
     func newConversation() -> UUID {
