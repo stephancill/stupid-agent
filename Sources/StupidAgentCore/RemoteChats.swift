@@ -68,6 +68,38 @@ public struct RemoteChatState: Decodable, Equatable, Sendable {
     public let agents: [RemoteSubagent]?
 }
 
+/// A model an agent on a computer can work with.
+public struct RemoteModel: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let detail: String?
+    /// Its provider, for agents with several.
+    public let group: String?
+
+    public init(id: String, name: String, detail: String? = nil, group: String? = nil) {
+        self.id = id
+        self.name = name
+        self.detail = detail
+        self.group = group
+    }
+}
+
+/// The models an agent can work with, and the one a chat works with.
+public struct RemoteModels: Decodable, Equatable, Sendable {
+    public let models: [RemoteModel]
+    public let current: String?
+
+    public init(models: [RemoteModel], current: String?) {
+        self.models = models
+        self.current = current
+    }
+
+    /// The model with the id, or one named by it when the list doesn't have it.
+    public func model(_ id: String) -> RemoteModel {
+        models.first { $0.id == id } ?? RemoteModel(id: id, name: id)
+    }
+}
+
 public extension ProjectsClient {
     struct ChatPage: Decodable, Sendable {
         public let entries: [RemoteChatEntry]
@@ -94,12 +126,19 @@ public extension ProjectsClient {
         var path: String?
         var name: String?
         var takeOver: Bool?
+        var model: String?
+    }
+
+    /// The models the agent can work with, and the chat's, or a new chat's without an id. Claude Code and OpenCode
+    /// have them.
+    func chatModels(_ agent: ProjectsAgent, id: String?) async throws -> RemoteModels {
+        try await get("/api/chats/\(agent.rawValue)/models", ["id": id], timeout: 60)
     }
 
     /// Sends a message with files already uploaded; without an id, in a new chat working in the project. `consented`
-    /// answers a `NeedsConsent` it threw.
-    func sendChat(_ agent: ProjectsAgent, id: String?, text: String, files: [String] = [], project: ProjectChoice = .none, consented: Bool = false) async throws -> SentChat {
-        var message = Message(id: id ?? "", text: text, files: files, takeOver: consented ? true : nil)
+    /// answers a `NeedsConsent` it threw. A model, from `chatModels`, has the chat work with it from this message on.
+    func sendChat(_ agent: ProjectsAgent, id: String?, text: String, files: [String] = [], project: ProjectChoice = .none, model: String? = nil, consented: Bool = false) async throws -> SentChat {
+        var message = Message(id: id ?? "", text: text, files: files, takeOver: consented ? true : nil, model: model)
         if id == nil {
             switch project {
             case .none: break

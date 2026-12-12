@@ -1,0 +1,145 @@
+// The app is iOS-only; the guard lets `swift test` build the package on macOS for the core tests.
+#if os(iOS)
+import StupidAgentCore
+import SwiftUI
+
+/// The brain at the top right of a chat on a computer: the agent's models, or the recent ones and "Choose Model…"
+/// when it has many. A choice applies to this chat from its next message on.
+struct RemoteModelMenu: View {
+    let chat: RemoteChatAdapter
+    @State private var choosing = false
+
+    /// Up to this many models, the menu lists them all.
+    private static let menuLimit = 20
+
+    var body: some View {
+        Menu {
+            if let models = chat.models {
+                Section {
+                    ForEach(menuModels(models)) { model in
+                        Button {
+                            chat.choose(model)
+                        } label: {
+                            if model.id == chat.model {
+                                Label(model.name, systemImage: "checkmark")
+                            } else {
+                                Text(model.name)
+                            }
+                            if let detail = model.detail ?? model.group {
+                                Text(detail)
+                            }
+                        }
+                    }
+                } header: {
+                    if let current = chat.model {
+                        Text(models.model(current).name)
+                    }
+                }
+                if models.models.count > Self.menuLimit {
+                    Button("Choose Model…", systemImage: "magnifyingglass") { choosing = true }
+                }
+            } else if let error = chat.modelsError {
+                Section(error) {
+                    Button("Try Again", systemImage: "arrow.clockwise") { chat.loadModels() }
+                }
+            } else {
+                Text("Loading Models…")
+            }
+        } label: {
+            Image(systemName: "brain")
+        }
+        .accessibilityLabel("Model")
+        .sheet(isPresented: $choosing) {
+            if let models = chat.models {
+                RemoteModelPicker(models: models, selected: chat.model) { chat.choose($0) }
+            }
+        }
+    }
+
+    /// Every model when there are few; else the recent ones and the chat's.
+    private func menuModels(_ models: RemoteModels) -> [RemoteModel] {
+        guard models.models.count > Self.menuLimit else { return models.models }
+        var ids = chat.recentModels
+        if let current = chat.model, !ids.contains(current) { ids.insert(current, at: 0) }
+        return ids.map(models.model)
+    }
+}
+
+/// Every model the agent can work with, by provider, searchable.
+struct RemoteModelPicker: View {
+    let models: RemoteModels
+    let selected: String?
+    let choose: (RemoteModel) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var matches: [RemoteModel] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return models.models }
+        return models.models.filter { $0.name.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query) }
+    }
+
+    /// The models by provider, in the order the computer lists them.
+    private var groups: [(name: String, models: [RemoteModel])] {
+        var groups: [(name: String, models: [RemoteModel])] = []
+        for model in matches {
+            let name = model.group ?? ""
+            if let index = groups.firstIndex(where: { $0.name == name }) {
+                groups[index].models.append(model)
+            } else {
+                groups.append((name, [model]))
+            }
+        }
+        return groups
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(groups, id: \.name) { group in
+                    Section(group.name) {
+                        ForEach(group.models) { model in
+                            Button {
+                                choose(model)
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        // Explicit colors: inside a button label, `.primary` takes the tint.
+                                        Text(model.name)
+                                            .foregroundStyle(Color.primary)
+                                        if let detail = model.detail {
+                                            Text(detail)
+                                                .font(.footnote)
+                                                .foregroundStyle(Color.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if model.id == selected {
+                                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .overlay {
+                if matches.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .navigationTitle("Model")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
+}
+#endif

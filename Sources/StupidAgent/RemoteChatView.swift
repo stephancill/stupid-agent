@@ -24,7 +24,7 @@ struct RemoteChatRoute: Hashable {
 
     /// A chat that starts with its first message.
     static func new(on computer: ProjectsComputer, agent: ProjectsAgent, project: ProjectChoice = .none) -> RemoteChatRoute {
-        RemoteChatRoute(computerId: computer.id, agent: agent, sessionId: nil, title: agent.name, project: project)
+        RemoteChatRoute(computerId: computer.id, agent: agent, sessionId: nil, title: project.name ?? "New chat", project: project)
     }
 
     func subagent(id: String, title: String) -> RemoteChatRoute {
@@ -65,6 +65,11 @@ struct RemoteChatView: View {
             if let chat, let messages {
                 NetworkChatView(viewModel: AdapterChatViewModel(adapter: chat, accountId: route.computerId, store: messages))
                     .toolbar {
+                        if chat.offersModels {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                RemoteModelMenu(chat: chat)
+                            }
+                        }
                         if !chat.subagents.isEmpty {
                             ToolbarItem(placement: .topBarTrailing) {
                                 SubagentsButton(working: chat.workingSubagents) { showsSubagents = true }
@@ -108,6 +113,7 @@ struct RemoteChatView: View {
             let client = try store.client(for: computer)
             messages = try RemoteChatAdapter.temporaryStore()
             chat = RemoteChatAdapter(client: client, connection: computer.connection, route: route)
+            chat?.loadModels()
         } catch {
             self.error = error.localizedDescription
         }
@@ -203,6 +209,14 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     /// The agents it started.
     private(set) var subagents: [RemoteSubagent] = []
     var workingSubagents: Int { subagents.count { $0.working } }
+    /// The models the agent can work with, once they've loaded.
+    private(set) var models: RemoteModels?
+    private(set) var modelsError: String?
+    /// The model chosen in this chat, which goes with each message.
+    private(set) var chosenModel: String?
+    /// The model the chat works with.
+    var model: String? { chosenModel ?? models?.current }
+    var offersModels: Bool { ProjectsAgent.coding.contains(agent) && !isSubagent }
 
     @ObservationIgnored let network = ChatNetwork.agent
     @ObservationIgnored let key: String
@@ -218,11 +232,13 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
 
     @ObservationIgnored private let client: ProjectsClient
     @ObservationIgnored private let agent: ProjectsAgent
-    @ObservationIgnored private let computerName: String
+    @ObservationIgnored private let computerId: String
+    @ObservationIgnored private let avatarURL: URL
     @ObservationIgnored private let title: String
     @ObservationIgnored private let project: ProjectChoice
     @ObservationIgnored private let isSubagent: Bool
     @ObservationIgnored private var hasSent = false
+    @ObservationIgnored private let isNew: Bool
     @ObservationIgnored private var answeredRequest: String?
     @ObservationIgnored private var consentContinuation: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private let agentUser: ChatUser
@@ -237,14 +253,16 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
 
     init(client: ProjectsClient, connection: ProjectsConnection, route: RemoteChatRoute) {
         self.client = client
-        computerName = connection.displayName
+        computerId = route.computerId
         agent = route.agent
         title = route.title
         project = route.project
         isSubagent = route.isSubagent
         sessionId = route.sessionId
+        isNew = route.sessionId == nil
         key = "agent:\(route.sessionId ?? route.newChat.uuidString)"
-        agentUser = ChatUser(id: "agent", name: route.agent.name, avatarURL: AgentAvatar.url(for: connection))
+        avatarURL = AgentAvatar.url(for: connection)
+        agentUser = ChatUser(id: "agent", name: route.agent.name, avatarURL: avatarURL)
     }
 
     private static let directory = FileManager.default.temporaryDirectory.appending(path: "remote-chats", directoryHint: .isDirectory)
@@ -260,10 +278,15 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         return try ChatStore(url: directory.appending(path: "\(UUID().uuidString).sqlite"))
     }
 
+    /// A new chat is titled with its project and says the agent under it; a chat with a title of its own says both.
+    /// The avatar's color says which computer.
     var info: ChatInfo {
-        let place = project.name.map { "\($0) on \(computerName)" } ?? computerName
         let working = workingSubagents
-        return ChatInfo(title: title, subtitle: working > 0 ? "\(working) \(working == 1 ? "agent" : "agents") working" : place, showsSenderNames: false)
+        let about = isNew ? agent.name : [project.name, agent.name].compactMap(\.self).joined(separator: " \u{00B7} ")
+        var info = ChatInfo(title: title, subtitle: working > 0 ? "\(working) \(working == 1 ? "agent" : "agents") working" : about, showsSenderNames: false)
+        info.avatarUserId = agentUser.id
+        info.avatarURL = avatarURL
+        return info
     }
 
     var isBusy: Bool { !isSubagent && turn.map { $0.status != .idle } ?? false }
@@ -377,10 +400,10 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         }
         let sent: ProjectsClient.SentChat
         do {
-            sent = try await client.sendChat(agent, id: sessionId, text: message.text, files: files, project: project)
+            sent = try await client.sendChat(agent, id: sessionId, text: message.text, files: files, project: project, model: chosenModel)
         } catch let needed as ProjectsClient.NeedsConsent {
             guard await askConsent(needed.message) else { throw ProjectsError("Not sent.") }
-            sent = try await client.sendChat(agent, id: sessionId, text: message.text, files: files, project: project, consented: true)
+            sent = try await client.sendChat(agent, id: sessionId, text: message.text, files: files, project: project, model: chosenModel, consented: true)
         }
         hasSent = true
         // The kit swaps its sending copy for this row; a turn that has ended already has its stored one.
@@ -427,6 +450,32 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
             }
         }
     }
+
+    // MARK: Models
+
+    func loadModels() {
+        guard offersModels else { return }
+        modelsError = nil
+        Task {
+            do {
+                models = try await client.chatModels(agent, id: sessionId)
+            } catch {
+                modelsError = "Couldn\u{2019}t load the models: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func choose(_ model: RemoteModel) {
+        chosenModel = model.id
+        var recent = recentModels.filter { $0 != model.id }
+        recent.insert(model.id, at: 0)
+        UserDefaults.standard.set(Array(recent.prefix(5)), forKey: recentModelsKey)
+    }
+
+    /// The models last chosen for the agent on this computer, newest first.
+    var recentModels: [String] { UserDefaults.standard.stringArray(forKey: recentModelsKey) ?? [] }
+
+    private var recentModelsKey: String { "remoteRecentModels.\(computerId).\(agent.rawValue)" }
 
     // MARK: Following
 
