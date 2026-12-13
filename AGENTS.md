@@ -29,7 +29,7 @@ Sources/
     ProjectSessionsView.swift # A project's sessions on a computer, paged; opening one opens its chat
     RemoteChatView.swift  # A chat with an agent on a computer (Claude Code, OpenCode, Hermes): the screen, the agents it started and its chatkit adapter
     RemoteModelMenu.swift # The model menu and Choose Model… list in a computer's Claude Code and OpenCode chats
-    ProjectsStore.swift   # Their connections and live state; tokens in the Keychain behind Face ID
+    ProjectsStore.swift   # Their connections and live state; tokens in the Keychain
     SSHSettingsView.swift # Settings → SSH: the app's public key, a new key, known computers
     AccountsView.swift    # Account rows, Add Account (sign in or a server and key), an account's settings
     ModelPickerView.swift # Choose Model…: every account's models, with what each supports

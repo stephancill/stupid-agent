@@ -41,10 +41,7 @@ struct NewSessionView: View {
                     placeRow(.here, title: "This iPhone", detail: canChatHere ? nil : "No model chosen", connection: nil)
                         .disabled(!canChatHere)
                     ForEach(store.computers) { computer in
-                        placeRow(.computer(computer.id), title: computer.connection.displayName, detail: store.isUnlocked ? computer.statusText : nil, connection: computer.connection)
-                    }
-                    if !store.isUnlocked {
-                        Button("Unlock Computers") { Task { await store.unlock() } }
+                        placeRow(.computer(computer.id), title: computer.connection.displayName, detail: computer.statusText, connection: computer.connection)
                     }
                 }
                 if let computer {
@@ -229,7 +226,6 @@ private struct FollowsComputers: ViewModifier {
                 default: break
                 }
             }
-            .task { await store.unlock() }
             .onDisappear { store.stop(for: id) }
     }
 }

@@ -94,7 +94,7 @@ struct ConversationsView: View {
                     ContentUnavailableView("No Chats", systemImage: "bubble.left.and.text.bubble.right", description: Text("Start a chat to ask the agent to work with your files."))
                 }
             }
-            .refreshable { await model.projects.refreshSessions(prompting: true) }
+            .refreshable { await model.projects.refreshSessions() }
             .task(id: path.isEmpty && scenePhase == .active) {
                 guard path.isEmpty, scenePhase == .active else { return }
                 // A launch passes through the list on its way to a new chat.

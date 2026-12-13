@@ -1,7 +1,6 @@
 // The app is iOS-only; the guard lets `swift test` build the package on macOS for the core tests.
 #if os(iOS)
 import Foundation
-import LocalAuthentication
 import Observation
 import OSLog
 import Security
@@ -9,47 +8,36 @@ import StupidAgentCore
 
 private let log = Logger(subsystem: "net.stupidtech.StupidAgent", category: "projects")
 
-/// The connections' tokens, as one Keychain item that takes Face ID (or the passcode) to read.
+/// The connections' tokens, as one Keychain item, read without asking, after the iPhone's first unlock since it
+/// started.
 enum ProjectsTokens {
-    private static let account = "tokens"
+    private static let service = "net.stupidtech.StupidAgent.projects"
     private static var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "net.stupidtech.StupidAgent.projects", kSecAttrAccount as String: account]
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "connection-tokens"]
     }
 
-    /// Asks for Face ID when there is something to read. Blocks, so it runs off the main actor.
-    nonisolated static func load() async throws -> [String: String] {
+    static func load() throws -> [String: String] {
         #if targetEnvironment(simulator)
         // The simulator's builds have no Keychain access (see "Settings" in docs/IMPLEMENTATION.md).
         return UserDefaults.standard.dictionary(forKey: "simulator.projectsTokens") as? [String: String] ?? [:]
         #else
-        return try await Task.detached {
-            let context = LAContext()
-            context.localizedReason = "Connect to your computers."
-            var query = Self.query
-            query[kSecReturnData as String] = true
-            query[kSecUseAuthenticationContext as String] = context
-            var result: AnyObject?
-            let status = SecItemCopyMatching(query as CFDictionary, &result)
-            if status == errSecItemNotFound { return [:] }
-            if status == errSecUserCanceled { throw CancellationError() }
-            guard status == errSecSuccess, let data = result as? Data else {
-                log.error("Reading the tokens failed: \(status)")
-                throw ProjectsError("Couldn't unlock your computers. Try again.")
-            }
-            return try JSONDecoder().decode([String: String].self, from: data)
-        }.value
+        var query = Self.query
+        query[kSecReturnData as String] = true
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return [:] }
+        guard status == errSecSuccess, let data = result as? Data else {
+            log.error("Reading the tokens failed: \(status)")
+            throw ProjectsError("Couldn\u{2019}t read your computers\u{2019} sign-ins.")
+        }
+        return try JSONDecoder().decode([String: String].self, from: data)
         #endif
     }
 
-    /// Replaces the item instead of updating it, which would ask for Face ID again.
     static func save(_ tokens: [String: String]) throws {
         #if targetEnvironment(simulator)
         UserDefaults.standard.set(tokens, forKey: "simulator.projectsTokens")
         #else
-        let data = try JSONEncoder().encode(tokens)
-        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil) else {
-            throw ProjectsError("Couldn't save the connection.")
-        }
         let deleted = SecItemDelete(query as CFDictionary)
         guard deleted == errSecSuccess || deleted == errSecItemNotFound else {
             log.error("Replacing the tokens failed: \(deleted)")
@@ -57,13 +45,21 @@ enum ProjectsTokens {
         }
         guard !tokens.isEmpty else { return }
         var item = query
-        item[kSecValueData as String] = data
-        item[kSecAttrAccessControl as String] = access
+        item[kSecValueData as String] = try JSONEncoder().encode(tokens)
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess else {
             log.error("Saving the tokens failed: \(status)")
-            throw ProjectsError("Couldn't save the change. Make sure this iPhone has a passcode.")
+            throw ProjectsError("Couldn't save the change. Try again.")
         }
+        #endif
+    }
+
+    /// Removes the item that took Face ID to read, which builds before 19 kept. Its connections sign in again.
+    static func removeFaceIDItem() {
+        #if !targetEnvironment(simulator)
+        let status = SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "tokens"] as CFDictionary)
+        if status != errSecSuccess, status != errSecItemNotFound { log.error("Removing the Face ID tokens failed: \(status)") }
         #endif
     }
 }
@@ -119,10 +115,8 @@ final class ProjectsComputer: Identifiable {
 @MainActor @Observable
 final class ProjectsStore {
     private(set) var computers: [ProjectsComputer]
-    private(set) var isUnlocked = false
-    private(set) var unlockError: String?
-    private var unlocking: Task<Void, Never>?
-    private var promptedForUnlock = false
+    /// Why the sign-ins couldn't be read, when they couldn't.
+    private(set) var tokensError: String?
     /// The screens showing the computers' state.
     private var followers: Set<UUID> = []
 
@@ -133,7 +127,13 @@ final class ProjectsStore {
         var saved = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([ProjectsConnection].self, from: $0) } ?? []
         saved.assignColors(count: ChatAvatar.colors.count)
         computers = saved.map(ProjectsComputer.init)
-        isUnlocked = saved.isEmpty
+        ProjectsTokens.removeFaceIDItem()
+        do {
+            let tokens = try ProjectsTokens.load()
+            for computer in computers { computer.token = tokens[computer.id] }
+        } catch {
+            tokensError = error.localizedDescription
+        }
     }
 
     private var tokens: [String: String] {
@@ -149,11 +149,7 @@ final class ProjectsStore {
 
     private func follow() {
         guard !followers.isEmpty else { return }
-        if isUnlocked {
-            for computer in computers where computer.task == nil { follow(computer) }
-        } else {
-            Task { await unlockOnce() }
-        }
+        for computer in computers where computer.task == nil { follow(computer) }
     }
 
     func stop(for follower: UUID) {
@@ -161,38 +157,6 @@ final class ProjectsStore {
         for computer in computers {
             computer.task?.cancel()
             computer.task = nil
-        }
-    }
-
-    /// Asks for Face ID at most once per launch. Its prompt makes the app inactive and active again, which must not
-    /// bring it back after it's cancelled.
-    private func unlockOnce() async {
-        if unlocking == nil, promptedForUnlock { return }
-        await unlock()
-    }
-
-    /// Reads the tokens, once per launch.
-    func unlock() async {
-        guard !isUnlocked else { return }
-        promptedForUnlock = true
-        if let unlocking { return await unlocking.value }
-        let task = Task { await loadTokens() }
-        unlocking = task
-        await task.value
-        unlocking = nil
-    }
-
-    private func loadTokens() async {
-        do {
-            let tokens = try await ProjectsTokens.load()
-            for computer in computers { computer.token = tokens[computer.id] }
-            isUnlocked = true
-            unlockError = nil
-            follow()
-        } catch is CancellationError {
-            unlockError = nil
-        } catch {
-            unlockError = error.localizedDescription
         }
     }
 
@@ -269,9 +233,8 @@ final class ProjectsStore {
 
     /// Opens the computer's page to sign in and approve, for a new connection or one that was signed out.
     func signIn(base: URL) async throws {
-        // Saving writes every token, so the others must be loaded.
-        await unlock()
-        guard isUnlocked else { throw ProjectsError(unlockError ?? "Unlock your computers first.") }
+        // Saving writes every token, so the others must have been read.
+        if let tokensError { throw ProjectsError(tokensError) }
         let token = try ProjectsSignIn.token(from: await Self.signIn.run(url: ProjectsSignIn.url(base: base)))
         let existing = computers.first { $0.connection.base == base }
         var connections = computers.map(\.connection) + [ProjectsConnection(base: base)]
@@ -287,8 +250,7 @@ final class ProjectsStore {
     }
 
     func remove(_ computer: ProjectsComputer) async throws {
-        await unlock()
-        guard isUnlocked else { throw ProjectsError(unlockError ?? "Unlock your computers first.") }
+        if let tokensError { throw ProjectsError(tokensError) }
         var saved = tokens
         saved[computer.id] = nil
         try ProjectsTokens.save(saved)
@@ -299,11 +261,8 @@ final class ProjectsStore {
 
     // MARK: Sessions
 
-    /// Loads each computer's newest sessions for the chat list. `prompting` asks for Face ID even if it was cancelled.
-    func refreshSessions(prompting: Bool = false) async {
-        guard !computers.isEmpty else { return }
-        if prompting { await unlock() } else { await unlockOnce() }
-        guard isUnlocked else { return }
+    /// Loads each computer's newest sessions for the chat list.
+    func refreshSessions() async {
         await withTaskGroup(of: Void.self) { group in
             for computer in computers where computer.token != nil {
                 group.addTask { await self.refreshSessions(of: computer) }

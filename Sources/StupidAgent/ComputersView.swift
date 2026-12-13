@@ -17,11 +17,9 @@ struct ComputersView: View {
     var body: some View {
         NavigationStack {
             List {
-                if !store.isUnlocked {
+                if let problem = store.tokensError {
                     Section {
-                        Button("Unlock") { Task { await store.unlock() } }
-                    } footer: {
-                        if let problem = store.unlockError { Text(problem) }
+                        Text(problem).foregroundStyle(.red)
                     }
                 }
                 Section {
@@ -32,7 +30,7 @@ struct ComputersView: View {
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(computer.connection.displayName)
-                                    Text(store.isUnlocked ? computer.statusText : computer.connection.host)
+                                    Text(computer.statusText)
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
                                 }

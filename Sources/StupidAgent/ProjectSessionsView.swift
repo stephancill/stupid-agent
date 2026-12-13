@@ -117,7 +117,7 @@ struct ProjectRow: View {
     }
 }
 
-/// Runs an action, showing why it failed; a cancelled sign-in or Face ID says nothing.
+/// Runs an action, showing why it failed; a cancelled sign-in says nothing.
 @MainActor
 func runProjectsAction(error: Binding<String?>, _ action: @MainActor () async throws -> Void) async {
     do {
