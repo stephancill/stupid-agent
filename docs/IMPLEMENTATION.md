@@ -398,7 +398,8 @@ API key.
   the navigation bar; it used to be chatkit's composer menu). The menu is headed by the model id and lists the recent
   models across accounts (`ModelSettings.recentModels`, up to six, each with its account and the full id), the
   downloaded on-device model, "Choose Model…" and, when the model thinks, a Thinking submenu (Off, Minimal, Low,
-  Medium, High; Medium by default). The choice is app-wide and saved, so open chats use it from their next request
+  Medium, High; Medium by default). The chosen model has a text "✓" after its name, in both model menus: a menu puts
+  a label's image before the title and drops images inside it. The choice is app-wide and saved, so open chats use it from their next request
   and new chats start on it. Settings has no Model section any more.
 - **Choose Model…** (`ModelPickerView`): every usable account's `GET /models`, loaded together and kept for the
   launch, in a section per account (the chosen model's first), searchable, with a brain and a photo icon on models

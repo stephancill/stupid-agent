@@ -61,7 +61,8 @@ struct ModelMenu: View {
                     } label: {
                         let selected = choice.isSameModel(as: settings.currentChoice)
                         if selected {
-                            Label(modelDisplayName(choice.modelId), systemImage: "checkmark")
+                            // A text check, so it sits after the name: a menu puts a label's image first and drops inline images.
+                            Text("\(modelDisplayName(choice.modelId))  ✓")
                         } else {
                             Text(modelDisplayName(choice.modelId))
                         }

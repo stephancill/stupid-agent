@@ -21,7 +21,8 @@ struct RemoteModelMenu: View {
                             chat.choose(model)
                         } label: {
                             if model.id == chat.model {
-                                Label(model.name, systemImage: "checkmark")
+                                // A text check, so it sits after the name: a menu puts a label's image first and drops inline images.
+                                Text("\(model.name)  ✓")
                             } else {
                                 Text(model.name)
                             }
