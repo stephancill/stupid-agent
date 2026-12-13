@@ -95,6 +95,9 @@ final class ProjectsComputer: Identifiable {
         return state?.working?.first { $0.id == session.id }?.work
     }
 
+    /// Whether it has a sign-in that it hasn't been told is no good.
+    var isSignedIn: Bool { token != nil && status != .signedOut }
+
     var statusText: String {
         switch status {
         case .connecting: "Connecting…"

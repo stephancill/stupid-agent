@@ -196,11 +196,36 @@ struct ConversationsView: View {
         path = [.remote(.existing(chat.session, on: computer.id))]
     }
 
+    /// Tapping asks where to run the chat; holding starts one straight away, outside any project.
     private var newChatButton: some View {
-        Button("New Chat", systemImage: "square.and.pencil") {
+        Menu("New Chat", systemImage: "square.and.pencil") {
+            if !model.projects.computers.isEmpty {
+                Button("This iPhone", systemImage: "iphone", action: startChat)
+                    .disabled(!model.isConfigured)
+                // The list doesn't follow the computers' live state, so only signed-out ones are left out.
+                ForEach(model.projects.computers.filter(\.isSignedIn)) { computer in
+                    let agents = computer.connection.availableAgents
+                    if agents.count > 1 {
+                        Menu(computer.connection.displayName, systemImage: "desktopcomputer") {
+                            ForEach(agents, id: \.self) { agent in
+                                Button(agent.name) { startRemoteChat(on: computer, agent: agent) }
+                            }
+                        }
+                    } else if let agent = agents.first {
+                        Button(computer.connection.displayName, systemImage: "desktopcomputer") {
+                            startRemoteChat(on: computer, agent: agent)
+                        }
+                    }
+                }
+            }
+        } primaryAction: {
             if model.projects.computers.isEmpty { startChat() } else { startingSession = true }
         }
         .disabled(!model.isConfigured && model.projects.computers.isEmpty)
+    }
+
+    private func startRemoteChat(on computer: ProjectsComputer, agent: ProjectsAgent) {
+        path = [.remote(.new(on: computer, agent: agent))]
     }
 
     private func startChat() {
