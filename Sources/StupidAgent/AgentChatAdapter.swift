@@ -1,6 +1,7 @@
 // The app is iOS-only; the guard lets `swift test` build the package on macOS for the core tests.
 #if os(iOS)
 import Foundation
+import AVFoundation
 import ImageIO
 import Observation
 import StupidAgentCore
@@ -19,12 +20,12 @@ extension ChatNetwork {
 /// message's id, and `render` looks it up. Messages that no longer exist (a streaming placeholder, a queued message
 /// the agent took in) leave the catalog and so aren't drawn, though their records stay stored.
 @MainActor
-final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable, ChatAlbumSending {
+final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable, ChatAlbumSending, ChatVideoSending {
     let session: AgentSession
     let app: AppModel
     let network = ChatNetwork.agent
     let canReply = false
-    /// Photos and files: saved in the workspace for the agent, images sent to the model too when it takes them.
+    /// Photos, videos and files: saved in the workspace for the agent, images sent to the model too when it takes them.
     let acceptsAttachments = true
     let pollInterval: Duration? = nil
     var onChange: (() -> Void)?
@@ -217,18 +218,27 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         }
     }
 
-    /// A file from the workspace: an image shows itself and opens full screen, anything else is a file row that
-    /// opens in Quick Look. A file deleted since shows as a file row, which says it can't be opened when tapped.
+    /// A file from the workspace. A file deleted since shows as a file row, which says it can't be opened when tapped.
     private func embed(for path: String) -> ChatEmbed {
         let url = (try? app.workspace.resolve(path)) ?? app.workspace.root.appending(path: path)
-        let name = url.lastPathComponent
-        if Self.imageExtensions.contains(url.pathExtension.lowercased()), let size = Self.imageSize(at: url) {
+        return Self.embed(for: url, name: url.lastPathComponent)
+    }
+
+    /// A file on the phone: an image shows itself and opens full screen, a video shows its first frame and plays full
+    /// screen, anything else is a file row that opens in Quick Look.
+    static func embed(for url: URL, name: String) -> ChatEmbed {
+        let pathExtension = url.pathExtension.lowercased()
+        if imageExtensions.contains(pathExtension), let size = imageSize(at: url) {
             return .image(url: url, aspectRatio: size.width / size.height, alt: name, link: nil, opensViewer: true)
         }
-        return .file(url: url, filename: name, subtitle: Self.fileSize(at: url), thumbnailURL: nil)
+        if videoExtensions.contains(pathExtension), let video = VideoInfo.read(at: url) {
+            return .video(url: url, posterURL: nil, aspectRatio: video.aspectRatio, duration: video.duration, isGIF: false)
+        }
+        return .file(url: url, filename: name, subtitle: fileSize(at: url), thumbnailURL: nil)
     }
 
     static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp", "heic", "bmp"]
+    static let videoExtensions: Set<String> = ["mov", "mp4", "m4v"]
     private static var imageSizes: [URL: CGSize] = [:]
 
     /// The image's size in pixels, read from its header once.
@@ -244,6 +254,45 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         let size = orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
         imageSizes[url] = size
         return size
+    }
+
+    /// A video's shape and length, read once.
+    struct VideoInfo: Sendable {
+        var aspectRatio: Double?
+        var duration: String?
+
+        @MainActor private static var cache: [URL: VideoInfo] = [:]
+
+        /// Waits for AVFoundation's asynchronous load, which for a file on the phone takes a few milliseconds, since
+        /// the chat's messages are made synchronously. Nil when the file isn't a video AVFoundation can read.
+        @MainActor
+        static func read(at url: URL) -> VideoInfo? {
+            if let info = cache[url] { return info }
+            let done = DispatchSemaphore(value: 0)
+            nonisolated(unsafe) var info: VideoInfo?
+            Task.detached {
+                info = await load(url)
+                done.signal()
+            }
+            done.wait()
+            if let info { cache[url] = info }
+            return info
+        }
+
+        private static func load(_ url: URL) async -> VideoInfo? {
+            let asset = AVURLAsset(url: url)
+            guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+                  let (size, transform) = try? await track.load(.naturalSize, .preferredTransform)
+            else { return nil }
+            let shown = size.applying(transform)
+            let seconds = (try? await asset.load(.duration)).map(CMTimeGetSeconds) ?? 0
+            let total = seconds.isFinite ? Int(seconds.rounded()) : 0
+            let (hours, minutes, rest) = (total / 3600, total / 60 % 60, total % 60)
+            return VideoInfo(
+                aspectRatio: shown.height == 0 ? nil : abs(shown.width / shown.height),
+                duration: total == 0 ? nil : hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest),
+            )
+        }
     }
 
     static func fileSize(at url: URL) -> String? {

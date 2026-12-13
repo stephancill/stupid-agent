@@ -201,7 +201,7 @@ private struct SubagentsView: View {
 /// An agent's chat on a computer as a stupid chatkit chat. The computer has the messages; while the agent works, the
 /// rows of its turn come with the state and are replaced by the stored ones when it ends.
 @MainActor @Observable
-final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable, ChatAlbumSending, ChatReadOnlyAccess {
+final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatReadOnlyAccess {
     /// What the agent asks permission for.
     private(set) var request: RemoteChatState.Request?
     /// What sending the message would do, for the user to agree to.
@@ -343,7 +343,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         try data.write(to: url, options: .atomic)
     }
 
-    /// An image shows itself and anything else is a file that opens, once it's on the phone.
+    /// An image or video shows itself and anything else is a file that opens, once it's on the phone.
     private func embed(for file: RemoteChatEntry.File) -> ChatEmbed {
         let url = Self.localURL(of: file)
         guard FileManager.default.fileExists(atPath: url.path) else {
@@ -351,10 +351,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
             fetch(file)
             return .pending(title: file.name)
         }
-        if AgentChatAdapter.imageExtensions.contains(url.pathExtension.lowercased()), let size = AgentChatAdapter.imageSize(at: url) {
-            return .image(url: url, aspectRatio: size.width / size.height, alt: file.name, link: nil, opensViewer: true)
-        }
-        return .file(url: url, filename: file.name, subtitle: AgentChatAdapter.fileSize(at: url), thumbnailURL: nil)
+        return AgentChatAdapter.embed(for: url, name: file.name)
     }
 
     private func fetch(_ file: RemoteChatEntry.File) {
