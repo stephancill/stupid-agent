@@ -193,9 +193,10 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   previewed at small, medium and large with its log, mirrored to the App Group, and shown on the Home Screen as a
   medium widget added from the gallery. `preview_widget` is covered by core tests with a fake previewer; a run with a
   real model is still to check.
-- **Release:** the widget extension now has the App Group too (`Widget.entitlements`, capability in
-  `stupid-app.yml`). The group must be associated with `net.stupidtech.StupidAgent.widget` in the Developer Portal and
-  its profiles made again (`signing setup`) before the next release.
+- **Release:** the widget extension has the App Group too (`Widget.entitlements`, capability in `stupid-app.yml`).
+  The group was linked to `net.stupidtech.StupidAgent.widget` in the Developer Portal by hand (Apple's API can't), then
+  `signing setup --kind distribution` made a new widget profile that authorizes it (2026-12-14). The release policy for
+  the TestFlight workflow is unchanged: no new bundle ids or frameworks.
 
 ## Running in the background
 
@@ -554,4 +555,6 @@ API key.
 - Build 7 (1.0.0, 2026-11-29) adds the minimized browser bar, settings that save as they change, the keyboard put away before the browser sheet opens, and stupid chatkit 0.10.9. Shipped locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
 - Build 8 (1.0.0, 2026-11-29) moves to stupid chatkit 0.10.10, whose typing row no longer jumps the list at each tool round. Shipped locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
 - Build 9 (1.0.0, 2026-11-29) moves to stupid chatkit 0.10.12: thinking and tool calls as plain rows between text bubbles, runs of steps grouped under a summary row, glimmer while a step runs, replies shown whole with typing while they're written, and the send animation no longer showing the sent message twice. Shipped locally: a 16 MB IPA, `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
-
+- Build 22 (1.0.0, 2026-12-14) adds Home Screen widgets the agent writes (merged in from stupid widgets) and the new
+  empty states. The widget extension's App Store profile was remade for its App Group. Shipped locally; `VALID` and in
+  internal TestFlight (`IN_BETA_TESTING`).
