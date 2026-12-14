@@ -42,8 +42,11 @@ struct ProjectSessionsView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .task(id: next) { await loadMore() }
-            } else if sessions.isEmpty {
-                Text("No sessions yet").foregroundStyle(.secondary)
+            }
+        }
+        .overlay {
+            if loaded, !loadFailed, next == nil, sessions.isEmpty {
+                ContentUnavailableView("No Sessions", systemImage: "bubble.left.and.bubble.right", description: Text("Start a chat in this project with New Chat."))
             }
         }
         .navigationTitle(route.name)

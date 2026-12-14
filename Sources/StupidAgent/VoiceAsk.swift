@@ -551,14 +551,16 @@ struct VoiceAskLogView: View {
 
     var body: some View {
         List {
-            if lines.isEmpty {
-                Text("No voice requests yet.").foregroundStyle(.secondary)
-            }
             ForEach(Array(lines.enumerated().reversed()), id: \.offset) { _, line in
                 Text(line).textSelection(.enabled)
             }
         }
         .navigationTitle("Voice Request Log")
+        .overlay {
+            if lines.isEmpty {
+                ContentUnavailableView("No Voice Requests", systemImage: "waveform", description: Text("Requests made with the Action Button show here."))
+            }
+        }
         .refreshable { lines = VoiceAskLog.read() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

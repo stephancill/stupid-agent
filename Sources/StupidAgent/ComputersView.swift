@@ -149,7 +149,7 @@ private struct ComputerView: View {
             if computer.state != nil, computer.connection.hasCodingAgents {
                 if query.isEmpty {
                     Section("Sessions") {
-                        if sessions.isEmpty { Text("No active sessions").foregroundStyle(.secondary) }
+                        if sessions.isEmpty { Text("No sessions running").foregroundStyle(.secondary) }
                         ForEach(sessions) { session in sessionRow(session) }
                     }
                 }

@@ -35,7 +35,7 @@ struct SSHSettingsView: View {
 
             Section {
                 if hosts.isEmpty {
-                    Text("No computers yet").foregroundStyle(.secondary)
+                    Text("No computers yet. They're listed here after the agent first connects to them.").foregroundStyle(.secondary)
                 }
                 ForEach(hosts) { entry in
                     VStack(alignment: .leading, spacing: 2) {

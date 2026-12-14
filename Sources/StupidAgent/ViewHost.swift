@@ -201,10 +201,6 @@ struct ViewsListView: View {
 
     var body: some View {
         List {
-            if views.isEmpty {
-                Text("No views yet. Ask the agent to build one, such as a habit tracker or a timer.")
-                    .foregroundStyle(.secondary)
-            }
             ForEach(views) { view in
                 Button {
                     app.viewHost.open(name: view.name)
@@ -220,6 +216,13 @@ struct ViewsListView: View {
             }
         }
         .navigationTitle("Views")
+        .overlay {
+            if views.isEmpty {
+                ContentUnavailableView(
+                    "No Views", systemImage: "rectangle.portrait.on.rectangle.portrait",
+                    description: Text("Ask the agent in a chat to build one, such as a habit tracker or a timer."))
+            }
+        }
         .onAppear { reload() }
         .refreshable { reload() }
         .alert(

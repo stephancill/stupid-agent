@@ -466,7 +466,7 @@ API key.
 - **Keys:** OpenAI, Anthropic, OpenRouter, Groq and DeepSeek need one; Ollama, LM Studio and Custom don't.
 - **OpenRouter:** requests carry `HTTP-Referer` and `X-Title` so OpenRouter shows the app's name.
 - **Local servers:** ATS allows local networking (`NSAllowsLocalNetworking`), with a local network usage description, for models on a computer on the same network.
-- **Saving:** changes save as they're made; the form has only Done. Toggles and pickers write through `AppModel.update`, which starts from the saved settings, so the form never holds a stale copy that would undo a model chosen in a chat or an account added in the sheet (it used to copy the settings once and save the whole copy). Text fields (a server's URL and key, the fast model) save when they're left (Return, focus moving away, Done, or the sheet being swiped away), so a half-typed URL or key never reaches the open conversations. The chat list offers "Add an Account" with no usable account, and "Choose a Model" with one but no model chosen.
+- **Saving:** changes save as they're made; the form has only Done. Toggles and pickers write through `AppModel.update`, which starts from the saved settings, so the form never holds a stale copy that would undo a model chosen in a chat or an account added in the sheet (it used to copy the settings once and save the whole copy). Text fields (a server's URL and key, the fast model) save when they're left (Return, focus moving away, Done, or the sheet being swiped away), so a half-typed URL or key never reaches the open conversations. With no chats, the chat list's empty state asks to add an account when none is usable, or to choose a model when none is chosen, with a button for each; with chats, the same appear as a row above them.
 
 ## Computers (stupid projects)
 
@@ -487,6 +487,12 @@ API key.
 - **Wake:** sent through every other online computer, since one of them has to be on the sleeping one's network.
 
 ## Conversation list
+
+- **Empty states**, following the HIG's Writing guidance (say what's missing, the next step, and a button for it
+  where there is one): a screen with nothing in it shows `ContentUnavailableView` (Chats, with New Chat or the
+  account or model step; Views; Widgets; the voice request log; a project's sessions), and an empty section in a
+  screen that has other content keeps a gray row saying how it fills (Memory's memories, SSH's known computers,
+  a computer's running sessions). A new chat has no empty state.
 
 - **Working chats:** while an agent works in a chat, its row shows what it's doing (the latest step or words, else "Working…") instead of the last message, glimmering like a running step in the chat; one waiting on the user says "Needs your reply". For chats on this device that's `AgentSession.work`; for a computer's sessions, the `working` list in its live state, which needs stupid projects from 2026-12-11 or later (older ones show no work). A session starting or ending a turn reloads that computer's newest sessions.
 - **Order:** newest first, but a chat whose agent is working keeps its place (`ChatListOrder`), whatever is said meanwhile, until the agent finishes or waits for the user; then it moves up. A computer's sessions also hold still until its live state arrives, since until then the app doesn't know which are working. A chat seen for the first time is placed by its date. Places aren't kept between launches.

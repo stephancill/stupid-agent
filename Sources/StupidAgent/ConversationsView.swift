@@ -55,7 +55,8 @@ struct ConversationsView: View {
         let items = items
         NavigationStack(path: $path) {
             List {
-                if !model.isConfigured {
+                // With no chats yet, the overlay below asks for the account or model instead.
+                if !model.isConfigured, !items.isEmpty {
                     if model.accounts.contains(where: model.isUsable) {
                         Section {
                             Button("Choose a Model") { choosingModel = true }
@@ -90,8 +91,35 @@ struct ConversationsView: View {
             .overlay {
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty, items.isEmpty, !hasMore {
                     ContentUnavailableView.search(text: query)
-                } else if query.isEmpty, items.isEmpty, model.isConfigured {
-                    ContentUnavailableView("No Chats", systemImage: "bubble.left.and.text.bubble.right", description: Text("Start a chat to ask the agent to work with your files."))
+                } else if query.isEmpty, items.isEmpty, !hasMore {
+                    if model.isConfigured {
+                        ContentUnavailableView {
+                            Label("No Chats", systemImage: "bubble.left.and.text.bubble.right")
+                        } description: {
+                            Text("Ask the agent to work with your files, the web and your iPhone.")
+                        } actions: {
+                            Button("New Chat") {
+                                if model.projects.computers.isEmpty { startChat() } else { startingSession = true }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    } else if model.accounts.contains(where: model.isUsable) {
+                        ContentUnavailableView {
+                            Label("No Model Chosen", systemImage: "brain")
+                        } description: {
+                            Text("Pick the model the agent answers with.")
+                        } actions: {
+                            Button("Choose a Model") { choosingModel = true }.buttonStyle(.borderedProminent)
+                        }
+                    } else {
+                        ContentUnavailableView {
+                            Label("Bring Your Own Model", systemImage: "brain")
+                        } description: {
+                            Text("Sign in with ChatGPT or OpenRouter, or add an API key or a model on your computer.")
+                        } actions: {
+                            Button("Add an Account") { showSettings = true }.buttonStyle(.borderedProminent)
+                        }
+                    }
                 }
             }
             .refreshable { await model.projects.refreshSessions() }

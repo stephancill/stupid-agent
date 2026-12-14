@@ -24,7 +24,7 @@ struct MemoryView: View {
 
             Section {
                 if entries.isEmpty {
-                    Text("No memories yet").foregroundStyle(.secondary)
+                    Text("No memories yet. The agent saves what it learns about you here.").foregroundStyle(.secondary)
                 }
                 ForEach(entries) { entry in
                     NavigationLink {
