@@ -3,12 +3,14 @@
 import ActivityKit
 import AppIntents
 import StupidAgentActivity
+import StupidAgentWidgetScripts
 import SwiftUI
 import WidgetKit
 
 @main
 struct StupidAgentWidgets: WidgetBundle {
     var body: some Widget {
+        ScriptWidget()
         VoiceAskControl()
         VoiceAskLiveActivity()
     }
@@ -103,5 +105,105 @@ struct VoiceAskLiveActivity: Widget {
         case .failed: "exclamationmark.triangle"
         }
     }
+}
+/// A widget the agent wrote: runs the `widgets/<name>.js` picked in Edit Widget, which the app copies to the App Group.
+struct ScriptWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: "net.stupidtech.StupidAgent.script-widget", intent: SelectWidgetIntent.self, provider: Provider()) { entry in
+            ScriptWidgetSnapshotView(snapshot: entry.snapshot)
+                .containerBackground(.clear, for: .widget)
+        }
+        .configurationDisplayName("Widget")
+        .description("Shows a widget you made with stupid agent.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .contentMarginsDisabled()
+    }
+
+    struct Entry: TimelineEntry {
+        let date: Date
+        let snapshot: ScriptWidgetSnapshot
+    }
+
+    struct Provider: AppIntentTimelineProvider {
+        func placeholder(in context: Context) -> Entry {
+            Entry(date: .now, snapshot: .message(title: "stupid agent", body: "Ask the agent to make a widget."))
+        }
+
+        func snapshot(for configuration: SelectWidgetIntent, in context: Context) async -> Entry {
+            await entry(for: configuration, family: context.family)
+        }
+
+        func timeline(for configuration: SelectWidgetIntent, in context: Context) async -> Timeline<Entry> {
+            let entry = await entry(for: configuration, family: context.family)
+            let refresh = entry.snapshot.refreshAfterDate ?? .now.addingTimeInterval(30 * 60)
+            return Timeline(entries: [entry], policy: .after(refresh))
+        }
+
+        private func entry(for configuration: SelectWidgetIntent, family: WidgetFamily) async -> Entry {
+            let scripts: [WidgetScript]
+            do {
+                scripts = try WidgetScriptStorage.availableScripts()
+            } catch {
+                return Entry(date: .now, snapshot: .message(title: "Couldn't load widgets", body: error.localizedDescription))
+            }
+            // Until one is picked in Edit Widget, the first one shows.
+            guard let script = configuration.widget.flatMap({ picked in scripts.first { $0.name == picked.id } }) ?? scripts.first else {
+                let body = configuration.widget == nil
+                    ? "Ask the agent to make a widget, then pick it in Edit Widget."
+                    : "This widget was deleted. Pick another in Edit Widget."
+                return Entry(date: .now, snapshot: .message(title: "No widget", body: body))
+            }
+            let run = await ScriptWidgetRunner.run(script: script, family: name(of: family))
+            let snapshot = run.snapshot ?? .message(title: script.title, body: run.error ?? "The widget didn't show anything.")
+            return Entry(date: .now, snapshot: snapshot)
+        }
+
+        private func name(of family: WidgetFamily) -> String {
+            switch family {
+            case .systemSmall: "small"
+            case .systemLarge: "large"
+            case .systemExtraLarge: "extraLarge"
+            default: "medium"
+            }
+        }
+    }
+}
+
+/// A widget in `widgets/`, as Edit Widget lists it.
+struct WidgetScriptEntity: AppEntity {
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Widget")
+    static let defaultQuery = WidgetScriptQuery()
+
+    /// The script's name: widgets/<name>.js.
+    let id: String
+    let title: String
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(title)")
+    }
+}
+
+struct WidgetScriptQuery: EntityQuery {
+    func entities(for identifiers: [String]) async throws -> [WidgetScriptEntity] {
+        try WidgetScriptStorage.availableScripts()
+            .filter { identifiers.contains($0.name) }
+            .map { WidgetScriptEntity(id: $0.name, title: $0.title) }
+    }
+
+    func suggestedEntities() async throws -> [WidgetScriptEntity] {
+        try WidgetScriptStorage.availableScripts().map { WidgetScriptEntity(id: $0.name, title: $0.title) }
+    }
+
+    func defaultResult() async -> WidgetScriptEntity? {
+        try? await suggestedEntities().first
+    }
+}
+
+struct SelectWidgetIntent: WidgetConfigurationIntent {
+    static let title: LocalizedStringResource = "Choose Widget"
+    static let description = IntentDescription("Choose which of your widgets this shows.")
+
+    @Parameter(title: "Widget")
+    var widget: WidgetScriptEntity?
 }
 #endif

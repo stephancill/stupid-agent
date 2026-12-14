@@ -89,6 +89,7 @@ public struct ToolCallItem: Hashable, Sendable {
         case iosToolName: "Run on iPhone:"
         case showViewToolName: "Show view"
         case useViewToolName: "View:"
+        case previewWidgetToolName: "Preview widget"
         case browserToolName: "Browser:"
         case skillToolName: "Load skill"
         case conversationsToolName: "Search conversations"
@@ -273,6 +274,7 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
     // The purpose the user approved reads better than the code.
     case iosToolName: arguments["purpose"]?.stringValue ?? ""
     case showViewToolName: arguments["name"]?.stringValue ?? ""
+    case previewWidgetToolName: [arguments["name"]?.stringValue, arguments["family"]?.stringValue].compactMap { $0 }.joined(separator: ", ")
     case browserToolName: browserSummary(arguments)
     // The same few words as a browser call: "tap 3", "type 2".
     case useViewToolName: browserSummary(arguments)
@@ -310,7 +312,7 @@ public func stepsSummary(_ steps: [ChatStep]) -> String {
 }
 
 private enum StepKind: Hashable {
-    case thought, read, change, memory, explore, webSearch, webPage, code, command, apiLookup, browser, query, view, viewUse, other
+    case thought, read, change, memory, explore, webSearch, webPage, code, command, apiLookup, browser, query, view, viewUse, widget, other
 
     init(_ step: ChatStep) {
         guard case let .tool(call) = step else {
@@ -330,6 +332,7 @@ private enum StepKind: Hashable {
         case "sqlite": .query
         case showViewToolName: .view
         case useViewToolName: .viewUse
+        case previewWidgetToolName: .widget
         default: .other
         }
     }
@@ -351,6 +354,7 @@ private enum StepKind: Hashable {
         case .query: one ? "queried a database" : "ran \(count) queries"
         case .view: one ? "showed a view" : "showed \(count) views"
         case .viewUse: "tried the view"
+        case .widget: one ? "previewed a widget" : "previewed \(count) widgets"
         case .other: one ? "used a tool" : "used \(count) tools"
         }
     }

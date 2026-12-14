@@ -53,6 +53,8 @@ struct StupidAgentApp: App {
                 }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     model.backgroundRuns.sceneChanged(to: phase)
+                    // The agent or the Files app may have changed a widget; the Home Screen shows next.
+                    if phase != .inactive { model.widgetHost.sync() }
                     guard phase == .active else { return }
                     Task { await alarms.runPending() }
                 }
@@ -93,6 +95,8 @@ final class AppModel {
     private let scriptRuntime: NativeScriptRuntime
     /// Shows saved views, for the agent's show_view, chat cards and Settings → Views.
     let viewHost: ViewHost
+    /// Runs the Home Screen widgets in `widgets/`, for the agent's previews and Settings → Widgets.
+    let widgetHost: WidgetHost
     /// The in-app browser the agent drives, shared by every conversation so logins and the open page carry over.
     let webBrowser = BrowserHost()
     /// Keeps runs going when the user switches apps, and retries one that was cut off.
@@ -112,6 +116,7 @@ final class AppModel {
         scriptRuntime = NativeScriptRuntime(workspace: documents, functions: scriptHostFunctions(
             shell: ShellHost(workspace: Workspace(root: documents), remote: CitadelRemoteShell(), runtime: nil)))
         viewHost = ViewHost(runtime: scriptRuntime, workspace: Workspace(root: documents))
+        widgetHost = WidgetHost(workspace: Workspace(root: documents))
         store = ConversationStore.appDefault()
         do {
             settingsStore = try SettingsStore.shared()
@@ -407,7 +412,7 @@ final class AppModel {
         let settingsStore = settingsStore
         let session = AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
-            scriptRuntime: scriptRuntime, viewPresenter: viewHost, browser: webBrowser,
+            scriptRuntime: scriptRuntime, viewPresenter: viewHost, widgetPreviewer: widgetHost, browser: webBrowser,
             remoteShell: CitadelRemoteShell(),
             // Reminders, the calendar and alarms, as the Action Button's assistant has them.
             deviceActions: DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) }),

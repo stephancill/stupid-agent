@@ -21,6 +21,8 @@ public enum AgentFiles {
     public static let viewsDirectory = "views"
     /// What saved views keep between openings (`ui.save`), one JSON file per view.
     public static let viewDataDirectory = "view-data"
+    /// Home Screen widgets, each one a Scriptable-style script (`WidgetTools.swift`).
+    public static let widgetsDirectory = "widgets"
 
     /// The system prompt sections these files become, read again before every request.
     public static let contextFiles = [
@@ -50,6 +52,9 @@ public enum WritePolicy: Equatable, Sendable {
     /// Saved views: always asks, like saved commands, since a view runs code with access to the device. The user can
     /// allow view changes for the rest of a conversation, because building a view takes a few tries.
     case view
+    /// Widgets: always asks, like views, since a widget runs code on the Home Screen that reaches the internet. Allowed
+    /// for the rest of a conversation along with views.
+    case widget
     /// Everything else: asks when "Ask Before Changing Files" is on.
     case setting
 
@@ -62,6 +67,8 @@ public enum WritePolicy: Equatable, Sendable {
             self = .alwaysAsk
         } else if normalized.hasPrefix(AgentFiles.viewsDirectory + "/") {
             self = .view
+        } else if normalized.hasPrefix(AgentFiles.widgetsDirectory + "/") {
+            self = .widget
         } else if normalized.hasPrefix(AgentFiles.memoryDirectory + "/") {
             self = .memory
         } else {

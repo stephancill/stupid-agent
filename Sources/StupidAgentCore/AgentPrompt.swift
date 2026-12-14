@@ -53,6 +53,7 @@ private let toolSnippets: [(names: [String], snippet: String)] = [
     (["ios_api"], "look up an iOS class or protocol's members by their JavaScript names; check names here before an ios run"),
     ([showViewToolName], "show a native, interactive view saved in views/"),
     ([useViewToolName], "tap, type and read the view on screen to check it works"),
+    ([previewWidgetToolName], "run a Home Screen widget saved in widgets/ and see what it shows"),
     (["create_reminder", "list_reminders"], "the user's reminders"),
     (["create_event", "list_events"], "the user's calendar"),
     (["set_alarm", "set_timer", "list_alarms", "cancel_alarm"], "alarms and timers"),

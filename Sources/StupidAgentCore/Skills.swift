@@ -55,12 +55,13 @@ public struct Skill: Sendable, Equatable {
 }
 
 public enum Skills {
-    /// The skills the app ships: how to write the files that extend it. `scripts` and `views` say whether the app
-    /// can run saved commands and show views.
-    public static func builtIn(scripts: Bool, views: Bool, ssh: Bool) -> [Skill] {
+    /// The skills the app ships: how to write the files that extend it. `scripts`, `views` and `widgets` say whether
+    /// the app can run saved commands, show views and run widgets.
+    public static func builtIn(scripts: Bool, views: Bool, widgets: Bool = false, ssh: Bool) -> [Skill] {
         var skills: [Skill] = []
         if scripts { skills.append(commands(ssh: ssh)) }
         if views { skills.append(self.views) }
+        if widgets { skills.append(self.widgets) }
         return skills
     }
 
@@ -144,6 +145,11 @@ public enum Skills {
         name: "views",
         description: "Build or change a view: a native, interactive screen the user keeps (a tracker, a timer, a form, a dashboard).",
         body: viewsSkillBody)
+
+    static let widgets = Skill(
+        name: "widgets",
+        description: "Build or change a Home Screen widget: live data or a glanceable value on the user's Home Screen.",
+        body: widgetsSkillBody)
 }
 
 public let skillToolName = "skill"

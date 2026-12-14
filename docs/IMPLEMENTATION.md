@@ -158,6 +158,45 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
     scrolling; close, and the error for an action with no view open. With a model on a device: still to check.
 
 
+## Widgets
+
+- **Where it came from:** stupid widgets (a separate Scriptable-compatible app) was merged in as an extension of
+  the app. Its JavaScriptCore runtime and SwiftUI renderer moved into `StupidAgentWidgetScripts`; its own script list,
+  editor, AI chat and provider settings were left behind, since the agent writes widgets now. The `.widget` JSON
+  envelope is gone: a widget is plain JavaScript.
+- **Files:** a widget is `widgets/<name>.js` in the workspace (names as for views), first line optionally
+  `// widget: <title>`. Writing or editing one always asks (`WritePolicy.widget`), since it runs code that can reach the
+  internet whenever the Home Screen shows it; "Allow for This Chat" covers views and widgets together.
+- **Home Screen:** the widget extension can't read the app's Documents, so `WidgetHost.sync()` copies `widgets/` to
+  the App Group (`group.net.stupidtech.StupidAgent`, folder `Widgets/`; `WidgetMirror` makes it match exactly) and
+  reloads WidgetKit's timelines when anything changed. It runs when the app becomes active or goes to the background,
+  before every preview and when Settings → Widgets loads. An agent run that changes a widget while the app is in the
+  background shows on the Home Screen at the next sync. The extension's `ScriptWidget` (small, medium, large) runs
+  the widget picked in Edit Widget (`SelectWidgetIntent`, listing the App Group's scripts) with
+  `config.runsInWidget = true` and refreshes at `refreshAfterDate`, else after 30 minutes. stupid-app generates the
+  extension's App Intents metadata.
+- **Runtime:** `ScriptWidgetRunner.run` gives a script 20 seconds to call `Script.complete()`, and returns the
+  snapshot, the log and why there's none (threw, timed out, never set a widget). `FileManager.local()` and `iCloud()`
+  are both the App Group's `WidgetFiles/`, so caches are shared by previews and the Home Screen; `importModule` looks in
+  the App Group's `Widgets/`. `Keychain` uses its own service, `net.stupidtech.StupidAgent.widgets`, so scripts don't
+  see the app's secrets. `applyTimeStyle()` and `applyDateStyle()` now replace each other, as in Scriptable (the time
+  style showed the date too). The rest of the bridge is as stupid widgets had it, including its no-ops (stack
+  backgrounds, `url`, `Color.dynamic`). Swift 6.4 needed one change: a timer callback's `assumeIsolated` returns
+  nothing, as `JSValue` isn't `Sendable`.
+- **The agent:** `preview_widget {name, family}` runs a widget as the Home Screen does and returns its log, an
+  outline of its elements (`ScriptWidgetSnapshot.outline`) and, for models that take images, a PNG at its Home Screen
+  size. The built-in `widgets` skill holds the implemented API, the layout sizes and the rules (always
+  `Script.complete()`, settle fetches, no absent types). Both only exist in the full tool set (not the on-device model's).
+- **Settings → Widgets:** the list (swipe to delete, which also removes it from the Home Screen at the next sync),
+  how to add one to the Home Screen, and a widget's preview at each size with its log.
+- **Verified on an iOS 27 simulator (2026-12-14):** a hand-written `widgets/hello.js` listed in Settings → Widgets,
+  previewed at small, medium and large with its log, mirrored to the App Group, and shown on the Home Screen as a
+  medium widget added from the gallery. `preview_widget` is covered by core tests with a fake previewer; a run with a
+  real model is still to check.
+- **Release:** the widget extension now has the App Group too (`Widget.entitlements`, capability in
+  `stupid-app.yml`). The group must be associated with `net.stupidtech.StupidAgent.widget` in the Developer Portal and
+  its profiles made again (`signing setup`) before the next release.
+
 ## Running in the background
 
 - **Problem:** switching apps while the agent answered suspended the app after a few seconds; the request's

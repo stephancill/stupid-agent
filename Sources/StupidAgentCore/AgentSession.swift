@@ -14,8 +14,10 @@ public struct ApprovalRequest: Identifiable, Sendable {
     public let offersAllowForChat: Bool
 
     /// A `write` or `edit`. `steersAgent` marks the instructions file and saved tools, which change later conversations;
-    /// `isView` a saved view, which can be allowed for the rest of the conversation.
-    public static func fileChange(toolName: String, path: String, exists: Bool, steersAgent: Bool = false, isView: Bool = false) -> ApprovalRequest {
+    /// `isView` a saved view and `isWidget` a widget, which can be allowed for the rest of the conversation.
+    public static func fileChange(
+        toolName: String, path: String, exists: Bool, steersAgent: Bool = false, isView: Bool = false, isWidget: Bool = false
+    ) -> ApprovalRequest {
         let place = "your workspace"
         let title = switch (toolName, exists) {
         case ("edit", _): "Edit \(path)?"
@@ -33,7 +35,10 @@ public struct ApprovalRequest: Identifiable, Sendable {
         if isView {
             message += " It's a view, which runs code on your iPhone with the app's access whenever it opens."
         }
-        return ApprovalRequest(title: title, message: message, offersAllowForChat: isView)
+        if isWidget {
+            message += " It's a widget, which runs code that can reach the internet whenever it shows on your Home Screen."
+        }
+        return ApprovalRequest(title: title, message: message, offersAllowForChat: isView || isWidget)
     }
 
     /// An `ios` run: the model's stated purpose, then the start of the code.
@@ -117,6 +122,7 @@ public final class AgentSession {
     @ObservationIgnored private var approvalContinuation: CheckedContinuation<ApprovalAnswer, Never>?
     @ObservationIgnored private let scriptRuntime: (any ScriptRuntime)?
     @ObservationIgnored private let viewPresenter: (any ViewPresenter)?
+    @ObservationIgnored private let widgetPreviewer: (any WidgetPreviewer)?
     @ObservationIgnored private let browser: (any BrowserDriver)?
     @ObservationIgnored private let remoteShell: (any RemoteShell)?
     @ObservationIgnored private let deviceActions: (any AssistantActions)?
@@ -176,6 +182,7 @@ public final class AgentSession {
         workspaceName: String = "stupid agent",
         scriptRuntime: (any ScriptRuntime)? = nil,
         viewPresenter: (any ViewPresenter)? = nil,
+        widgetPreviewer: (any WidgetPreviewer)? = nil,
         browser: (any BrowserDriver)? = nil,
         remoteShell: (any RemoteShell)? = nil,
         deviceActions: (any AssistantActions)? = nil,
@@ -190,13 +197,15 @@ public final class AgentSession {
         self.workspace = workspace
         self.scriptRuntime = scriptRuntime
         self.viewPresenter = viewPresenter
+        self.widgetPreviewer = widgetPreviewer
         self.browser = browser
         self.remoteShell = remoteShell
         self.deviceActions = deviceActions
         messages = conversation.messages
         let tools = Self.toolSet(
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
-            browser: browser, remoteShell: remoteShell, deviceActions: deviceActions, store: store, conversation: conversation.id
+            widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, deviceActions: deviceActions,
+            store: store, conversation: conversation.id
         ).tools
         // The agent's transcript is always the prompt followed by the saved messages. Swift pi adds the prompt only
         // when the transcript doesn't already start with a system message, and a saved one does (the first section
@@ -284,7 +293,8 @@ public final class AgentSession {
     /// write NativeScript or drive a browser anyway.
     static func toolSet(
         workspace: Workspace, settings: ModelSettings, scriptRuntime: (any ScriptRuntime)?,
-        viewPresenter: (any ViewPresenter)? = nil, browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil,
+        viewPresenter: (any ViewPresenter)? = nil, widgetPreviewer: (any WidgetPreviewer)? = nil,
+        browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil,
         deviceActions: (any AssistantActions)? = nil, store: ConversationStore, conversation: UUID
     ) -> ToolSet {
         let device = deviceActions.map { KeyboardAssistant.tools(actions: $0, surface: .actionButton) } ?? []
@@ -302,9 +312,14 @@ public final class AgentSession {
                 tools += [showViewTool(workspace: workspace, presenter: viewPresenter), useViewTool(presenter: viewPresenter, acceptsImages: settings.acceptsImages)]
             }
         }
+        if let widgetPreviewer {
+            tools.append(previewWidgetTool(workspace: workspace, previewer: widgetPreviewer, acceptsImages: settings.acceptsImages))
+        }
         tools += device
         tools.append(conversationsTool(store: store, current: conversation))
-        let builtInSkills = Skills.builtIn(scripts: scriptRuntime != nil, views: scriptRuntime != nil && viewPresenter != nil, ssh: remoteShell != nil)
+        let builtInSkills = Skills.builtIn(
+            scripts: scriptRuntime != nil, views: scriptRuntime != nil && viewPresenter != nil, widgets: widgetPreviewer != nil,
+            ssh: remoteShell != nil)
         let skills = Skills.load(workspace: workspace, builtIn: builtInSkills)
         tools.append(skillTool(workspace: workspace, builtIn: builtInSkills))
         return ToolSet(
@@ -318,7 +333,8 @@ public final class AgentSession {
     private func toolSet() -> ToolSet {
         Self.toolSet(
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
-            browser: browser, remoteShell: remoteShell, deviceActions: deviceActions, store: store, conversation: conversation.id)
+            widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, deviceActions: deviceActions,
+            store: store, conversation: conversation.id)
     }
 
     /// The prompt sections the tools, the workspace files, the settings and the clock give now: the tool list, the
@@ -577,13 +593,13 @@ public final class AgentSession {
                 memorySave = true
             case .setting: guard settings.confirmFileChanges else { return nil }
             case .alwaysAsk: break
-            case .view: guard !viewsAllowedForChat else { return nil }
+            case .view, .widget: guard !viewsAllowedForChat else { return nil }
             }
             request = memorySave
                 ? .memorySave(path: path)
                 : .fileChange(
                     toolName: name, path: path, exists: fileExists(at: path),
-                    steersAgent: policy == .alwaysAsk, isView: policy == .view)
+                    steersAgent: policy == .alwaysAsk, isView: policy == .view, isWidget: policy == .widget)
         } else {
             return nil
         }

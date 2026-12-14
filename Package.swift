@@ -12,7 +12,8 @@ let package = Package(
         .library(name: "StupidAgent", targets: ["StupidAgent"]),
         // The keyboard extension (`extensions:` in stupid-app.yml).
         .library(name: "StupidAgentKeyboard", targets: ["StupidAgentKeyboard"]),
-        // The widget extension: the Action Button control and the voice request's Live Activity.
+        // The widget extension: the Home Screen widgets the agent writes, the Action Button control and the voice
+        // request's Live Activity.
         .library(name: "StupidAgentWidget", targets: ["StupidAgentWidget"]),
     ],
     dependencies: [
@@ -38,6 +39,7 @@ let package = Package(
             "StupidAgentLocalModel",
             "StupidAgentActivity",
             "StupidAgentSSH",
+            "StupidAgentWidgetScripts",
             .product(name: "PiAI", package: "swift-pi"),
             .product(name: "PiTools", package: "swift-pi"),
             // iOS-only: the kit is UIKit, and `swift test` builds the package on macOS for the core tests.
@@ -48,8 +50,12 @@ let package = Package(
             "StupidAgentCore",
             .product(name: "PiAI", package: "swift-pi"),
         ]),
-        // The control and Live Activity for asking by voice; the intent itself runs in the app.
-        .target(name: "StupidAgentWidget", dependencies: ["StupidAgentActivity"]),
+        // Home Screen widgets that run widgets/*.js, and the control and Live Activity for asking by voice (the
+        // intent itself runs in the app).
+        .target(name: "StupidAgentWidget", dependencies: ["StupidAgentActivity", "StupidAgentWidgetScripts"]),
+        // The widgets' Scriptable-compatible JavaScript runtime (JavaScriptCore) and their SwiftUI rendering, shared
+        // by the app's previews and the widget extension. iOS-only: on macOS it compiles empty.
+        .target(name: "StupidAgentWidgetScripts"),
         // The Live Activity's attributes, shared by the app and the widget extension.
         .target(name: "StupidAgentActivity"),
         // The NativeScript runtime behind the ios tool. iOS-only: on macOS (`swift test`) it compiles empty.

@@ -39,13 +39,15 @@ Sources/
     VoiceAsk.swift        # Action Button voice request: the AudioRecordingIntent, recorder, Live Activity and its log
     ViewHost.swift        # Presents saved views (views/*.js) over the app, and runs use_view on them; Settings → Views
     ViewInspector.swift   # The shown view as text with numbered controls, and taps, typing and settings on them
+    WidgetHost.swift      # Runs widgets for preview_widget, copies widgets/ to the App Group; Settings → Widgets
     BackgroundRuns.swift  # Keeps runs going when the user leaves the app (background and continued processing tasks), retries cut-off ones
     BrowserHost.swift     # The in-app browser: a WKWebView in a half-height sheet that the browser tool drives
     OnDeviceModelStore.swift # Downloading the on-device model, connectivity, routing requests to it
   StupidAgentKeyboard/    # Keyboard extension (iOS only): the voice assistant. Switched off: not in stupid-app.yml, Features.keyboard false
     KeyboardViewController.swift # Listen, auto-stop on silence, run the assistant, show the reply
     WebAudioCapture.swift # Microphone through a hidden WKWebView (from ios-keyboard-dictation)
-  StupidAgentWidget/      # Widget extension (iOS only): the Action Button control and the voice Live Activity
+  StupidAgentWidget/      # Widget extension (iOS only): Home Screen widgets from widgets/*.js, the Action Button control and the voice Live Activity
+  StupidAgentWidgetScripts/ # iOS only: widgets' Scriptable-compatible JavaScriptCore runtime, their SwiftUI rendering and App Group storage
   StupidAgentActivity/    # The voice Live Activity's attributes, shared by the app and the widget extension
   StupidAgentNative/      # iOS only, app only: NativeScriptRuntime (the ios tool's runtime) and ViewLibrary (views' ui helpers); empty on macOS
   StupidAgentSSH/         # App only: CitadelRemoteShell, ssh and scp for the shell tool (Citadel on SwiftNIO SSH)
@@ -80,6 +82,7 @@ Sources/
     AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, skills/, commands/) and WritePolicy
     ScriptTools.swift     # ScriptRuntime and the ios tool
     ViewTools.swift       # ViewPresenter, SavedView (views/*.js), the show_view and use_view tools
+    WidgetTools.swift     # SavedWidget (widgets/*.js), WidgetMirror, WidgetPreviewer, preview_widget and the widgets skill
     BrowserTools.swift    # BrowserDriver, BrowserAction and the browser tool
     BrowserScripts.swift  # The browser's page scripts: snapshot with refs, click, type, select, scroll
     IOSAPITool.swift      # ios_api: Objective-C runtime lookup with NativeScript's JavaScript names

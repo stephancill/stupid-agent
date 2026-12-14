@@ -20,10 +20,13 @@ import Testing
         #expect(WritePolicy(path: "views/counter.js") == .view)
         #expect(WritePolicy(path: "./Views/counter.js") == .view)
         #expect(WritePolicy(path: "view-data/counter.json") == .setting)
+        #expect(WritePolicy(path: "widgets/weather.js") == .widget)
+        #expect(WritePolicy(path: "./Widgets/weather.js") == .widget)
     }
 
     @Test func offersAllowForChatOnlyForViews() {
         #expect(ApprovalRequest.fileChange(toolName: "write", path: "views/a.js", exists: false, isView: true).offersAllowForChat)
+        #expect(ApprovalRequest.fileChange(toolName: "write", path: "widgets/a.js", exists: false, isWidget: true).offersAllowForChat)
         #expect(!ApprovalRequest.fileChange(toolName: "write", path: "commands/a.js", exists: false, steersAgent: true).offersAllowForChat)
     }
 }
@@ -184,6 +187,7 @@ fileprivate actor FakeRuntime: ScriptRuntime {
         let builtIn = Skills.builtIn(scripts: true, views: true, ssh: false)
         #expect(builtIn.map(\.name) == ["commands", "views"])
         #expect(Skills.builtIn(scripts: false, views: false, ssh: false).isEmpty)
+        #expect(Skills.builtIn(scripts: false, views: false, widgets: true, ssh: false).map(\.name) == ["widgets"])
 
         let loaded = Skills.load(workspace: workspace, builtIn: builtIn)
         #expect(loaded.skills.map(\.name) == ["commands", "views", "trip"])

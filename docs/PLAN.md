@@ -28,6 +28,8 @@ device. The tool set grows over time.
   saving working scripts as shell commands (`commands/`).
 - Views: the agent builds interactive native screens (UIKit through NativeScript, with a small `ui` helper
   library), saves them in `views/` and shows them; the user reopens them from the chat or Settings → Views.
+- Home Screen widgets: the agent writes Scriptable-style scripts in `widgets/`, previews them at each size and the
+  user adds them to the Home Screen (merged in from stupid widgets).
 - An in-app browser the agent drives (open, read, click, type, screenshot) while the user watches in a sheet; it
   keeps sites signed in.
 - A keyboard assistant, a Siri replacement in any app: speak a request in the stupid agent keyboard and a fast, cheap

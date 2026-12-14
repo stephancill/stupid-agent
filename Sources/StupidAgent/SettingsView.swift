@@ -32,11 +32,12 @@ struct SettingsView: View {
                     Toggle("Save Memories", isOn: setting(\.saveMemories))
                     NavigationLink("Memory") { MemoryView() }
                     NavigationLink("Views") { ViewsListView() }
+                    NavigationLink("Widgets") { WidgetsListView() }
                     NavigationLink("SSH") { SSHSettingsView() }
                 } header: {
                     Text("Workspace")
                 } footer: {
-                    Text("The agent's files are in the Files app under On My iPhone → stupid agent. Code it runs can use anything the app can, including data you've allowed it to access. It always asks before changing its instructions, skills, commands and views, and, once a request has read the web or another computer, before saving a memory or running code.")
+                    Text("The agent's files are in the Files app under On My iPhone → stupid agent. Code it runs can use anything the app can, including data you've allowed it to access. It always asks before changing its instructions, skills, commands, views and widgets, and, once a request has read the web or another computer, before saving a memory or running code.")
                 }
 
                 Section {

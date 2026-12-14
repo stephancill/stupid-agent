@@ -22,3 +22,6 @@ extensions:
     bundleID: net.stupidtech.StupidAgent.widget
     infoPath: WidgetInfo.plist
     entitlementsPath: Widget.entitlements
+    capabilities:
+      - entitlementKey: com.apple.security.application-groups
+        type: APP_GROUPS
