@@ -293,7 +293,8 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
 
     var typingNames: [String] {
         if isSubagent, turn?.status == .running { return [agentUser.name] }
-        guard turn?.status == .running, let entries = turn?.entries, let last = entries.last, last.kind != .agent, !entries.contains(where: \.isWorking) else { return [] }
+        // Typing stands in for the text being written, which shows once it's whole.
+        guard turn?.status == .running, let entries = turn?.entries, !entries.isEmpty, !entries.contains(where: \.isWorking) else { return [] }
         return [agentUser.name]
     }
 
@@ -524,12 +525,12 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
                 try history?.delete(ids: ended)
                 for id in ended { live[id] = nil }
             }
-            let changed = entries.filter { live[$0.id] != $0 }
+            let changed = new.writtenEntries.filter { live[$0.id] != $0 }
             for entry in changed { live[entry.id] = entry }
             if !changed.isEmpty { try history?.write(changed.map(Self.record)) }
             // The turn ended, or the connection did and it may have: the stored messages take the rows' place. An
             // agent it started only has stored ones.
-            if new.status == .idle || isSubagent, catchingUp || !live.isEmpty || (old != nil && old?.turn != new.turn) {
+            if new.status == .idle || isSubagent, catchingUp || !live.isEmpty || old.map({ $0.status != .idle || $0.turn != new.turn }) == true {
                 let page = try await fetch(.newest)
                 try history?.apply(newest: page)
                 let stored = Set(page.records.map(\.id))

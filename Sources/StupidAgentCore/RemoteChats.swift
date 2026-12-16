@@ -66,6 +66,16 @@ public struct RemoteChatState: Decodable, Equatable, Sendable {
     public let turn: String
     /// The agents it started, the working ones first.
     public let agents: [RemoteSubagent]?
+
+    /// The turn's rows without the text the agent is still writing, which shows whole once the agent moves past it or
+    /// the turn ends. A message sent meanwhile comes after the text but doesn't end it.
+    public var writtenEntries: [RemoteChatEntry] {
+        var written = entries ?? []
+        guard status == .running, let last = written.lastIndex(where: { $0.kind != .user }),
+              written[last].kind == .agent, written[last].files?.isEmpty != false else { return written }
+        written.remove(at: last)
+        return written
+    }
 }
 
 /// A model an agent on a computer can work with.

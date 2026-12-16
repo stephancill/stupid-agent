@@ -13,6 +13,24 @@ import Testing
         #expect(idle.entries == nil)
     }
 
+    @Test func holdsBackTextBeingWritten() throws {
+        func written(_ status: String, _ rows: [String]) throws -> [String] {
+            let entries = rows.enumerated().map { #"{"id":"\#($0)","order":\#($0),\#($1),"at":1}"# }.joined(separator: ",")
+            let json = #"{"status":"\#(status)","turn":"t","entries":[\#(entries)]}"#
+            return try JSONDecoder().decode(RemoteChatState.self, from: Data(json.utf8)).writtenEntries.map(\.id)
+        }
+        let user = #""kind":"user","text":"hi""#, text = #""kind":"agent","text":"Look""#
+        let steps = #""kind":"steps","steps":[{"title":"Run ls","state":"done"}]"#
+        let image = #""kind":"agent","files":[{"id":"f","name":"a.png"}]"#
+        #expect(try written("running", [user, text]) == ["0"])
+        #expect(try written("running", [user, text, user]) == ["0", "2"])
+        #expect(try written("running", [user, text, steps]) == ["0", "1", "2"])
+        #expect(try written("running", [user, text, steps, text]) == ["0", "1", "2"])
+        #expect(try written("running", [user, image]) == ["0", "1"])
+        #expect(try written("waiting", [user, text]) == ["0", "1"])
+        #expect(try written("idle", [user, text]) == ["0", "1"])
+    }
+
     @Test func subagents() throws {
         let json = #"{"status":"idle","turn":"t","entries":[{"id":"l1","order":1,"kind":"steps","steps":[{"title":"Start agent: Look around","state":"done","agent":"s:a1"}],"at":1}],"agents":[{"id":"s:a1","title":"Look around","working":true,"updatedAt":1796914065099}]}"#
         let state = try JSONDecoder().decode(RemoteChatState.self, from: Data(json.utf8))
