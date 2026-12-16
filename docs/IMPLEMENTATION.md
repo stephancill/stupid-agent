@@ -561,3 +561,6 @@ API key.
 - Build 22 (1.0.0, 2026-12-14) adds Home Screen widgets the agent writes (merged in from stupid widgets) and the new
   empty states. The widget extension's App Store profile was remade for its App Group. Shipped locally; `VALID` and in
   internal TestFlight (`IN_BETA_TESTING`).
+- Build 23 (1.0.0, 2026-12-16) sends voice messages as text, takes pasted and dropped files (stupid chatkit 0.10.25),
+  reviews the agent's actions with a model instead of asking, and shows replies in computers' chats whole. Shipped
+  locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
