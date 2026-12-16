@@ -20,7 +20,7 @@ extension ChatNetwork {
 /// message's id, and `render` looks it up. Messages that no longer exist (a streaming placeholder, a queued message
 /// the agent took in) leave the catalog and so aren't drawn, though their records stay stored.
 @MainActor
-final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable, ChatAlbumSending, ChatVideoSending {
+final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatVoiceSending {
     let session: AgentSession
     let app: AppModel
     let network = ChatNetwork.agent
@@ -101,6 +101,12 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
 
     func render(_ records: [ChatRecord]) -> ChatRendering {
         ChatRendering(messages: records.compactMap { catalog[$0.id]?.message })
+    }
+
+    /// A voice message goes as what was said.
+    func send(voice: ChatVoiceNote, replyToId: String?) async throws -> String? {
+        let text = try await VoiceTranscriber.transcribe(voice.fileURL)
+        return try await send(ChatOutgoing(text: text, attachments: [], replyToId: replyToId))
     }
 
     func send(_ message: ChatOutgoing) async throws -> String? {

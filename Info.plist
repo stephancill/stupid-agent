@@ -55,7 +55,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>stupid agent reads your location when you ask it to do something that needs it.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>stupid agent listens when you ask by voice from the keyboard or the Action Button.</string>
+	<string>stupid agent listens when you record a voice message or ask with the Action Button.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>stupid agent reads motion and fitness data, such as steps, when you ask it to.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
@@ -67,7 +67,7 @@
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>stupid agent turns what you say into text for the assistant.</string>
+	<string>stupid agent turns your voice messages and spoken requests into text.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

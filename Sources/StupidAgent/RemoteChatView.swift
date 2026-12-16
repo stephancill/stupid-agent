@@ -201,7 +201,7 @@ private struct SubagentsView: View {
 /// An agent's chat on a computer as a stupid chatkit chat. The computer has the messages; while the agent works, the
 /// rows of its turn come with the state and are replaced by the stored ones when it ends.
 @MainActor @Observable
-final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatReadOnlyAccess {
+final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatVoiceSending, ChatReadOnlyAccess {
     /// What the agent asks permission for.
     private(set) var request: RemoteChatState.Request?
     /// What sending the message would do, for the user to agree to.
@@ -387,6 +387,12 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
             return ChatActivity(title: running.title, systemImage: running.systemImage, state: .running, steps: activities)
         }
         return ChatActivity(title: "\(activities.count) steps", systemImage: "list.bullet", state: activities.contains { $0.state == .failed } ? .failed : .done, steps: activities)
+    }
+
+    /// A voice message goes as what was said.
+    func send(voice: ChatVoiceNote, replyToId: String?) async throws -> String? {
+        let text = try await VoiceTranscriber.transcribe(voice.fileURL)
+        return try await send(ChatOutgoing(text: text, attachments: [], replyToId: replyToId))
     }
 
     func send(_ message: ChatOutgoing) async throws -> String? {

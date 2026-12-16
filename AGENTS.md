@@ -36,6 +36,7 @@ Sources/
     BrowserSignIn.swift   # Loopback callback server and web sign-in sheet for ChatGPT and OpenRouter
     KeyboardSetupView.swift # Keyboard assistant permissions and setup steps
     AlarmScheduler.swift  # Runs the keyboard's alarm requests with AlarmKit (stupidagent://alarms)
+    VoiceTranscriber.swift # Voice messages recorded in a chat → the text that's sent
     VoiceAsk.swift        # Action Button voice request: the AudioRecordingIntent, recorder, Live Activity and its log
     ViewHost.swift        # Presents saved views (views/*.js) over the app, and runs use_view on them; Settings → Views
     ViewInspector.swift   # The shown view as text with numbered controls, and taps, typing and settings on them
@@ -64,6 +65,7 @@ Sources/
     ConversationStore.swift
     ChatEntries.swift     # Transcript → chat entries (user, agent response with thinking and tools, notices)
     Attachments.swift     # Files sent with a message: MessageAttachment, saving to attachments/, SentMessage
+    SpokenText.swift      # A recording's text, joined from the stretches the recognizer returns between pauses
     SQLiteTool.swift      # Read-only SQLite query tool
     ShellScript.swift     # The shell tool's command line: words, quoting, ;, &&, ||, redirections; SSHDestination
     ShellTool.swift       # The shell tool, ShellProgram, ShellHost (the programs), ShellRunner
