@@ -193,11 +193,11 @@ private final class Outcome<T: Sendable>: @unchecked Sendable {
 }
 
 /// A workspace file the shell may write: AGENTS.md, skills/, commands/, views/ and memory/ go through write and edit,
-/// which ask or label the change as they should.
+/// which review or label the change as they should.
 func shellWritableURL(_ path: String, in workspace: Workspace) throws -> URL {
     let url = try workspace.resolve(path)
     let relative = workspace.relativePath(url)
-    guard WritePolicy(path: relative) == .setting else {
+    guard WritePolicy(path: relative) == .ordinary else {
         throw ShellError("The shell can't write \(relative): change AGENTS.md, skills/, commands/, views/ and memory/ with write or edit.")
     }
     var isDirectory: ObjCBool = false

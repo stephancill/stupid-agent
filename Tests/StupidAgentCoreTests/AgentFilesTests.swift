@@ -9,25 +9,19 @@ import Testing
     @Test func classifiesPaths() {
         #expect(WritePolicy(path: "memory/user.md") == .memory)
         #expect(WritePolicy(path: "./memory/MEMORY.md") == .memory)
-        #expect(WritePolicy(path: "AGENTS.md") == .alwaysAsk)
-        #expect(WritePolicy(path: "/agents.md") == .alwaysAsk)
-        #expect(WritePolicy(path: "commands/deploy.js") == .alwaysAsk)
-        #expect(WritePolicy(path: "skills/trip/SKILL.md") == .alwaysAsk)
+        #expect(WritePolicy(path: "AGENTS.md") == .reviewed)
+        #expect(WritePolicy(path: "/agents.md") == .reviewed)
+        #expect(WritePolicy(path: "commands/deploy.js") == .reviewed)
+        #expect(WritePolicy(path: "skills/trip/SKILL.md") == .reviewed)
         // Saved tools became saved commands: tools/ is an ordinary folder now.
-        #expect(WritePolicy(path: "tools/log_location.js") == .setting)
-        #expect(WritePolicy(path: "notes/memory/x.md") == .setting)
-        #expect(WritePolicy(path: "memory.md") == .setting)
-        #expect(WritePolicy(path: "views/counter.js") == .view)
-        #expect(WritePolicy(path: "./Views/counter.js") == .view)
-        #expect(WritePolicy(path: "view-data/counter.json") == .setting)
-        #expect(WritePolicy(path: "widgets/weather.js") == .widget)
-        #expect(WritePolicy(path: "./Widgets/weather.js") == .widget)
-    }
-
-    @Test func offersAllowForChatOnlyForViews() {
-        #expect(ApprovalRequest.fileChange(toolName: "write", path: "views/a.js", exists: false, isView: true).offersAllowForChat)
-        #expect(ApprovalRequest.fileChange(toolName: "write", path: "widgets/a.js", exists: false, isWidget: true).offersAllowForChat)
-        #expect(!ApprovalRequest.fileChange(toolName: "write", path: "commands/a.js", exists: false, steersAgent: true).offersAllowForChat)
+        #expect(WritePolicy(path: "tools/log_location.js") == .ordinary)
+        #expect(WritePolicy(path: "notes/memory/x.md") == .ordinary)
+        #expect(WritePolicy(path: "memory.md") == .ordinary)
+        #expect(WritePolicy(path: "views/counter.js") == .reviewed)
+        #expect(WritePolicy(path: "./Views/counter.js") == .reviewed)
+        #expect(WritePolicy(path: "view-data/counter.json") == .ordinary)
+        #expect(WritePolicy(path: "widgets/weather.js") == .reviewed)
+        #expect(WritePolicy(path: "./Widgets/weather.js") == .reviewed)
     }
 }
 
@@ -223,6 +217,8 @@ fileprivate final class TurnScript: @unchecked Sendable {
     private var turns: [[ToolCall]]
     private(set) var prompts: [String] = []
     private(set) var toolNames: [[String]] = []
+    /// How many actions were reviewed. Each is allowed.
+    private(set) var reviews = 0
 
     init(_ turns: [[ToolCall]]) {
         self.turns = turns
@@ -232,14 +228,19 @@ fileprivate final class TurnScript: @unchecked Sendable {
         { [self] model, context, _ in
             let stream = AssistantMessageEventStream()
             let calls: [ToolCall]? = lock.withLock {
-                if getCurrentSystemPrompt(context.messages) == TitleGenerator.instructions { return nil }
+                let system = getCurrentSystemPrompt(context.messages)
+                if system == TitleGenerator.instructions { return nil }
+                if system.hasPrefix(ActionReviewer.policy) {
+                    reviews += 1
+                    return nil
+                }
                 prompts.append(getCurrentSystemPrompt(context.messages))
                 toolNames.append(getCurrentTools(context.messages).map(\.name))
                 return turns.isEmpty ? [] : turns.removeFirst()
             }
             let message = switch calls {
             case nil:
-                AssistantMessage(content: [.text(TextContent(text: "Title"))], api: model.api, provider: model.provider, model: model.id, stopReason: .stop)
+                AssistantMessage(content: [.text(TextContent(text: "ALLOW"))], api: model.api, provider: model.provider, model: model.id, stopReason: .stop)
             case let calls? where calls.isEmpty:
                 AssistantMessage(content: [.text(TextContent(text: "Done"))], api: model.api, provider: model.provider, model: model.id, stopReason: .stop)
             case let calls?:
@@ -254,12 +255,12 @@ fileprivate final class TurnScript: @unchecked Sendable {
 }
 
 @Suite(.serialized) @MainActor struct AgentFilesSessionTests {
-    fileprivate func makeSession(confirm: Bool, confirmScripts: Bool = false, saveMemories: Bool = true, script: TurnScript, runtime: FakeRuntime? = FakeRuntime()) throws -> (AgentSession, Workspace) {
+    fileprivate func makeSession(saveMemories: Bool = true, script: TurnScript, runtime: FakeRuntime? = FakeRuntime()) throws -> (AgentSession, Workspace) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("workspace-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let workspace = Workspace(root: root)
         let store = ConversationStore(directory: root.appendingPathComponent(".conversations"))
-        let settings = ModelSettings.onServer(.custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm, confirmScriptRuns: confirmScripts, saveMemories: saveMemories)
+        let settings = ModelSettings.onServer(.custom, baseURL: "https://example.test/v1", modelId: "m", saveMemories: saveMemories)
         let session = AgentSession(
             conversation: Conversation(), settings: settings, workspace: workspace, store: store,
             scriptRuntime: runtime, streamFunction: script.stream)
@@ -281,18 +282,15 @@ fileprivate final class TurnScript: @unchecked Sendable {
             [write("memory/MEMORY.md", "- [Name](name.md): the user is Ada")],
             [write("commands/greet.js", "// command: {\"description\": \"Greets\"}\nreturn 'hi';")],
         ])
-        let (session, workspace) = try makeSession(confirm: true, script: script)
+        let (session, workspace) = try makeSession(script: script)
         try "Call me Ada.".write(to: workspace.root.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
 
         session.send("remember my name")
-        // The memory save needs no approval even with "Ask Before Changing Files" on; the saved command does.
-        try await waitUntil { session.pendingApproval != nil }
-        #expect(session.pendingApproval?.title == "Create commands/greet.js?")
-        #expect(session.pendingApproval?.message.contains("instructions or tools for every conversation") == true)
-        session.resolveApproval(.allow)
         try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Done" } }
 
         #expect(script.prompts.count == 3)
+        // The saved command is reviewed; the memory save isn't.
+        #expect(script.reviews == 1)
         #expect(script.prompts[0].contains("# Instructions (AGENTS.md)\n\nCall me Ada."))
         #expect(!script.prompts[0].contains("Memory index"))
         // The memory written in the first turn is in the second request's prompt.
@@ -308,37 +306,9 @@ fileprivate final class TurnScript: @unchecked Sendable {
         #expect(!script.prompts[0].contains("// command:"))
     }
 
-    @Test func runsScriptsWithoutAskingByDefault() async throws {
-        let script = TurnScript([[ToolCall(id: "r", name: iosToolName, arguments: ["purpose": "Battery", "code": "return 1;"])]])
-        let runtime = FakeRuntime()
-        let (session, _) = try makeSession(confirm: true, script: script, runtime: runtime)
-        session.send("battery?")
-        try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Done" } }
-        #expect(session.pendingApproval == nil)
-        #expect(await runtime.sources == ["return 1;"])
-    }
-
-    @Test func asksBeforeEveryScriptRunWhenSetUnlessAllowedForTheChat() async throws {
-        let run = ToolCall(id: "r", name: iosToolName, arguments: ["purpose": "Read the battery level", "code": "return 1;"])
-        let script = TurnScript([[run], [ToolCall(id: "r2", name: iosToolName, arguments: ["purpose": "Again", "code": "return 2;"])]])
-        let runtime = FakeRuntime()
-        let (session, _) = try makeSession(confirm: false, confirmScripts: true, script: script, runtime: runtime)
-
-        session.send("battery?")
-        try await waitUntil { session.pendingApproval != nil }
-        #expect(session.pendingApproval?.title == "Run Code on Your iPhone?")
-        #expect(session.pendingApproval?.message.hasPrefix("Read the battery level") == true)
-        #expect(session.pendingApproval?.offersAllowForChat == true)
-        session.resolveApproval(.allowForChat)
-        // The second run doesn't ask.
-        try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Done" } }
-        #expect(session.pendingApproval == nil)
-        #expect(await runtime.sources == ["return 1;", "return 2;"])
-    }
-
     @Test func memoryOffHidesTheIndexAndRefusesSaves() async throws {
         let script = TurnScript([[write("memory/new.md", "x")]])
-        let (session, workspace) = try makeSession(confirm: false, saveMemories: false, script: script)
+        let (session, workspace) = try makeSession(saveMemories: false, script: script)
         try FileManager.default.createDirectory(at: workspace.root.appendingPathComponent("memory"), withIntermediateDirectories: true)
         try "- [Old](old.md): something".write(to: workspace.root.appendingPathComponent("memory/MEMORY.md"), atomically: true, encoding: .utf8)
 
@@ -351,7 +321,7 @@ fileprivate final class TurnScript: @unchecked Sendable {
 
     @Test func withoutARuntimeThereIsNoIosTool() async throws {
         let script = TurnScript([])
-        let (session, _) = try makeSession(confirm: false, script: script, runtime: nil)
+        let (session, _) = try makeSession(script: script, runtime: nil)
         session.send("hi")
         try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Done" } }
         #expect(!(script.toolNames.first ?? []).contains(iosToolName))

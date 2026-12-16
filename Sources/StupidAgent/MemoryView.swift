@@ -175,7 +175,7 @@ private struct InstructionsEditor: View {
                 TextEditor(text: $text)
                     .frame(minHeight: 320)
             } footer: {
-                Text("Every conversation starts with these instructions. The agent can change them when you ask, after you approve.")
+                Text("Every conversation starts with these instructions. The agent can change them when you ask.")
             }
         }
         .navigationTitle("Instructions")

@@ -71,7 +71,7 @@ public struct ToolCallItem: Hashable, Sendable {
 
     /// "Read notes.md"
     public var title: String {
-        // Memory saves aren't approved, so their cards say plainly what was remembered.
+        // Nobody confirms a memory save, so their cards say plainly what was remembered.
         if name == "write" || name == "edit", WritePolicy(path: summary) == .memory {
             return "\(name == "write" ? "Save memory" : "Update memory") \(summary.dropFirst(AgentFiles.memoryDirectory.count + 1))"
         }
@@ -271,7 +271,7 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
     case "set_alarm", "set_timer": arguments["label"]?.stringValue ?? ""
     // The command itself, on one line.
     case shellToolName: (arguments["command"]?.stringValue ?? "").split(whereSeparator: \.isNewline).joined(separator: "; ")
-    // The purpose the user approved reads better than the code.
+    // The purpose reads better than the code.
     case iosToolName: arguments["purpose"]?.stringValue ?? ""
     case showViewToolName: arguments["name"]?.stringValue ?? ""
     case previewWidgetToolName: [arguments["name"]?.stringValue, arguments["family"]?.stringValue].compactMap { $0 }.joined(separator: ", ")

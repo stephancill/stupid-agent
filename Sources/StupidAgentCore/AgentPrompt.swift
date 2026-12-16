@@ -14,7 +14,11 @@ public func systemPrompt(workspaceName: String) -> String {
     over rewriting a whole file. Keep answers short; the user reads them on a phone.
 
     Your tools, the date and time, the user's instructions (AGENTS.md) and your memory follow in sections that are \
-    kept up to date. Change AGENTS.md only when the user asks, and the user approves the change.
+    kept up to date. Change AGENTS.md only when the user asks.
+
+    Code, commands and changes to your instructions, skills and saved code are checked for safety before they run. \
+    Don't ask the user for permission first when they already asked for the result. When one is blocked, say so \
+    plainly and let the user decide; never work around it.
     """
 }
 
@@ -25,9 +29,8 @@ let memoryGuidance = """
     in memory/MEMORY.md (- [Title](file.md): what it's about). The index is in this prompt; read a memory file when \
     it's relevant. Save what will help later: who the user is, their preferences and corrections, ongoing plans, with \
     absolute dates. Don't save secrets, what the workspace already holds, or details of this conversation only. \
-    Update a memory rather than adding a duplicate, and delete one that turned out wrong. Memory saves need no \
-    approval unless this request read web pages or another computer's output, so keep them accurate. The user can \
-    see, edit and delete memories in Settings → Memory.
+    Update a memory rather than adding a duplicate, and delete one that turned out wrong. Keep them accurate. The \
+    user can see, edit and delete memories in Settings → Memory.
     """
 
 let memoryOffGuidance = """

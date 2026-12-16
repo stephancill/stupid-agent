@@ -131,7 +131,7 @@ public enum Skills {
             runtime runs one script at a time.
 
             It is a shell program from your next step: run it with the shell tool as <name> <args>. Saving or \
-            changing one always asks the user, because it then runs without asking. Views run one with \
+            changing one is checked for safety, because it then runs on its own. Views run one with \
             await ui.command(name, argv).
 
             Example, commands/battery.js:

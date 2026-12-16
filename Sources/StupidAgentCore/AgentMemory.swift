@@ -42,37 +42,28 @@ public enum AgentFiles {
     """
 }
 
-/// How a change to a workspace path is approved.
+/// Which changes to workspace files are reviewed before they happen.
 public enum WritePolicy: Equatable, Sendable {
-    /// Memory: written without asking. The tool card in the chat says what was saved.
+    /// Memory: reviewed once the conversation has read untrusted content. The tool card says what was saved.
     case memory
-    /// Instructions, skills and saved commands: always asks, whatever the setting, because they steer every later
-    /// conversation and saved commands run code with access to the device.
-    case alwaysAsk
-    /// Saved views: always asks, like saved commands, since a view runs code with access to the device. The user can
-    /// allow view changes for the rest of a conversation, because building a view takes a few tries.
-    case view
-    /// Widgets: always asks, like views, since a widget runs code on the Home Screen that reaches the internet. Allowed
-    /// for the rest of a conversation along with views.
-    case widget
-    /// Everything else: asks when "Ask Before Changing Files" is on.
-    case setting
+    /// Instructions and skills, which steer every later conversation, and saved commands, views and widgets, which run
+    /// code later: always reviewed.
+    case reviewed
+    /// Everything else: the workspace is a sandboxed folder.
+    case ordinary
+
+    private static let reviewedDirectories = [
+        AgentFiles.skillsDirectory, AgentFiles.commandsDirectory, AgentFiles.viewsDirectory, AgentFiles.widgetsDirectory,
+    ]
 
     public init(path: String) {
         let normalized = Self.normalize(path)
-        if normalized == AgentFiles.instructions.lowercased()
-            || normalized.hasPrefix(AgentFiles.skillsDirectory + "/")
-            || normalized.hasPrefix(AgentFiles.commandsDirectory + "/")
-        {
-            self = .alwaysAsk
-        } else if normalized.hasPrefix(AgentFiles.viewsDirectory + "/") {
-            self = .view
-        } else if normalized.hasPrefix(AgentFiles.widgetsDirectory + "/") {
-            self = .widget
+        if normalized == AgentFiles.instructions.lowercased() || Self.reviewedDirectories.contains(where: { normalized.hasPrefix($0 + "/") }) {
+            self = .reviewed
         } else if normalized.hasPrefix(AgentFiles.memoryDirectory + "/") {
             self = .memory
         } else {
-            self = .setting
+            self = .ordinary
         }
     }
 

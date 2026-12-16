@@ -15,7 +15,7 @@ device. The tool set grows over time.
   - reasoning level and image input
 - File tools on the app's workspace folder: read, write, edit, ls, find, grep. The workspace is visible in the Files app.
 - Read-only SQLite queries on databases in the workspace.
-- The agent asks before it changes its instructions, skills, saved commands or views, and, once a request has read the web or another computer, before saving a memory or running code. Asking before ordinary file changes is a setting, off by default.
+- A second model checks code, commands and changes to the agent's instructions, skills and saved code before they run, and blocks what is harmful or wasn't asked for. The user isn't prompted.
 - Web search, web fetch and JavaScript (read-only workspace access) on the device.
 - A small command line: curl downloads into the workspace, ssh and scp reach the user's computers with the
   app's own key, and the agent adds its own programs (`commands/`), built on SSH, downloads and the iOS SDK.

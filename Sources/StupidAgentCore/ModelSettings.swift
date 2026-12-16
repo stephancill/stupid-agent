@@ -202,13 +202,6 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     public var acceptsImages: Bool
     /// Tokens the model takes in one request, detected when the model is chosen; nil when nobody says.
     public var contextWindow: Int?
-    /// Whether the agent asks before it creates or changes an ordinary workspace file. Off by default: the workspace
-    /// is a sandboxed folder, and the files that steer the agent or run code always ask.
-    public var confirmFileChanges: Bool
-    /// Whether the agent asks before each run of code on the device (the `ios` tool). Off: runs go ahead.
-    public var confirmScriptRuns: Bool
-    /// Whether the agent asks before each shell command (downloads, ssh and scp). Off: commands go ahead.
-    public var confirmCommands: Bool
     /// Whether the agent remembers across conversations (`memory/`). Off: it neither reads nor writes memories.
     public var saveMemories: Bool
     /// Models chosen before, most recent first, for the chat's model menu.
@@ -231,9 +224,6 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         thinkingLevel: ThinkingLevel = .medium,
         acceptsImages: Bool = false,
         contextWindow: Int? = nil,
-        confirmFileChanges: Bool = false,
-        confirmScriptRuns: Bool = false,
-        confirmCommands: Bool = true,
         saveMemories: Bool = true,
         recentModels: [ModelChoice] = [],
         webSearchProvider: WebSearchProvider = .exa,
@@ -247,9 +237,6 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         self.thinkingLevel = thinkingLevel
         self.acceptsImages = acceptsImages
         self.contextWindow = contextWindow
-        self.confirmFileChanges = confirmFileChanges
-        self.confirmScriptRuns = confirmScriptRuns
-        self.confirmCommands = confirmCommands
         self.saveMemories = saveMemories
         self.recentModels = recentModels
         self.webSearchProvider = webSearchProvider
@@ -258,7 +245,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, contextWindow, confirmFileChanges, confirmScriptRuns, confirmCommands, saveMemories, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse
+        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, contextWindow, saveMemories, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse
         // Before accounts were a list: one server, and recent model ids per account.
         case preset, baseURL, recentModelIds, otherAccountModels
     }
@@ -330,9 +317,6 @@ public struct ModelSettings: Codable, Hashable, Sendable {
             thinkingLevel: try container.decodeIfPresent(ThinkingLevel.self, forKey: .thinkingLevel) ?? .medium,
             acceptsImages: acceptsImages,
             contextWindow: try container.decodeIfPresent(Int.self, forKey: .contextWindow),
-            confirmFileChanges: try container.decodeIfPresent(Bool.self, forKey: .confirmFileChanges) ?? false,
-            confirmScriptRuns: try container.decodeIfPresent(Bool.self, forKey: .confirmScriptRuns) ?? false,
-            confirmCommands: try container.decodeIfPresent(Bool.self, forKey: .confirmCommands) ?? true,
             saveMemories: try container.decodeIfPresent(Bool.self, forKey: .saveMemories) ?? true,
             recentModels: recentModels ?? [],
             webSearchProvider: try container.decodeIfPresent(WebSearchProvider.self, forKey: .webSearchProvider) ?? .exa,
@@ -350,9 +334,6 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         try container.encode(thinkingLevel, forKey: .thinkingLevel)
         try container.encode(acceptsImages, forKey: .acceptsImages)
         try container.encodeIfPresent(contextWindow, forKey: .contextWindow)
-        try container.encode(confirmFileChanges, forKey: .confirmFileChanges)
-        try container.encode(confirmScriptRuns, forKey: .confirmScriptRuns)
-        try container.encode(confirmCommands, forKey: .confirmCommands)
         try container.encode(saveMemories, forKey: .saveMemories)
         try container.encode(recentModels, forKey: .recentModels)
         try container.encode(webSearchProvider, forKey: .webSearchProvider)

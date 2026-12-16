@@ -24,7 +24,7 @@ public struct ScriptRun: Sendable, Equatable {
     }
 }
 
-/// The name of the tool that runs arbitrary scripts. Runs ask the user first only when "Ask Before Running Code" is on.
+/// The name of the tool that runs arbitrary scripts. Every run is reviewed first (`ActionReviewer`).
 public let iosToolName = "ios"
 
 /// `ios`: runs JavaScript in the app's NativeScript runtime, which can call any Objective-C or C API of the iOS SDK.

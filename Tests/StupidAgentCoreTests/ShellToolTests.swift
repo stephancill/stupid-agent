@@ -106,15 +106,6 @@ import Testing
         #expect(try BuiltinPrograms.parseRemotePath("./a:b", port: nil) == nil)
         #expect(try BuiltinPrograms.parseRemotePath("dir/a:b", port: nil) == nil)
     }
-
-    @Test func listsDestinationsForApproval() {
-        #expect(shellDestinations("ssh me@box uptime && scp me@box:a.txt . && ssh me@box ls && curl -O https://x.com/a") == ["me@box"])
-        #expect(shellDestinations("curl https://example.com") == [])
-        #expect(WritePolicy(path: "commands/deploy.js") == .alwaysAsk)
-        let request = ApprovalRequest.command("ssh me@box uptime")
-        #expect(request.message.contains("me@box"))
-        #expect(request.offersAllowForChat)
-    }
 }
 
 /// A remote computer: answers commands from a table and keeps files in memory.

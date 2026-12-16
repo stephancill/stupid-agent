@@ -132,8 +132,8 @@ public struct SavedView: Identifiable, Sendable, Equatable {
     }
 }
 
-/// `show_view`: shows `views/<name>.js` to the user. The script was approved when it was saved, since changes under
-/// `views/` always ask, so showing it doesn't. A view that opens comes back as a snapshot, so the agent sees what it
+/// `show_view`: shows `views/<name>.js` to the user. The script was reviewed when it was saved, like every change
+/// under `views/`, so showing it isn't. A view that opens comes back as a snapshot, so the agent sees what it
 /// built without another call.
 public func showViewTool(workspace: Workspace, presenter: any ViewPresenter) -> AgentTool {
     AgentTool(

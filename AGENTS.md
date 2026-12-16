@@ -20,7 +20,7 @@ Sources/
     StupidAgent.swift     # @main and AppModel: settings, workspace, sessions, conversation list
     ConversationsView.swift
     Glimmer.swift         # The sweep of light over what a working chat is doing
-    AgentChatView.swift   # Chat screen: stupid chatkit's chat, the model menu (top right), Stop, the file-change alert
+    AgentChatView.swift   # Chat screen: stupid chatkit's chat, the model menu (top right), Stop
     AgentChatAdapter.swift # ChatAdapter: session entries → chat kit messages, sends through the session
     SettingsView.swift    # Accounts, on-device model, workspace, tools and the other settings
     ChatAvatar.swift      # A chat's avatar: gray for this device, a connection's color with a computer badge
@@ -74,7 +74,8 @@ Sources/
     RemoteChats.swift     # stupid projects' chat API: messages, the turn in progress, requests
     ProjectsClient.swift  # stupid projects' API: addresses, sign-in link, live state, sessions
     SSHKeys.swift         # SSHIdentity (the app's Ed25519 key in the Keychain) and KnownHosts
-    AgentSession.swift    # One conversation: the swift pi Agent, tool sets, approvals, prompt sections, compaction, saving
+    AgentSession.swift    # One conversation: the swift pi Agent, tool sets, action review, prompt sections, compaction, saving
+    ActionReviewer.swift  # Decides whether code, commands and steering changes run: the policy, the two-step check, what it reads
     AgentPrompt.swift     # The fixed system prompt, the generated tools section, the date and time section, memory guidance
     Skills.swift          # Skill, the built-in skills (views, commands), saved skills (skills/<name>/SKILL.md), the skill tool
     UntrustedContent.swift # Which tools return other people's text, and the markers the model sees around it

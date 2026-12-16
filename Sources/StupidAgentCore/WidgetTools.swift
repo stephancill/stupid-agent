@@ -133,7 +133,7 @@ public struct WidgetPreview: Sendable, Equatable {
 public let previewWidgetToolName = "preview_widget"
 
 /// `preview_widget`: runs `widgets/<name>.js` as the Home Screen would and returns its log, the widget as text and, for
-/// models that take images, a picture of it. The script was approved when it was saved, so running it doesn't ask.
+/// models that take images, a picture of it. The script was reviewed when it was saved, so running it isn't.
 public func previewWidgetTool(workspace: Workspace, previewer: any WidgetPreviewer, acceptsImages: Bool) -> AgentTool {
     AgentTool(
         name: previewWidgetToolName,

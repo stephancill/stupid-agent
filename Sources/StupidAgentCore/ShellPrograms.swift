@@ -506,23 +506,3 @@ extension CharacterSet {
         return set
     }()
 }
-
-/// The hosts a command line connects to, for its approval.
-public func shellDestinations(_ text: String) -> [String] {
-    guard let script = try? ShellScript(parsing: text) else { return [] }
-    var hosts: [String] = []
-    for step in script.steps {
-        let command = step.command
-        switch command.name {
-        case "ssh":
-            if let parsed = try? BuiltinPrograms.parseSSH(command.arguments) { hosts.append(parsed.destination.description) }
-        case "scp":
-            for argument in command.arguments {
-                if let remote = try? BuiltinPrograms.parseRemotePath(argument, port: nil) { hosts.append(remote.destination.description) }
-            }
-        default: break
-        }
-    }
-    var seen = Set<String>()
-    return hosts.filter { seen.insert($0).inserted }
-}

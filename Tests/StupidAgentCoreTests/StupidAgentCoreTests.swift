@@ -273,12 +273,12 @@ private actor Counter {
 }
 
 @Suite(.serialized) @MainActor struct AgentSessionTests {
-    func makeSession(confirm: Bool) throws -> (AgentSession, Workspace, ConversationStore) {
+    func makeSession() throws -> (AgentSession, Workspace, ConversationStore) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("workspace-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let workspace = Workspace(root: root)
         let store = ConversationStore(directory: root.appendingPathComponent(".conversations"))
-        let settings = ModelSettings.onServer(.custom, baseURL: "https://example.test/v1", modelId: "m", confirmFileChanges: confirm)
+        let settings = ModelSettings.onServer(.custom, baseURL: "https://example.test/v1", modelId: "m")
         let session = AgentSession(conversation: Conversation(), settings: settings, workspace: workspace, store: store, streamFunction: scriptedStream(path: "out.txt"))
         return (session, workspace, store)
     }
@@ -290,7 +290,7 @@ private actor Counter {
     }
 
     @Test func runsToolsAndSaves() async throws {
-        let (session, workspace, store) = try makeSession(confirm: false)
+        let (session, workspace, store) = try makeSession()
         session.send("write a file")
         // Titled as soon as it's sent.
         #expect(session.conversation.title == "write a file")
@@ -305,18 +305,6 @@ private actor Counter {
         #expect(session.messages.filter { $0.role != "system" }.map(\.role) == ["user", "assistant", "toolResult", "assistant"])
         let saved = try store.load(session.conversation.id)
         #expect(saved.messages == session.messages)
-    }
-
-    @Test func asksBeforeWritingAndHonorsDenial() async throws {
-        let (session, workspace, _) = try makeSession(confirm: true)
-        session.send("write a file")
-        try await waitUntil { session.pendingApproval != nil }
-        #expect(session.pendingApproval?.title == "Create out.txt?")
-        session.resolveApproval(.deny)
-        try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Wrote it" } }
-        #expect(!FileManager.default.fileExists(atPath: workspace.root.appendingPathComponent("out.txt").path))
-        let result = session.messages.compactMap { if case let .llm(.toolResult(result)) = $0 { result } else { nil } }.first
-        #expect(result?.isError == true)
     }
 }
 
@@ -585,12 +573,12 @@ extension ModelSettings {
     /// Settings with one server, its model chosen.
     static func onServer(
         _ preset: ProviderPreset, baseURL: String? = nil, modelId: String,
-        confirmFileChanges: Bool = true, confirmScriptRuns: Bool = false, saveMemories: Bool = true
+        saveMemories: Bool = true
     ) -> ModelSettings {
         let server = ServerAccount(preset: preset, baseURL: baseURL)
         return ModelSettings(
             account: server.account, servers: [server], modelId: modelId,
-            confirmFileChanges: confirmFileChanges, confirmScriptRuns: confirmScriptRuns, saveMemories: saveMemories
+            saveMemories: saveMemories
         )
     }
 }

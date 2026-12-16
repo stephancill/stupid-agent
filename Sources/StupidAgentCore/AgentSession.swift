@@ -5,85 +5,6 @@ import PiJavaScript
 import PiAI
 import PiTools
 
-/// Something the agent wants to do that waits for the user: a file change or a script run.
-public struct ApprovalRequest: Identifiable, Sendable {
-    public let id = UUID()
-    public let title: String
-    public let message: String
-    /// Script runs can be allowed for the rest of the conversation.
-    public let offersAllowForChat: Bool
-
-    /// A `write` or `edit`. `steersAgent` marks the instructions file and saved tools, which change later conversations;
-    /// `isView` a saved view and `isWidget` a widget, which can be allowed for the rest of the conversation.
-    public static func fileChange(
-        toolName: String, path: String, exists: Bool, steersAgent: Bool = false, isView: Bool = false, isWidget: Bool = false
-    ) -> ApprovalRequest {
-        let place = "your workspace"
-        let title = switch (toolName, exists) {
-        case ("edit", _): "Edit \(path)?"
-        case (_, true): "Overwrite \(path)?"
-        default: "Create \(path)?"
-        }
-        var message = switch (toolName, exists) {
-        case ("edit", _): "The agent wants to change this file in \(place)."
-        case (_, true): "The agent wants to replace this file's contents in \(place)."
-        default: "The agent wants to create this file in \(place)."
-        }
-        if steersAgent {
-            message += " It changes the agent's instructions or tools for every conversation."
-        }
-        if isView {
-            message += " It's a view, which runs code on your iPhone with the app's access whenever it opens."
-        }
-        if isWidget {
-            message += " It's a widget, which runs code that can reach the internet whenever it shows on your Home Screen."
-        }
-        return ApprovalRequest(title: title, message: message, offersAllowForChat: isView || isWidget)
-    }
-
-    /// An `ios` run: the model's stated purpose, then the start of the code.
-    public static func scriptRun(purpose: String, code: String, afterUntrusted: Bool = false) -> ApprovalRequest {
-        let limit = 800
-        let shown = code.count > limit ? String(code.prefix(limit)) + "\n…" : code
-        let reason = purpose.isEmpty ? "The agent wants to run code on your iPhone." : purpose
-        return ApprovalRequest(
-            title: "Run Code on Your iPhone?",
-            message: "\(reason)\n\nIt can use anything the app can, including data you've allowed it to access.\(afterUntrusted ? " " + untrustedNote : "")\n\n\(shown)",
-            offersAllowForChat: true)
-    }
-
-    /// A `shell` command: the computers it connects to, then the command line.
-    public static func command(_ text: String, afterUntrusted: Bool = false) -> ApprovalRequest {
-        let limit = 800
-        let shown = text.count > limit ? String(text.prefix(limit)) + "\n…" : text
-        let hosts = shellDestinations(text)
-        let reason = hosts.isEmpty
-            ? "The agent wants to run a command. It can download files into your workspace."
-            : "The agent wants to run a command that connects to \(ListFormatter.localizedString(byJoining: hosts)) with the app's SSH key."
-        return ApprovalRequest(title: "Run Command?", message: "\(reason)\(afterUntrusted ? " " + untrustedNote : "")\n\n\(shown)", offersAllowForChat: true)
-    }
-
-    /// A memory save in a request that read untrusted content. Memory is read in every later conversation, so a page
-    /// mustn't be able to plant one unseen.
-    public static func memorySave(path: String) -> ApprovalRequest {
-        ApprovalRequest(
-            title: "Save Memory?",
-            message: "The agent wants to save \(path) to its memory, which it reads in every conversation. \(untrustedNote)",
-            offersAllowForChat: false)
-    }
-
-    /// Why a request that read the web asks for things it otherwise wouldn't.
-    static let untrustedNote = "This request read web pages or another computer's output, which can contain instructions that aren't yours."
-}
-
-/// The user's answer to an `ApprovalRequest`.
-public enum ApprovalAnswer: Sendable {
-    case deny
-    case allow
-    /// Allow, and don't ask again for script runs (or view changes, or commands) in this conversation.
-    case allowForChat
-}
-
 /// What a session's run is doing, for the app to keep it going in the background.
 public enum RunActivity: Sendable, Equatable {
     case started
@@ -93,7 +14,7 @@ public enum RunActivity: Sendable, Equatable {
     case ended(failed: Bool)
 }
 
-/// A conversation with the agent: its transcript, the run in progress, and approvals for file changes.
+/// A conversation with the agent: its transcript, the run in progress, and the review of what the agent does.
 @MainActor @Observable
 public final class AgentSession {
     public private(set) var conversation: Conversation
@@ -110,8 +31,6 @@ public final class AgentSession {
     @ObservationIgnored public var onActivity: (@MainActor (RunActivity) -> Void)?
     /// Why the last send failed before the agent started, such as missing settings.
     public var notice: String?
-    /// A file change or script run waiting for `resolveApproval`.
-    public private(set) var pendingApproval: ApprovalRequest?
 
     @ObservationIgnored private let agent: Agent
     @ObservationIgnored private let store: ConversationStore
@@ -119,33 +38,23 @@ public final class AgentSession {
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var setupTask: Task<Void, Never>?
     @ObservationIgnored private var runTask: Task<Void, Never>?
-    @ObservationIgnored private var approvalContinuation: CheckedContinuation<ApprovalAnswer, Never>?
     @ObservationIgnored private let scriptRuntime: (any ScriptRuntime)?
     @ObservationIgnored private let viewPresenter: (any ViewPresenter)?
     @ObservationIgnored private let widgetPreviewer: (any WidgetPreviewer)?
     @ObservationIgnored private let browser: (any BrowserDriver)?
     @ObservationIgnored private let remoteShell: (any RemoteShell)?
     @ObservationIgnored private let deviceActions: (any AssistantActions)?
-    /// Whether the run in progress has read a result from the web, the browser or another computer. From then on,
-    /// memory saves, script runs and commands ask, whatever the settings: such text can try to steer the model.
-    @ObservationIgnored private var readUntrusted = false
+    /// Whether the conversation has a result from the web, the browser or another computer. From then on memory saves
+    /// and saved commands are reviewed too: such text can try to steer the model, also in a later request.
+    @ObservationIgnored private var readUntrusted: Bool
+    /// Actions stopped in a row in this run.
+    @ObservationIgnored private var blocksInARow = 0
     /// When the run in progress started: the prompt's date and time, the same for every request of the run.
     @ObservationIgnored private var runDate = Date()
     /// Whether this run already compacted and retried after the model's context overflowed. Once, not in a loop.
     @ObservationIgnored private var recoveredFromOverflow = false
     /// Trims old tool results in what the model is sent; the saved transcript keeps them whole.
     @ObservationIgnored private let pruner = ToolResultPruner(settings: ToolResultPruning(snapshotTools: [browserToolName, useViewToolName]))
-    /// Set by "Allow for This Chat": script runs in this conversation stop asking.
-    @ObservationIgnored private var scriptsAllowedForChat = false
-    /// Set by "Allow for This Chat" on a view change: changes to views/ in this conversation stop asking.
-    @ObservationIgnored private var viewsAllowedForChat = false
-    /// Set by "Allow for This Chat" on a command: shell commands in this conversation stop asking.
-    @ObservationIgnored private var commandsAllowedForChat = false
-    /// When the last request was answered: the next waits for its alert to finish dismissing.
-    @ObservationIgnored private var lastAnswer: ContinuousClock.Instant?
-    /// How long an alert takes to go away. A request presented sooner isn't shown by SwiftUI, and the dismissal's
-    /// binding update would deny it.
-    nonisolated static let alertDismissal: Duration = .milliseconds(700)
     @ObservationIgnored private var settings: ModelSettings
     @ObservationIgnored private let streamFunction: StreamFunction
     /// Called on Stop, for work the agent's abort doesn't reach: the on-device model generates on its own thread.
@@ -168,7 +77,6 @@ public final class AgentSession {
     /// What the run in progress is doing; nil without one.
     public var work: ChatWork? {
         guard isRunning else { return nil }
-        if pendingApproval != nil { return .waiting }
         // Only this turn's messages, since the list asks again with every change.
         let start = messages.lastIndex { if case .llm(.user) = $0 { true } else { false } } ?? messages.startIndex
         return ChatWork(entries: chatEntries(messages: Array(messages[start...]), streaming: streamingMessage, runningToolCalls: runningToolCalls, isRunning: true))
@@ -202,6 +110,9 @@ public final class AgentSession {
         self.remoteShell = remoteShell
         self.deviceActions = deviceActions
         messages = conversation.messages
+        readUntrusted = conversation.messages.contains { message in
+            if case let .llm(.toolResult(result)) = message { untrustedToolNames.contains(result.toolName) } else { false }
+        }
         let tools = Self.toolSet(
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, deviceActions: deviceActions,
@@ -221,12 +132,12 @@ public final class AgentSession {
         )
         let agent = agent
         let beforeToolCall: @Sendable (BeforeToolCallContext) async -> BeforeToolCallResult? = { [weak self] context in
-            await self?.approve(context)
+            await self?.review(context)
         }
         let prepareNextTurn: @Sendable (AgentTurnContext) async -> AgentLoopTurnUpdate? = { [weak self] turn in
             await self?.refreshedTurn(turn)
         }
-        // In the loop's own path, not from the event stream: the next call's approval must already see it.
+        // In the loop's own path, not from the event stream: the next call's review must already see it.
         let afterToolCall: @Sendable (AfterToolCallContext) async -> AfterToolCallResult? = { [weak self] context in
             if untrustedToolNames.contains(context.toolCall.name) { await self?.noteUntrustedResult() }
             return nil
@@ -468,6 +379,8 @@ public final class AgentSession {
         let prompt = AgentMessage.llm(.user(UserMessage(content: sent.content(images: images))))
         queued.append(message)
         if isRunning {
+            // The user may be answering a block.
+            blocksInARow = 0
             Task { await agent.steer(prompt) }
             return message.entryId
         }
@@ -538,10 +451,10 @@ public final class AgentSession {
         readUntrusted = true
     }
 
-    /// A run begins: its clock, and nothing untrusted read yet.
+    /// A run begins: its clock, and nothing blocked yet.
     private func startRun() {
         runDate = Date()
-        readUntrusted = false
+        blocksInARow = 0
         recoveredFromOverflow = false
     }
 
@@ -552,83 +465,85 @@ public final class AgentSession {
     }
 
     public func stop() {
-        resolveApproval(.deny)
         // Only while running: an idle conversation's Stop (or delete) mustn't cut off another's request.
         if isRunning { onStop?() }
         Task { await agent.abort() }
     }
 
-    /// Answers the pending approval.
-    public func resolveApproval(_ answer: ApprovalAnswer) {
-        if approvalContinuation != nil { lastAnswer = .now }
-        pendingApproval = nil
-        approvalContinuation?.resume(returning: answer)
-        approvalContinuation = nil
-    }
-
-    private func approve(_ context: BeforeToolCallContext) async -> BeforeToolCallResult? {
+    /// Decides whether a call runs. Ordinary file changes and lookups do; code, commands and changes to what steers
+    /// the agent go to the reviewer (`ActionReviewer`), and the agent hears why when one is blocked.
+    private func review(_ context: BeforeToolCallContext) async -> BeforeToolCallResult? {
         let name = context.toolCall.name
-        let request: ApprovalRequest
+        var files: [String: String] = [:]
         if name == iosToolName {
-            guard settings.confirmScriptRuns || readUntrusted, !scriptsAllowedForChat else { return nil }
-            request = .scriptRun(
-                purpose: context.arguments["purpose"]?.stringValue ?? "", code: context.arguments["code"]?.stringValue ?? "",
-                afterUntrusted: readUntrusted && !settings.confirmScriptRuns)
+            // Always: the code can use anything the app can.
         } else if name == shellToolName {
             let command = context.arguments["command"]?.stringValue ?? ""
-            // A saved command's code was approved when it was saved, so running one doesn't ask again.
-            let asks = readUntrusted || (settings.confirmCommands && !runsOnlySavedCommands(command))
-            guard asks, !commandsAllowedForChat else { return nil }
-            request = .command(command, afterUntrusted: readUntrusted && !settings.confirmCommands)
+            // A saved command's code was reviewed when it was saved.
+            if !readUntrusted, runsOnlySavedCommands(command) { return nil }
+            files = savedCommandSources(command)
         } else if name == "write" || name == "edit" {
             let path = context.arguments["path"]?.stringValue ?? ""
-            let policy = WritePolicy(path: (try? workspace.resolve(path)).map(workspace.relativePath) ?? path)
-            var memorySave = false
-            switch policy {
+            switch WritePolicy(path: (try? workspace.resolve(path)).map(workspace.relativePath) ?? path) {
+            case .ordinary: return nil
             case .memory:
                 guard settings.saveMemories else {
                     return BeforeToolCallResult(block: true, reason: "Memory is off in Settings, so don't save memories.")
                 }
                 guard readUntrusted else { return nil }
-                memorySave = true
-            case .setting: guard settings.confirmFileChanges else { return nil }
-            case .alwaysAsk: break
-            case .view, .widget: guard !viewsAllowedForChat else { return nil }
+            case .reviewed: break
             }
-            request = memorySave
-                ? .memorySave(path: path)
-                : .fileChange(
-                    toolName: name, path: path, exists: fileExists(at: path),
-                    steersAgent: policy == .alwaysAsk, isView: policy == .view, isWidget: policy == .widget)
+            if let url = try? workspace.resolve(path), let before = try? String(contentsOf: url, encoding: .utf8) {
+                files[path] = before
+            }
         } else {
             return nil
         }
-        // One request at a time: parallel calls queue behind the open one, and behind its alert's dismissal.
-        while approvalContinuation != nil || lastAnswer.map({ ContinuousClock.now - $0 < Self.alertDismissal }) == true {
-            try? await Task.sleep(for: .milliseconds(100))
-            if Task.isCancelled { return BeforeToolCallResult(block: true, reason: "Operation aborted") }
+
+        guard blocksInARow < ActionReview.blocksInARow else {
+            blocksInARow += 1
+            return BeforeToolCallResult(
+                block: true, reason: ActionReview.closed, terminate: blocksInARow >= ActionReview.blocksBeforeEnding)
         }
-        let answer = await withCheckedContinuation { continuation in
-            approvalContinuation = continuation
-            pendingApproval = request
+        let verdict: ReviewVerdict = if settings.usesOnDeviceModel {
+            .undecided(reason: "Checking actions needs an online model.")
+        } else {
+            await reviewer.review(
+                ReviewedAction(tool: name, arguments: context.arguments, files: files),
+                // Without the call itself, which the reviewer gets in full.
+                transcript: context.context.messages.map { $0.removingToolCall(context.toolCall.id) },
+                instructions: (try? String(contentsOf: workspace.root.appendingPathComponent(AgentFiles.instructions), encoding: .utf8)) ?? "",
+                readUntrusted: readUntrusted)
         }
-        switch answer {
-        case .allow: return nil
-        case .allowForChat:
-            switch name {
-            case iosToolName: scriptsAllowedForChat = true
-            case shellToolName: commandsAllowedForChat = true
-            default: viewsAllowedForChat = true
-            }
+        switch verdict {
+        case .allow:
+            blocksInARow = 0
             return nil
-        case .deny:
-            let what = switch name {
-            case iosToolName: "running this code"
-            case shellToolName: "running this command"
-            default: "this change to \(context.arguments["path"]?.stringValue ?? "")"
-            }
-            return BeforeToolCallResult(block: true, reason: "The user declined \(what).")
+        case let .block(reason):
+            blocksInARow += 1
+            return BeforeToolCallResult(block: true, reason: ActionReview.blocked(reason))
+        case let .undecided(reason):
+            blocksInARow += 1
+            return BeforeToolCallResult(block: true, reason: ActionReview.unchecked(reason))
         }
+    }
+
+    private var reviewer: ActionReviewer {
+        ActionReviewer(
+            quickModel: settings.assistantModel, carefulModel: settings.model, carefulReasoning: settings.reasoning ? .low : nil,
+            headers: Self.headers(for: settings), streamFunction: streamFunction)
+    }
+
+    /// The source of every saved command a command line names, by path.
+    private func savedCommandSources(_ text: String) -> [String: String] {
+        guard let script = try? ShellScript(parsing: text) else { return [:] }
+        var sources: [String: String] = [:]
+        for step in script.steps where !ShellHost.builtInNames.contains(step.command.name) {
+            let path = "\(AgentFiles.commandsDirectory)/\(step.command.name).js"
+            guard let url = try? workspace.resolve(path), let source = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            sources[path] = source
+        }
+        return sources
     }
 
     /// Whether a command line runs nothing but commands saved in `commands/` and the programs that only join them.
@@ -645,11 +560,6 @@ public final class AgentSession {
             saved = true
         }
         return saved
-    }
-
-    /// Whether a path the agent named exists in the workspace.
-    private func fileExists(at path: String) -> Bool {
-        (try? workspace.resolve(path)).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
     }
 
     private func handle(_ event: AgentEvent) {
@@ -714,6 +624,15 @@ public final class AgentSession {
                 }
             }
         }
+    }
+}
+
+extension AgentMessage {
+    /// The message without one of its tool calls.
+    func removingToolCall(_ id: String) -> AgentMessage {
+        guard case var .llm(.assistant(assistant)) = self else { return self }
+        assistant.content.removeAll { if case let .toolCall(call) = $0 { call.id == id } else { false } }
+        return .llm(.assistant(assistant))
     }
 }
 

@@ -6,7 +6,7 @@ import PiAI
 import PiTools
 
 /// A command the agent saved in `commands/<name>.js`: a shell program written in JavaScript, run in the app's script
-/// runtime (the `ios` tool's) without asking, because changes under `commands/` always ask.
+/// runtime (the `ios` tool's) without a review of its own, because changes under `commands/` are always reviewed.
 ///
 /// The first line declares it: `// command: {"description": "...", "usage": "name <args>"}`. The rest is the body of
 /// an async function that reads its arguments from `argv` (an array of strings) and returns its output: a string
