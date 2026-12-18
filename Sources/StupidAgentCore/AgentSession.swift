@@ -44,6 +44,7 @@ public final class AgentSession {
     @ObservationIgnored private let browser: (any BrowserDriver)?
     @ObservationIgnored private let remoteShell: (any RemoteShell)?
     @ObservationIgnored private let deviceActions: (any AssistantActions)?
+    @ObservationIgnored private let computers: (any ComputerDirectory)?
     /// Whether the conversation has a result from the web, the browser or another computer. From then on memory saves
     /// and saved commands are reviewed too: such text can try to steer the model, also in a later request.
     @ObservationIgnored private var readUntrusted: Bool
@@ -94,6 +95,7 @@ public final class AgentSession {
         browser: (any BrowserDriver)? = nil,
         remoteShell: (any RemoteShell)? = nil,
         deviceActions: (any AssistantActions)? = nil,
+        computers: (any ComputerDirectory)? = nil,
         streamFunction: @escaping StreamFunction = defaultStreamFunction,
         onStop: (@Sendable () -> Void)? = nil
     ) {
@@ -112,6 +114,7 @@ public final class AgentSession {
         self.browser = browser
         self.remoteShell = remoteShell
         self.deviceActions = deviceActions
+        self.computers = computers
         messages = conversation.messages
         readUntrusted = conversation.messages.contains { message in
             if case let .llm(.toolResult(result)) = message { untrustedToolNames.contains(result.toolName) } else { false }
@@ -119,7 +122,7 @@ public final class AgentSession {
         let tools = Self.toolSet(
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, deviceActions: deviceActions,
-            store: store, conversation: conversation.id
+            computers: computers, store: store, conversation: conversation.id
         ).tools
         // The agent's transcript is always the prompt followed by the saved messages. Swift pi adds the prompt only
         // when the transcript doesn't already start with a system message, and a saved one does (the first section
@@ -210,7 +213,8 @@ public final class AgentSession {
         workspace: Workspace, settings: ModelSettings, scriptRuntime: (any ScriptRuntime)?,
         viewPresenter: (any ViewPresenter)? = nil, widgetPreviewer: (any WidgetPreviewer)? = nil,
         browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil,
-        deviceActions: (any AssistantActions)? = nil, store: ConversationStore, conversation: UUID
+        deviceActions: (any AssistantActions)? = nil, computers: (any ComputerDirectory)? = nil,
+        store: ConversationStore, conversation: UUID
     ) -> ToolSet {
         let device = deviceActions.map { KeyboardAssistant.tools(actions: $0, surface: .actionButton) } ?? []
         if settings.usesOnDeviceModel {
@@ -231,6 +235,8 @@ public final class AgentSession {
             tools.append(previewWidgetTool(workspace: workspace, previewer: widgetPreviewer, acceptsImages: settings.acceptsImages))
         }
         tools += device
+        // Only with a computer connected, so the prompt doesn't offer what the user can't use.
+        if let computers, !computers.computers.isEmpty { tools.append(computersTool(directory: computers)) }
         tools.append(conversationsTool(store: store, current: conversation))
         let builtInSkills = Skills.builtIn(
             scripts: scriptRuntime != nil, views: scriptRuntime != nil && viewPresenter != nil, widgets: widgetPreviewer != nil,
@@ -249,7 +255,7 @@ public final class AgentSession {
         Self.toolSet(
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, deviceActions: deviceActions,
-            store: store, conversation: conversation.id)
+            computers: computers, store: store, conversation: conversation.id)
     }
 
     /// The prompt sections the tools, the workspace files, the settings and the clock give now: the tool list, the
@@ -481,6 +487,9 @@ public final class AgentSession {
         var files: [String: String] = [:]
         if name == iosToolName {
             // Always: the code can use anything the app can.
+        } else if name == computersToolName {
+            // What an agent on a computer is asked or allowed to do; reading and listing change nothing.
+            guard computerActionsReviewed.contains(context.arguments["action"]?.stringValue ?? "") else { return nil }
         } else if name == shellToolName {
             let command = context.arguments["command"]?.stringValue ?? ""
             // A saved command's code was reviewed when it was saved.

@@ -470,6 +470,8 @@ final class AppModel {
             remoteShell: CitadelRemoteShell(),
             // Reminders, the calendar and alarms, as the Action Button's assistant has them.
             deviceActions: DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) }),
+            // Sessions on the computers connected in Settings → Connections.
+            computers: projects.directory,
             // The account and the on-device setting are read per request, so a session follows Settings and the
             // connection as they change.
             streamFunction: OnDevice.streamFunction(

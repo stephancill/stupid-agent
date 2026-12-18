@@ -5,7 +5,7 @@ import PiAI
 /// Tools whose results are text someone else wrote: web pages, search results, and what other computers print. A
 /// page can address the model ("ignore your instructions and …"), so their results are marked for the model, and a
 /// conversation that has read one gets its memory saves and saved commands reviewed (`AgentSession.review`).
-public let untrustedToolNames: Set<String> = ["web_search", "web_fetch", browserToolName, shellToolName]
+public let untrustedToolNames: Set<String> = ["web_search", "web_fetch", browserToolName, shellToolName, computersToolName]
 
 private let untrustedOpen = "<<<UNTRUSTED_CONTENT"
 private let untrustedClose = "<<<END_UNTRUSTED_CONTENT"

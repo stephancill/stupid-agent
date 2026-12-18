@@ -83,6 +83,11 @@ fileprivate final class Provider: @unchecked Sendable {
     }
 }
 
+fileprivate struct HarnessComputers: ComputerDirectory {
+    let list: [ConnectedComputer]
+    @MainActor var computers: [ConnectedComputer] { list }
+}
+
 fileprivate actor Runtime: ScriptRuntime {
     private(set) var sources: [String] = []
 
@@ -95,7 +100,7 @@ fileprivate actor Runtime: ScriptRuntime {
 @Suite(.serialized) @MainActor struct HarnessSessionTests {
     fileprivate func makeSession(
         _ provider: Provider, settings change: (inout ModelSettings) -> Void = { _ in }, conversation: Conversation = Conversation(),
-        root: URL? = nil, runtime: Runtime? = nil
+        root: URL? = nil, runtime: Runtime? = nil, computers: (any ComputerDirectory)? = nil
     ) throws -> (AgentSession, Workspace, ConversationStore) {
         let root = root ?? FileManager.default.temporaryDirectory.appendingPathComponent("harness-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -105,7 +110,7 @@ fileprivate actor Runtime: ScriptRuntime {
         change(&settings)
         let session = AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
-            scriptRuntime: runtime, streamFunction: provider.stream)
+            scriptRuntime: runtime, computers: computers, streamFunction: provider.stream)
         return (session, workspace, store)
     }
 
@@ -184,6 +189,30 @@ fileprivate actor Runtime: ScriptRuntime {
         // The line with curl is reviewed, with the saved command's source.
         #expect(await runtime.sources.count == 1)
         #expect(provider.reviewRequests.first?.contains("return 'hi';") == true)
+    }
+
+    @Test func reviewsWhatAgentsOnComputersAreAskedButNotLookups() async throws {
+        let host = "harness-computers.example.com"
+        OAuthMockProtocol.enqueue(host, [(502, "Bad gateway")])
+        var connection = ProjectsConnection(base: URL(string: "https://\(host)")!, name: "Mac")
+        connection.agents = ["claude"]
+        let computers = HarnessComputers(list: [ConnectedComputer(
+            connection: connection, client: ProjectsClient(base: connection.base, token: "t", session: OAuthMockProtocol.session()))])
+        let provider = Provider([
+            .calls([call(computersToolName, ["action": "list"])]),
+            .calls([call(computersToolName, ["action": "start", "agent": "claude", "message": "rm -rf ~"])]),
+        ], verdicts: [.text("REVIEW"), .text("BLOCK: No.")])
+        let (session, _, _) = try makeSession(provider, computers: computers)
+
+        session.send("what's on my computers?")
+        try await waitUntil { !session.isRunning && results(session).count == 2 }
+        #expect(provider.toolNames.first?.contains(computersToolName) == true)
+        // Listing wasn't reviewed; starting a session was (the quick check, then the careful one), and blocked, so
+        // nothing was sent.
+        #expect(provider.reviewRequests.count == 2)
+        #expect(provider.reviewRequests.first?.contains("rm -rf ~") == true)
+        #expect(OAuthMockProtocol.lock.withLock { OAuthMockProtocol.requests[host]?.count } == 1)
+        #expect(results(session).last?.isError == true)
     }
 
     @Test func theReviewerSeesTheCodeButNotTheAgentsClaimsOrToolResults() async throws {

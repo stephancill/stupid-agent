@@ -330,6 +330,19 @@ final class ProjectsStore {
         return ProjectsClient(base: computer.connection.base, token: token)
     }
 
+    /// The connections as the agent's `computers` tool sees them.
+    var directory: any ComputerDirectory { Directory(store: self) }
+
+    private struct Directory: ComputerDirectory {
+        let store: ProjectsStore
+
+        @MainActor var computers: [ConnectedComputer] {
+            store.computers.map { computer in
+                ConnectedComputer(connection: computer.connection, client: computer.isSignedIn ? try? store.client(for: computer) : nil)
+            }
+        }
+    }
+
     /// Whether another computer can wake this one: an online one, which must be on its network.
     func canWake(_ computer: ProjectsComputer) -> Bool {
         computer.status == .offline && computer.connection.wakeMAC != nil && computers.contains { $0.status == .live }

@@ -86,6 +86,7 @@ Sources/
     Skills.swift          # Skill, the built-in skills (views, commands), saved skills (skills/<name>/SKILL.md), the skill tool
     UntrustedContent.swift # Which tools return other people's text, and the markers the model sees around it
     ConversationTools.swift # The conversations tool: list, search and read earlier conversations
+    ComputerTools.swift   # The computers tool: start, read, message and stop sessions on connected computers; ComputerDirectory
     AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, skills/, commands/) and WritePolicy
     ScriptTools.swift     # ScriptRuntime and the ios tool
     ViewTools.swift       # ViewPresenter, SavedView (views/*.js), the show_view and use_view tools
