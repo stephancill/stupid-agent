@@ -48,16 +48,6 @@ struct NewSessionView: View {
                         placeRow(.computer(computer.id), title: computer.connection.displayName, detail: computer.statusText, connection: computer.connection)
                     }
                 }
-                let recents = recents
-                if !recents.isEmpty {
-                    Section("Recents") {
-                        ForEach(recents) { recent in
-                            if let computer = store.computers.first(where: { $0.id == recent.computerId }) {
-                                recentRow(recent, on: computer)
-                            }
-                        }
-                    }
-                }
                 if let computer {
                     Section {
                         let agents = computer.connection.availableAgents
@@ -73,6 +63,16 @@ struct NewSessionView: View {
                                 ProjectPicker(computer: computer, selection: $project)
                             } label: {
                                 LabeledContent("Project", value: project.name ?? "None")
+                            }
+                        }
+                    }
+                }
+                let recents = recents
+                if !recents.isEmpty {
+                    Section("Recents") {
+                        ForEach(recents) { recent in
+                            if let computer = store.computers.first(where: { $0.id == recent.computerId }) {
+                                recentRow(recent, on: computer)
                             }
                         }
                     }
