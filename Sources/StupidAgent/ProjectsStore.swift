@@ -28,7 +28,7 @@ enum ProjectsTokens {
         if status == errSecItemNotFound { return [:] }
         guard status == errSecSuccess, let data = result as? Data else {
             log.error("Reading the tokens failed: \(status)")
-            throw ProjectsError("Couldn\u{2019}t read your computers\u{2019} sign-ins.")
+            throw ProjectsError("Couldn\u{2019}t read your connections\u{2019} sign-ins.")
         }
         return try JSONDecoder().decode([String: String].self, from: data)
         #endif
@@ -293,7 +293,7 @@ final class ProjectsStore {
 
     /// Deletes a session on its computer, for good, and takes it out of the list.
     func delete(_ session: ProjectsPastSession, on computerId: String) async throws {
-        guard let computer = computers.first(where: { $0.id == computerId }) else { throw ProjectsError("That computer isn't connected anymore.") }
+        guard let computer = computers.first(where: { $0.id == computerId }) else { throw ProjectsError("That connection was removed.") }
         try await client(for: computer).deleteChat(session.agent, id: session.id)
         computer.sessions.removeAll { $0.id == session.id }
     }
@@ -348,7 +348,7 @@ final class ProjectsStore {
                 failure = error
             }
         }
-        if !sent { throw failure ?? ProjectsError("No other computer is online to wake it.") }
+        if !sent { throw failure ?? ProjectsError("No other connection is online to wake it.") }
     }
 }
 #endif

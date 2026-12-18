@@ -58,7 +58,7 @@ public enum ProjectsAddress {
         case shortName(String)
     }
 
-    private static let example = "Enter the computer's address, like my-pc.example.com."
+    private static let example = "Enter the address stupid projects runs at, like my-pc.example.com."
 
     public static func parse(_ input: String) throws -> Parsed {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -412,7 +412,7 @@ public struct ProjectsClient: Sendable {
         guard (200 ..< 300).contains(status) else {
             let message = String(decoding: try await body(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             if status == 428 { throw NeedsConsent(message: message) }
-            throw ProjectsError(message.isEmpty ? "The computer couldn't do that. Try again." : message)
+            throw ProjectsError(message.isEmpty ? "stupid projects couldn't do that. Try again." : message)
         }
     }
 }

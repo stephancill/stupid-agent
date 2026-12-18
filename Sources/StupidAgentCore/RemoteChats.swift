@@ -178,7 +178,7 @@ public extension ProjectsClient {
             let _: Done = try await post("/api/chats/\(agent.rawValue)/delete", ["id": id])
         } catch let error as ProjectsError where error.message == "Not found" {
             // What stupid projects from before deleting answers.
-            throw ProjectsError("Update stupid projects on the computer to delete its chats from here.")
+            throw ProjectsError("Update stupid projects to delete its chats from here.")
         }
     }
 

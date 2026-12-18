@@ -15,7 +15,6 @@ struct ConversationsView: View {
     @State private var path: [ChatRoute] = []
     @State private var showSettings = false
     @State private var choosingModel = false
-    @State private var showComputers = false
     @State private var startingSession = false
     @State private var pendingDelete: ChatListItem?
     @State private var deleteError: String?
@@ -174,9 +173,6 @@ struct ConversationsView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Settings", systemImage: "gear") { showSettings = true }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Computers", systemImage: "desktopcomputer") { showComputers = true }
-                }
                 // As in Messages on iOS 26: the search field and the compose button share the bottom bar.
                 if #available(iOS 26.0, *) {
                     DefaultToolbarItem(kind: .search, placement: .bottomBar)
@@ -186,11 +182,11 @@ struct ConversationsView: View {
                     ToolbarItem(placement: .topBarTrailing) { newChatButton }
                 }
             }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
-            }
-            .sheet(isPresented: $showComputers, onDismiss: { Task { await model.projects.refreshSessions() } }) {
-                ComputersView(store: model.projects) { path = [.remote($0)] }
+            .sheet(isPresented: $showSettings, onDismiss: { Task { await model.projects.refreshSessions() } }) {
+                SettingsView { route in
+                    showSettings = false
+                    path = [.remote(route)]
+                }
             }
             .sheet(isPresented: $startingSession, onDismiss: { Task { await model.projects.refreshSessions() } }) {
                 NewSessionView(store: model.projects, canChatHere: model.isConfigured, startHere: startChat) { path = [.remote($0)] }

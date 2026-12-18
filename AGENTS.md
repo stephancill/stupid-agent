@@ -25,7 +25,7 @@ Sources/
     AgentChatAdapter.swift # ChatAdapter: session entries → chat kit messages, sends through the session
     SettingsView.swift    # Accounts, on-device model, workspace, tools and the other settings
     ChatAvatar.swift      # A chat's avatar: gray for this device, a connection's color with a computer badge
-    ComputersView.swift   # Computers: connected stupid projects instances, their sessions and projects
+    ComputersView.swift   # Settings → Connections: connected stupid projects instances, their sessions and projects
     NewSessionView.swift  # New Chat with computers connected: where to run it, the agent and the project
     ProjectSessionsView.swift # A project's sessions on a computer, paged; opening one opens its chat
     RemoteChatView.swift  # A chat with an agent on a computer (Claude Code, OpenCode, Hermes): the screen, the agents it started and its chatkit adapter

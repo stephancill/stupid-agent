@@ -8,6 +8,8 @@ import SwiftUI
 
 
 struct SettingsView: View {
+    /// Opens a chat on a computer, from Computers.
+    let openChat: (RemoteChatRoute) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var fastModel = ""
@@ -23,6 +25,11 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 accountsSection
+
+                Section {
+                    NavigationLink("Connections") { ComputersView(store: model.projects, openChat: openChat) }
+                }
+
                 onDeviceSection
 
                 Section {

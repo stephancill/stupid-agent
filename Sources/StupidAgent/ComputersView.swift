@@ -3,11 +3,10 @@
 import StupidAgentCore
 import SwiftUI
 
-/// The computers running stupid projects that this app is connected to.
+/// Settings → Connections: the stupid projects instances this app is connected to.
 struct ComputersView: View {
     let store: ProjectsStore
     let openChat: (RemoteChatRoute) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var adding = false
     @State private var address = ""
     @State private var connecting = false
@@ -15,85 +14,74 @@ struct ComputersView: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let problem = store.tokensError {
-                    Section {
-                        Text(problem).foregroundStyle(.red)
-                    }
-                }
+        List {
+            if let problem = store.tokensError {
                 Section {
-                    ForEach(store.computers) { computer in
-                        NavigationLink(value: computer.id) {
-                            HStack(spacing: 12) {
-                                ChatAvatar(connection: computer.connection)
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(computer.connection.displayName)
-                                    Text(computer.statusText)
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
+                    Text(problem).foregroundStyle(.red)
+                }
+            }
+            Section {
+                ForEach(store.computers) { computer in
+                    NavigationLink(value: computer.id) {
+                        HStack(spacing: 12) {
+                            ChatAvatar(connection: computer.connection)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(computer.connection.displayName)
+                                Text(computer.statusText)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
                             }
                         }
-                        .swipeActions {
-                            Button("Remove", role: .destructive) { removing = computer }
-                        }
                     }
-                    Button(connecting ? "Connecting…" : "Add Connection") {
-                        address = ""
-                        adding = true
-                    }
-                    .disabled(connecting)
-                } footer: {
-                    if store.computers.isEmpty {
-                        Text("Connect a computer running stupid projects to start and stop its coding sessions from here.")
+                    .swipeActions {
+                        Button("Remove", role: .destructive) { removing = computer }
                     }
                 }
-            }
-            .navigationTitle("Computers")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: String.self) { id in
-                if let computer = store.computers.first(where: { $0.id == id }) {
-                    ComputerView(store: store, computer: computer) { route in
-                        dismiss()
-                        openChat(route)
-                    }
+                Button(connecting ? "Connecting…" : "Add Connection") {
+                    address = ""
+                    adding = true
+                }
+                .disabled(connecting)
+            } footer: {
+                if store.computers.isEmpty {
+                    Text("Connect to stupid projects to start and stop its coding sessions from here.")
                 }
             }
-            .navigationDestination(for: ProjectRoute.self) { route in
-                if let computer = store.computers.first(where: { $0.id == route.computerId }) {
-                    ProjectSessionsView(store: store, computer: computer, route: route) { route in
-                        dismiss()
-                        openChat(route)
-                    }
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-            .alert("Add Connection", isPresented: $adding) {
-                TextField("my-pc.example.com", text: $address)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("Cancel", role: .cancel) {}
-                Button("Connect") { connect() }
-            } message: {
-                Text("Enter the computer's address.")
-            }
-            .alert(
-                "Remove \(removing?.connection.displayName ?? "")?",
-                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
-            ) {
-                Button("Cancel", role: .cancel) {}
-                Button("Remove Computer", role: .destructive) {
-                    if let removing { perform { try await store.remove(removing) } }
-                }
-            } message: {
-                Text("Sessions on the computer keep running.")
-            }
-            .projectsErrorAlert($error)
         }
+        .navigationTitle("Connections")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(for: String.self) { id in
+            if let computer = store.computers.first(where: { $0.id == id }) {
+                ComputerView(store: store, computer: computer, openChat: openChat)
+            }
+        }
+        .navigationDestination(for: ProjectRoute.self) { route in
+            if let computer = store.computers.first(where: { $0.id == route.computerId }) {
+                ProjectSessionsView(store: store, computer: computer, route: route, openChat: openChat)
+            }
+        }
+        .alert("Add Connection", isPresented: $adding) {
+            TextField("my-pc.example.com", text: $address)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Cancel", role: .cancel) {}
+            Button("Connect") { connect() }
+        } message: {
+            Text("Enter the address stupid projects runs at.")
+        }
+        .alert(
+            "Remove \(removing?.connection.displayName ?? "")?",
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
+        ) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove Connection", role: .destructive) {
+                if let removing { perform { try await store.remove(removing) } }
+            }
+        } message: {
+            Text("Its sessions keep running.")
+        }
+        .projectsErrorAlert($error)
         .followsComputers(store)
     }
 
