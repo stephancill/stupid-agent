@@ -96,8 +96,9 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 
 - **What:** the agent builds interactive screens the user keeps: a tracker, a timer, a form, a dashboard. A view is
   `views/<name>.js`, a NativeScript script that returns a UIKit view controller. `show_view {name}` runs it and
-  presents the controller; the chat shows the call as a card ("View · Tap to open") that opens it again, and
-  Settings → Views lists every saved view (tap to open, swipe to delete it and its data).
+  opens the controller for the agent to try, out of the user's sight (see below); the chat shows the call as a card
+  ("View · Tap to open") that opens it for the user, and Settings → Views lists every saved view (tap to open, swipe
+  to delete it and its data).
 - **Why UIKit through NativeScript:** chosen over HTML in a web view (web-like, and native access would need a bridge
   and its own approval) and a JSON spec rendered in SwiftUI (safe and native, but only the components the app
   defines). Views get the whole SDK, as the `ios` tool does. Raw UIKit through NativeScript names is error-prone for
@@ -113,8 +114,9 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   since the run that built it has returned. The `views` skill documents the API with a complete example; the tool's description is four lines that point to it.
 - **Running and presenting:** `NativeScriptEngine.makeView` wraps the script with `ui` in scope; what it returns goes to
   `host.__presentView`, which wraps a bare `UIView` in a screen, rejects anything else, posts the controller as a
-  notification's object and finishes the run. `ViewHost` presents it in a `UINavigationController` (title, Close) from
-  the topmost controller, with UIKit rather than a SwiftUI sheet so it also opens over Settings. Dismissal (Close or
+  notification's object and finishes the run. `ViewHost` puts it in a `UINavigationController` (title, Close). A view
+  the user opens is presented from the topmost controller, with UIKit rather than a SwiftUI sheet so it also opens
+  over Settings. Dismissal (Close or
   swipe) posts `StupidAgentViewClosed`, which stops the view's timers, runs its close handlers and drops what it kept.
   A failed build comes back to the agent as the tool's error with the log, so it can fix the file.
 - **Links:** cards link to `stupidagent://view/<name>`; the app sets `ChatKit.openAppLink` to open those, and
@@ -150,8 +152,17 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
     showing a view clears them first.
   - The tool's description and the system prompt tell the agent to try a view after showing it and fix what fails
     before saying it's done, and that its taps change the view's saved data as the user's would.
+  - **Headless:** the agent's view opens in a window of its own behind the app's (`TrialWindow`, window level one
+    below normal, the size of the screen), not over what the user is doing; the user opens it from the chat card
+    when they want it. The window can't become key, so a field the agent types in (or one a view focuses itself)
+    doesn't raise the keyboard, and alerts a view shows present inside it, out of sight. Screenshots draw that window.
+    The agent's view closes (stopping its timers) when it shows another, on `close`, or when no agent run is going
+    any more (`BackgroundRuns.onAllEnded`); `use_view` after that says to open it again. A view the user opens is a
+    separate instance with the same saved data. Before this the agent's view opened in the user's sheet, with a
+    strip of construction tape under the navigation bar while it was being tried.
   - **Simulator test hook:** in simulator builds only, `stupidagent://view-test?tool=show_view|use_view&args=<JSON>`
-    runs the tool as the agent would and writes its result to `view-test.txt` in the workspace.
+    runs the tool as the agent would and writes its result to `view-test.txt` in the workspace, and a screenshot's
+    image to `view-test.jpg`.
   - **Verified in a simulator (iOS 27, x86Sim on Linux)** with a shopping-list view: the first snapshot from
     `show_view`; an empty Add showing its alert and OK dismissing it; typing (with and without submit); the stepper,
     switch and picker (by title) with their handlers' logs; adding items and tapping a row (checkmark); a throwing

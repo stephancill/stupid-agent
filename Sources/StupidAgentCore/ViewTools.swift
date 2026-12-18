@@ -3,18 +3,18 @@ import PiAgent
 import PiAI
 import PiTools
 
-/// Builds and shows a saved view: runs `views/<name>.js` in the script runtime, which returns a UIKit view controller,
-/// and presents it over the app. The app implements it (`ViewHost`); tests use a fake.
+/// Builds a saved view for the agent to try: runs `views/<name>.js` in the script runtime, which returns a UIKit view
+/// controller, and opens it out of the user's sight. The app implements it (`ViewHost`); tests use a fake.
 public protocol ViewPresenter: Sendable {
-    /// Runs `source` (the file's contents) and shows the result. Returns once the view is on screen, or throws when
-    /// the script failed; the run's log and error say why, for the agent to fix.
+    /// Runs `source` (the file's contents) and opens the result for the agent. Returns once the view is laid out, or
+    /// throws when the script failed; the run's log and error say why, for the agent to fix.
     @MainActor func show(name: String, source: String) async throws -> ScriptRun
 
-    /// Reads or operates the view on screen, for the agent to check what it built. Throws when no view is open.
+    /// Reads or operates the view the agent opened, to check what it built. Throws when no view is open.
     @MainActor func perform(_ action: ViewAction) async throws -> ViewResult
 }
 
-/// One thing the agent does in the view on screen, the way the user would.
+/// One thing the agent does in the view it opened, the way the user would.
 public enum ViewAction: Sendable, Equatable {
     public enum ScrollDirection: String, Sendable { case up, down }
 
@@ -132,7 +132,7 @@ public struct SavedView: Identifiable, Sendable, Equatable {
     }
 }
 
-/// `show_view`: shows `views/<name>.js` to the user. The script was reviewed when it was saved, like every change
+/// `show_view`: opens `views/<name>.js` for the agent to try; the user opens it from the chat. The script was reviewed when it was saved, like every change
 /// under `views/`, so showing it isn't. A view that opens comes back as a snapshot, so the agent sees what it
 /// built without another call.
 public func showViewTool(workspace: Workspace, presenter: any ViewPresenter) -> AgentTool {
@@ -150,7 +150,7 @@ public func showViewTool(workspace: Workspace, presenter: any ViewPresenter) -> 
         var sections: [String] = []
         if !run.logs.isEmpty { sections.append("Log:\n" + run.logs.joined(separator: "\n")) }
         if run.ok {
-            sections.append("Showing \(SavedView.path(for: name)). The user sees it now and can open it again from the chat or Settings → Views. Check it with \(useViewToolName).")
+            sections.append("Opened \(SavedView.path(for: name)) for you to try; the user doesn't see it. They open it from the chat or Settings → Views. Check it with \(useViewToolName).")
             // The view is up; what it looks like is part of the answer. A snapshot that fails doesn't fail the show.
             if let result = try? await presenter.perform(.snapshot) {
                 if !result.logs.isEmpty { sections.append("Log:\n" + result.logs.joined(separator: "\n")) }
@@ -164,18 +164,19 @@ public func showViewTool(workspace: Workspace, presenter: any ViewPresenter) -> 
     }
 }
 
-/// The name of the tool that uses the view on screen.
+/// The name of the tool that uses the view show_view opened.
 public let useViewToolName = "use_view"
 
-/// `use_view`: reads and operates the view on screen the way the user would, so the agent can check a view works:
+/// `use_view`: reads and operates the view show_view opened the way the user would, so the agent can check a view works:
 /// tap its buttons, fill its fields, set its controls, answer its alerts, and see the result.
 public func useViewTool(presenter: any ViewPresenter, acceptsImages: Bool) -> AgentTool {
     AgentTool(
         name: useViewToolName,
         label: "Use View",
         description: """
-        Use the view on screen (the one show_view opened) as the user would, to check that it works: after you build \
-        or change a view, show it, then try what you built and fix what's wrong. The user sees every action.
+        Use the view show_view opened as the user would, to check that it works: after you build or change a view, \
+        show it, then try what you built and fix what's wrong. This runs out of the user's sight; they open the view \
+        from the chat.
 
         Every action returns a snapshot of the screen: text in order, with each control as [ref] role "name" and its \
         state, such as [3] button "Add" or [5] switch on or [7] textbox "Name" value="Milk". Alerts the view shows \
@@ -278,10 +279,11 @@ func viewToolResult(_ result: ViewResult) -> AgentToolResult {
 
 /// The tool's description. How to write a view is the `views` skill, loaded when one is built.
 let showViewDescription = """
-    Show a native view to the user: an interactive screen saved in views/<name>.js that the user keeps and can open \
-    again. Load the views skill before you write or change a view. After you change the file, call this again to \
-    show the new version. If the script fails, the error comes back: fix the file and show it again. Once it shows, \
-    try it with use_view and fix what doesn't work before you tell the user it's done.
+    Open a native view to try it: an interactive screen saved in views/<name>.js that the user keeps. It opens out \
+    of the user's sight; they open it from its card in the chat or Settings → Views. Load the views skill before you \
+    write or change a view. After you change the file, call this again to open the new version. If the script \
+    fails, the error comes back: fix the file and show it again. Once it opens, try it with use_view and fix what \
+    doesn't work before you tell the user it's done.
     """
 
 /// The `views` skill: how to write a view, the `ui` helpers and an example.

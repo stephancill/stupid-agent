@@ -8,16 +8,28 @@ import SwiftUI
 import UIKit
 
 /// Shows saved views (`views/<name>.js`): runs the script in the NativeScript runtime and presents the controller it
-/// returns in a sheet over whatever is on screen, the chat or Settings. Presented with UIKit rather than a SwiftUI
-/// sheet, because a SwiftUI sheet can't appear over another one. When the sheet goes away the script is told, so its
-/// timers stop.
+/// returns. The user's views open in a sheet over whatever is on screen, the chat or Settings, presented with UIKit
+/// rather than a SwiftUI sheet, because a SwiftUI sheet can't appear over another one. The agent's open out of the
+/// user's sight, in a window behind the app's, where `use_view` tries them. When a view goes away the script is told,
+/// so its timers stop.
 @MainActor
 final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerDelegate {
+    /// A shown view: its navigation controller, the script run that built it, its name and the Close button the host
+    /// added.
+    private struct OpenView {
+        let navigation: UINavigationController
+        let id: String
+        let name: String
+        let close: UIBarButtonItem
+    }
+
     private let runtime: NativeScriptRuntime
     private let workspace: Workspace
-    /// The view on screen, the script run that built it, its name and the Close button the host added.
-    private var presented: (navigation: UINavigationController, id: String, name: String, close: UIBarButtonItem)?
-    /// Reads and operates the view on screen for the agent's `use_view`.
+    /// The view the user opened, in a sheet.
+    private var presented: OpenView?
+    /// The view the agent opened, and the hidden window it's in.
+    private var trial: (view: OpenView, window: UIWindow)?
+    /// Reads and operates the agent's view for `use_view`.
     private let inspector = ViewInspector()
     /// How long an action's effects take to show: handlers that await, and alerts animating in.
     private static let settle: Duration = .milliseconds(400)
@@ -39,23 +51,45 @@ final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerD
         self.workspace = workspace
     }
 
-    /// For the agent's `show_view`: the result says whether it worked, with the script's log.
+    /// For the agent's `show_view`: opens the view behind the app, at the size of the screen. The result says whether
+    /// it worked, with the script's log.
     func show(name: String, source: String) async throws -> ScriptRun {
         _ = runtime.takeLogs()
         let view = try await runtime.makeView(source: source, name: name, timeout: .seconds(30))
         guard let controller = view.controller else { return view.run }
-        present(controller, id: view.id, name: name)
+        closeTrial()
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            runtime.closeView(id: view.id)
+            throw AssistantError("The app has no window to open the view in.")
+        }
+        let (navigation, close) = Self.navigation(for: controller) { [weak self] in self?.closeTrial() }
+        let window = TrialWindow(windowScene: scene)
+        window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue - 1)
+        window.rootViewController = navigation
+        window.isHidden = false
+        window.layoutIfNeeded()
+        trial = (OpenView(navigation: navigation, id: view.id, name: name, close: close), window)
         return view.run
     }
 
-    /// For the agent's `use_view`: acts on the view on screen, lets it settle, and reads it again.
+    /// No agent run is going any more: the agent's view closes, so its timers stop.
+    func agentFinished() {
+        closeTrial()
+    }
+
+    private func closeTrial() {
+        guard let current = trial else { return }
+        trial = nil
+        inspector.reset()
+        current.window.isHidden = true
+        current.window.rootViewController = nil
+        runtime.closeView(id: current.view.id)
+    }
+
+    /// For the agent's `use_view`: acts on the agent's view, lets it settle, and reads it again.
     func perform(_ action: ViewAction) async throws -> ViewResult {
-        guard let current = presented, current.navigation.viewIfLoaded?.window != nil || current.navigation.isBeingPresented else {
-            throw AssistantError("No view is open: the user closed it, or none was shown. Show one with \(showViewToolName).")
-        }
-        // Wait out the sheet's animation, so the snapshot and screenshot see the view in place.
-        for _ in 0..<20 where current.navigation.isBeingPresented || current.navigation.viewIfLoaded?.window == nil {
-            try await Task.sleep(for: .milliseconds(50))
+        guard let current = trial?.view else {
+            throw AssistantError("No view is open: none was opened, or it closed when your last turn ended. Open one with \(showViewToolName).")
         }
         let root = current.navigation.view!
         var note: String?
@@ -76,12 +110,12 @@ final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerD
             try await Task.sleep(for: .seconds(seconds))
             note = "Waited \(seconds.formatted()) s."
         case .close:
-            dismissCurrent()
+            closeTrial()
             return ViewResult(name: current.name, note: "Closed the view.", logs: runtime.takeLogs())
         }
         if action != .snapshot && action != .screenshot { try await Task.sleep(for: Self.settle) }
         // A handler may have closed the view.
-        guard let after = presented, after.id == current.id else {
+        guard let after = trial?.view, after.id == current.id else {
             return ViewResult(name: current.name, note: "The view closed.", logs: runtime.takeLogs())
         }
         let snapshot = inspector.snapshot(of: after.navigation, skipping: after.close)
@@ -108,8 +142,11 @@ final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerD
                 let result = try await tool.execute("test", arguments) { _ in }
                 text = result.content.map { content -> String in
                     switch content {
-                    case let .text(block): block.text
-                    case let .image(image): "[image \(image.data.count) base64 characters]"
+                    case let .text(block): return block.text
+                    case let .image(image):
+                        // Beside the text, to look at.
+                        Data(base64Encoded: image.data).map { try? $0.write(to: workspace.root.appendingPathComponent("view-test.jpg")) }
+                        return "[image \(image.data.count) base64 characters, in view-test.jpg]"
                     }
                 }.joined(separator: "\n")
                 if result.isError { text = "Tool error: " + text }
@@ -126,8 +163,10 @@ final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerD
         Task {
             do {
                 let source = try SavedView.source(name: name, workspace: workspace)
-                let run = try await show(name: name, source: source)
-                if !run.ok { showError(Self.message(from: run)) }
+                _ = runtime.takeLogs()
+                let view = try await runtime.makeView(source: source, name: name, timeout: .seconds(30))
+                guard let controller = view.controller else { return showError(Self.message(from: view.run)) }
+                present(controller, id: view.id, name: name)
             } catch {
                 showError(error.localizedDescription)
             }
@@ -136,23 +175,28 @@ final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerD
 
     private func present(_ controller: UIViewController, id: String, name: String) {
         dismissCurrent()
+        let (navigation, close) = Self.navigation(for: controller) { [weak self] in self?.dismissCurrent() }
+        navigation.presentationController?.delegate = self
+        presented = OpenView(navigation: navigation, id: id, name: name, close: close)
+        Self.topController()?.present(navigation, animated: true)
+    }
+
+    /// The view in a navigation controller with a Close button, on the right unless the view put its own there.
+    private static func navigation(for controller: UIViewController, close: @escaping () -> Void) -> (UINavigationController, UIBarButtonItem) {
         let navigation = UINavigationController(rootViewController: controller)
         navigation.navigationBar.prefersLargeTitles = false
-        let done = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismissCurrent() })
+        let done = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { _ in close() })
         if controller.navigationItem.rightBarButtonItem == nil {
             controller.navigationItem.rightBarButtonItem = done
         } else {
             controller.navigationItem.leftBarButtonItem = done
         }
-        navigation.presentationController?.delegate = self
-        presented = (navigation, id, name, done)
-        Self.topController()?.present(navigation, animated: true)
+        return (navigation, done)
     }
 
     private func dismissCurrent() {
         guard let current = presented else { return }
         presented = nil
-        inspector.reset()
         current.navigation.dismiss(animated: true)
         runtime.closeView(id: current.id)
     }
@@ -161,7 +205,6 @@ final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerD
         MainActor.assumeIsolated {
             guard let current = presented else { return }
             presented = nil
-            inspector.reset()
             runtime.closeView(id: current.id)
         }
     }
@@ -190,6 +233,12 @@ final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerD
         }
         return top
     }
+}
+
+/// The window the agent's views open in, behind the app's. It never becomes key, so a field the agent types in (or a
+/// view that focuses one itself) doesn't bring up the keyboard over the app.
+private final class TrialWindow: UIWindow {
+    override var canBecomeKey: Bool { false }
 }
 
 /// The saved views, for Settings: tap to open one, swipe to delete it with its data.

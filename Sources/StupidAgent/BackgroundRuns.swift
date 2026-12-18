@@ -35,6 +35,8 @@ final class BackgroundRuns {
     /// The continued processing task while iOS runs it (`BGContinuedProcessingTask`, iOS 26).
     private var continued: BGTask?
     private var lastProgress = Date.distantPast
+    /// Told when no run is going any more.
+    var onAllEnded: (@MainActor () -> Void)?
 
     /// Follows a session's runs.
     func observe(_ session: AgentSession, id: UUID) {
@@ -96,6 +98,7 @@ final class BackgroundRuns {
         guard runs.isEmpty else { return }
         endBackgroundTask()
         finishContinued(success: !failed)
+        onAllEnded?()
     }
 
     private func endBackgroundTask() {

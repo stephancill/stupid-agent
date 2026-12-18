@@ -175,6 +175,8 @@ final class AppModel {
             MainActor.assumeIsolated { viewHost.open(name: name) }
             return true
         }
+        // The view the agent opened to try closes when it's done, so its timers stop.
+        backgroundRuns.onAllEnded = { viewHost.agentFinished() }
         reloadCredentials()
         seedWorkspace(documents)
         seedAgentFiles(documents)

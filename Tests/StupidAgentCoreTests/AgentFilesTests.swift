@@ -77,7 +77,7 @@ import Testing
         let tool = showViewTool(workspace: workspace, presenter: presenter)
         let result = try await tool.execute("t", ["name": "water"]) { _ in }
         #expect(!result.isError)
-        #expect(contentText(result.content).contains("Showing views/water.js"))
+        #expect(contentText(result.content).contains("Opened views/water.js"))
         #expect(contentText(result.content).contains("built"))
         let shown = await presenter.shown
         #expect(shown.map(\.name) == ["water"])
