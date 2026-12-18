@@ -240,6 +240,28 @@ import Testing
         let failed = AgentMessage.llm(.assistant(AssistantMessage(api: "x", provider: "x", model: "x", stopReason: .error)))
         #expect(retryTranscript([.user("a"), failed, failed]).map(\.role) == ["user"])
     }
+
+    @Test func closesARunTheAppClosedDuring() {
+        let call = AssistantMessage(content: [.toolCall(ToolCall(id: "a", name: "read", arguments: [:])), .toolCall(ToolCall(id: "b", name: "ls", arguments: [:]))], api: "x", provider: "x", model: "x", stopReason: .toolUse)
+        let result = AgentMessage.llm(.toolResult(ToolResultMessage(toolCallId: "a", toolName: "read", content: [], isError: false)))
+        let closed = closingInterruptedRun([.user("a"), .llm(.assistant(call)), result])
+        #expect(closed.map(\.role) == ["user", "assistant", "toolResult", "toolResult", "assistant"])
+        if case let .llm(.toolResult(missing)) = closed[3] {
+            #expect(missing.toolCallId == "b" && missing.isError)
+        } else {
+            Issue.record("No result for the unanswered call")
+        }
+        #expect(closed.last?.assistant?.stopReason == .error)
+        #expect(closed.last?.assistant?.errorMessage == interruptedRunMessage)
+        // Retry continues from the tool results.
+        #expect(retryTranscript(closed).last?.role == "toolResult")
+        // A message the model never answered.
+        #expect(closingInterruptedRun([.user("a")]).map(\.role) == ["user", "assistant"])
+        // Finished runs are left as they are.
+        let done = AgentMessage.llm(.assistant(AssistantMessage(content: [.text(TextContent(text: "hi"))], api: "x", provider: "x", model: "x", stopReason: .stop)))
+        #expect(closingInterruptedRun([.user("a"), done]) == [.user("a"), done])
+        #expect(closingInterruptedRun([]) == [])
+    }
 }
 
 /// A provider that writes a file, then answers; title requests get `title`.
@@ -305,6 +327,49 @@ private actor Counter {
         #expect(session.messages.filter { $0.role != "system" }.map(\.role) == ["user", "assistant", "toolResult", "assistant"])
         let saved = try store.load(session.conversation.id)
         #expect(saved.messages == session.messages)
+    }
+
+    @Test func savesWhileRunningAndRetriesAfterTheAppClosed() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("workspace-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let workspace = Workspace(root: root)
+        let store = ConversationStore(directory: root.appendingPathComponent(".conversations"))
+        let settings = ModelSettings.onServer(.custom, baseURL: "https://example.test/v1", modelId: "m")
+        let running = AgentSession(conversation: Conversation(), settings: settings, workspace: workspace, store: store, streamFunction: stalledStream())
+        running.send("write a file")
+        // The tool ran and the next response never comes: what's done so far is already saved.
+        try await waitUntil { (try? store.load(running.conversation.id))?.messages.contains { $0.role == "toolResult" } == true }
+        let saved = try store.load(running.conversation.id)
+        #expect(saved.messages.filter { $0.role != "system" }.map(\.role) == ["user", "assistant", "toolResult"])
+        running.stop()
+
+        // Reopened as after a relaunch: ends in an error with Retry, which finishes the run.
+        let reopened = AgentSession(conversation: saved, settings: settings, workspace: workspace, store: store, streamFunction: scriptedStream(path: "again.txt"))
+        #expect(reopened.canRetry)
+        #expect(reopened.messages.last?.assistant?.errorMessage == interruptedRunMessage)
+        reopened.retry()
+        try await waitUntil { !reopened.isRunning && reopened.messages.last?.assistant?.text == "Wrote it" }
+        #expect(reopened.messages.last?.assistant?.text == "Wrote it")
+        #expect(try store.load(reopened.conversation.id).messages == reopened.messages)
+    }
+}
+
+/// A provider that writes a file, then never answers.
+private func stalledStream() -> StreamFunction {
+    let calls = Counter()
+    return { model, context, _ in
+        let stream = AssistantMessageEventStream()
+        if getCurrentSystemPrompt(context.messages) == TitleGenerator.instructions {
+            stream.push(.done(reason: .stop, message: AssistantMessage(content: [.text(TextContent(text: "Title"))], api: model.api, provider: model.provider, model: model.id, stopReason: .stop)))
+            stream.end()
+            return stream
+        }
+        guard await calls.next() == 0 else { return stream }
+        let message = AssistantMessage(content: [.toolCall(ToolCall(id: "w1", name: "write", arguments: ["path": "out.txt", "content": "hello"]))], api: model.api, provider: model.provider, model: model.id, stopReason: .toolUse)
+        stream.push(.start(partial: AssistantMessage(api: model.api, provider: model.provider, model: model.id, stopReason: .pending)))
+        stream.push(.done(reason: .toolUse, message: message))
+        stream.end()
+        return stream
     }
 }
 

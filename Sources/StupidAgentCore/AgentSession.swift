@@ -97,6 +97,9 @@ public final class AgentSession {
         streamFunction: @escaping StreamFunction = defaultStreamFunction,
         onStop: (@Sendable () -> Void)? = nil
     ) {
+        // A run the app was closed in the middle of ends where it stopped, with Retry.
+        var conversation = conversation
+        conversation.messages = closingInterruptedRun(conversation.messages)
         self.conversation = conversation
         self.onStop = onStop
         self.settings = settings
@@ -575,6 +578,9 @@ public final class AgentSession {
                 queuedIds[messages.count - 1] = queued[index].id
                 queued.remove(at: index)
             }
+            // Saved as the run goes, so closing the app mid-run keeps what it has done.
+            conversation.messages = messages
+            save()
         case let .toolExecutionStart(id, _, _):
             runningToolCalls.insert(id)
         case let .toolExecutionEnd(id, _, _, _, _):
@@ -583,6 +589,14 @@ public final class AgentSession {
             finishRun()
         default:
             break
+        }
+    }
+
+    private func save() {
+        do {
+            try store.save(conversation)
+        } catch {
+            notice = "Couldn't save the conversation: \(error.localizedDescription)"
         }
     }
 
@@ -605,11 +619,7 @@ public final class AgentSession {
         if conversation.title == "New chat", let title = Conversation.title(for: messages) {
             conversation.title = title
         }
-        do {
-            try store.save(conversation)
-        } catch {
-            notice = "Couldn't save the conversation: \(error.localizedDescription)"
-        }
+        save()
         // A message sent after the agent last checked for steering starts the next run.
         if !queued.isEmpty {
             isRunning = true
@@ -635,6 +645,31 @@ extension AgentMessage {
         assistant.content.removeAll { if case let .toolCall(call) = $0 { call.id == id } else { false } }
         return .llm(.assistant(assistant))
     }
+}
+
+/// What an error says when the app was closed during the run.
+let interruptedRunMessage = "The app closed before the reply finished."
+
+/// The transcript of a run the app was closed in the middle of, closed where it stopped: each tool call without a
+/// result gets a failed one, then a failed response that `retryTranscript` drops so Retry continues from there. A
+/// transcript ending in a finished response is returned as it is.
+func closingInterruptedRun(_ messages: [AgentMessage]) -> [AgentMessage] {
+    guard let lastIndex = messages.lastIndex(where: { if case .llm(.system) = $0 { false } else if case .llm = $0 { true } else { false } }) else { return messages }
+    if let last = messages[lastIndex].assistant, last.stopReason != .toolUse { return messages }
+    // The calls of the last response that asked for tools, without a result.
+    var closed = messages
+    if let callIndex = messages.lastIndex(where: { $0.assistant != nil }), let response = messages[callIndex].assistant, response.stopReason == .toolUse {
+        let answered = Set(messages[callIndex...].compactMap { if case let .llm(.toolResult(result)) = $0 { result.toolCallId } else { nil } })
+        for call in response.toolCalls where !answered.contains(call.id) {
+            closed.append(.llm(.toolResult(ToolResultMessage(
+                toolCallId: call.id, toolName: call.name, content: [.text(TextContent(text: interruptedRunMessage))], isError: true))))
+        }
+    }
+    let model = messages.last { $0.assistant != nil }?.assistant
+    closed.append(.llm(.assistant(AssistantMessage(
+        api: model?.api ?? "unknown", provider: model?.provider ?? "unknown", model: model?.model ?? "unknown",
+        stopReason: .error, errorMessage: interruptedRunMessage))))
+    return closed
 }
 
 /// The transcript to retry from: without the failed responses at its end.
