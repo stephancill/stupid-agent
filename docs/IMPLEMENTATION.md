@@ -613,3 +613,6 @@ API key.
   locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
 - Build 24 (1.0.0, 2026-12-18) adds OpenCode Go accounts. Shipped locally; `VALID` and in internal TestFlight
   (`IN_BETA_TESTING`).
+- Build 26 (1.0.0, 2026-12-18) swipes chats to archive or delete (a computer's Claude Code and Hermes chats too),
+  filters Choose Model by account, and tries the agent's views out of the user's sight. Build 25 was taken in App
+  Store Connect without being recorded here. Shipped locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
