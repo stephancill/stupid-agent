@@ -21,6 +21,7 @@ Sources/
     ConversationsView.swift
     Glimmer.swift         # The sweep of light over what a working chat is doing
     AgentChatView.swift   # Chat screen: stupid chatkit's chat, the model menu (top right), Stop
+    ChatInfoView.swift    # Chat info from the title: the chat's views and images
     AgentChatAdapter.swift # ChatAdapter: session entries → chat kit messages, sends through the session
     SettingsView.swift    # Accounts, on-device model, workspace, tools and the other settings
     ChatAvatar.swift      # A chat's avatar: gray for this device, a connection's color with a computer badge
@@ -65,6 +66,7 @@ Sources/
     Keychain.swift
     ConversationStore.swift
     ChatEntries.swift     # Transcript → chat entries (user, agent response with thinking and tools, notices)
+    ChatGallery.swift     # A chat's images and views, for its info screen
     Attachments.swift     # Files sent with a message: MessageAttachment, saving to attachments/, SentMessage
     SpokenText.swift      # A recording's text, joined from the stretches the recognizer returns between pauses
     SQLiteTool.swift      # Read-only SQLite query tool

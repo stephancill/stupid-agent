@@ -13,8 +13,7 @@ struct AgentChatView: View {
     @State private var choosingModel = false
 
     var body: some View {
-        // The adapter is made once for the chat; the state it sets lives as long as this view does.
-        NetworkChatView(viewModel: AdapterChatViewModel(adapter: AgentChatAdapter(session: session, app: app), accountId: "local"))
+        AgentChatScreen(session: session, app: app)
             .id(session.conversation.id)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -29,6 +28,37 @@ struct AgentChatView: View {
             } message: {
                 Text(session.notice ?? "")
             }
+    }
+}
+
+/// Chatkit's chat screen, whose title opens the chat's info. The adapter is made once for the chat; the state it
+/// sets lives as long as this view does.
+private struct AgentChatScreen: View {
+    let session: AgentSession
+    @StateObject private var viewModel: AdapterChatViewModel<AgentChatAdapter>
+    @State private var showingInfo = false
+    /// The message an image in the info sheet goes to, once the sheet has closed.
+    @State private var messageToShow: String?
+
+    init(session: AgentSession, app: AppModel) {
+        self.session = session
+        _viewModel = StateObject(wrappedValue: AdapterChatViewModel(adapter: AgentChatAdapter(session: session, app: app), accountId: "local"))
+    }
+
+    var body: some View {
+        ChatView(viewModel: viewModel, onTitleTap: { showingInfo = true })
+            .sheet(isPresented: $showingInfo, onDismiss: showMessage) {
+                ChatInfoView(session: session) { id in
+                    messageToShow = id
+                    showingInfo = false
+                }
+            }
+    }
+
+    private func showMessage() {
+        guard let id = messageToShow else { return }
+        messageToShow = nil
+        Task { await viewModel.jump(to: id) }
     }
 }
 
