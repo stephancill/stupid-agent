@@ -40,6 +40,7 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 - **Source:** swift pi's `webTools` (`web_search`, `web_fetch`) and `javaScriptTool`, added to the session's tools beside the file and sqlite tools (`AgentSession.tools`).
 - **web_search:** asks Exa or Parallel through their keyless MCP servers, the ones opencode uses. Settings → Tools picks the provider (`ModelSettings.webSearchProvider`, Exa by default); there is no fallback between them.
 - **javascript:** runs in an offscreen web view with read-only workspace access, so its runs aren't reviewed. File changes still go through `write`/`edit`.
+- **Scripted HTTP:** the `tools` section sends loops of requests (polling, requests that depend on earlier answers) to `ios` and `host.download`. The section says `javascript` has no network, and says the shell has no loops when `ios` is present. Without these notes, a model walking a chain of GraphQL calls one curl call at a time tried the shell and `javascript` before it found `ios`.
 - **Cards:** "Search the web for <query>", "Fetch <host/path>" and "Run JavaScript", with the result as the card's text.
 - **Verified:** with OpenRouter (`openai/gpt-4o-mini`) on the simulator, web_search found the latest Swift release and javascript worked out the days since it.
 

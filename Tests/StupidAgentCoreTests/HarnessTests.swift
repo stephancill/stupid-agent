@@ -374,6 +374,11 @@ fileprivate actor Runtime: ScriptRuntime {
         // The shell's output is untrusted, so the note about the markers is there; without such a tool it isn't.
         #expect(section.contains("<<<UNTRUSTED_CONTENT"))
         #expect(!toolsSection(tools: [tool("read")], shellPrograms: []).contains("UNTRUSTED"))
+        // Loops of requests go to ios, which can make them; the shell only says so when ios is there.
+        #expect(!section.contains("one ios run"))
+        let withIOS = toolsSection(tools: [tool(shellToolName), tool(iosToolName)], shellPrograms: ["curl"])
+        #expect(withIOS.contains("HTTP requests with host.download"))
+        #expect(withIOS.contains("write the steps as one ios run"))
     }
 
     @Test func framesOnlyUntrustedResultsAndTheSameWayEachTime() {

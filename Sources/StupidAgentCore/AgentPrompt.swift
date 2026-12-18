@@ -51,8 +51,8 @@ private let toolSnippets: [(names: [String], snippet: String)] = [
     (["web_search"], "search the web for current information"),
     (["web_fetch"], "read a web page or other URL"),
     ([browserToolName], "use web pages in a browser the user sees, with their logins: click, type, read and screenshot"),
-    (["javascript"], "run JavaScript for calculations and data processing; it can read workspace files but not change them"),
-    ([iosToolName], "run JavaScript with the iOS SDK (location, contacts, photos, notifications, device settings and more)"),
+    (["javascript"], "run JavaScript for calculations and data processing; it can read workspace files but not change them, and has no network"),
+    ([iosToolName], "run JavaScript with the iOS SDK (location, contacts, photos, notifications, device settings and more), and HTTP requests with host.download: use it for loops, polling and requests that depend on earlier answers"),
     (["ios_api"], "look up an iOS class or protocol's members by their JavaScript names; check names here before an ios run"),
     ([showViewToolName], "open a native, interactive view saved in views/ to try it; the user opens it from the chat"),
     ([useViewToolName], "tap, type and read the view show_view opened to check it works"),
@@ -95,7 +95,8 @@ public func toolsSection(tools: [AgentTool], shellPrograms: [String]) -> String 
     if names.contains(shellToolName) {
         notes.append(
             "The shell runs only the programs its description lists: there are no other programs on the iPhone"
-                + (hasSSH ? ", and anything else can run on a computer the user reaches with ssh." : "."))
+                + (hasSSH ? ", and anything else can run on a computer the user reaches with ssh." : ".")
+                + (names.contains(iosToolName) ? " It has no loops or variables: for those, write the steps as one ios run." : ""))
     }
     if !names.isDisjoint(with: untrustedToolNames) {
         notes.append(untrustedContentNote)
