@@ -375,7 +375,7 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 Settings → Accounts lists every account, as stupid social does: **ChatGPT** (Sign in with ChatGPT, the user's ChatGPT
 plan) and **OpenRouter** (OAuth, a key on the user's OpenRouter account) while signed in, and any number of **servers**
 (`ServerAccount`: a provider preset or any OpenAI-compatible base URL, with a pasted key). "Add Account" opens a sheet:
-Sign In (ChatGPT, OpenRouter, each hidden once signed in) and API Key (OpenAI, Anthropic, Groq, DeepSeek, Ollama,
+Sign In (ChatGPT, OpenRouter, each hidden once signed in) and API Key (OpenAI, Anthropic, OpenCode Go, Groq, DeepSeek, Ollama,
 LM Studio, Other Server). A server is added only after its models list with the key, so a wrong URL or key fails
 there, not in a chat. Tapping an account shows who is signed in or the server's URL and key (saved when a field is
 left), with Sign Out or Remove Account behind a centered confirmation; its models leave the model menu, and the chosen
@@ -390,6 +390,21 @@ API key.
   it there too, with `anthropic-version`, instead of a bearer token. The keyboard and titles default to
   `claude-haiku-5-5`. Swift pi never sends `temperature` on this API (version `2026-10-21` rejects it), so the
   title generator's temperature is dropped there.
+- **OpenCode Go preset:** an OpenCode Go subscription with a personal API key from OpenCode's console (no sign-in:
+  OpenCode documents none for other clients' inference). Base URL `https://opencode.ai/inference/go/openai/v1`: Go
+  serves every chat model on its Chat Completions endpoint and translates for models that speak Responses, Messages or
+  Gemini, so one API covers the list (`reasoning_effort` is accepted; replies stream `reasoning_content`). Go refuses
+  a request without `x-opencode-session` (`MissingSessionID`) and asks clients to name themselves, so
+  `ModelSettings.requestHeaders(conversation:)` sends `x-opencode-session: ses_<conversation id>` (stable per
+  conversation, which Go uses for routing and prompt caching; titles, compaction and action review share the
+  conversation's) and `User-Agent: stupid-agent/<version>`; the keyboard and Action Button send a new id per request.
+  Its model list also has embedding and decision models (`type` other than `chat`) and free models only OpenCode may
+  use (`go.monthly_usage` null, 403 elsewhere); those are left out. Abilities come from the list: `capabilities.
+  reasoning.supported`, `modalities.input` (an `image/*` entry) and `limit.context`. The fast model is
+  `deepseek-v4.1-flash`.
+  Verified on an iOS 27 simulator (2026-12-18): the account added with a real key, the list showed the subscription's
+  models with their abilities, and `glm-5.3` listed the workspace with tools and thinking; the title came from the
+  fast model.
 
 - **Sign-in transport:** both flows open the provider's page in an `ASWebAuthenticationSession` sheet (Safari's
   cookies, so a user already signed in only approves) and take the redirect on a one-shot `NWListener` on the
@@ -465,7 +480,7 @@ API key.
 - `ModelSettings` is stored in user defaults. Secrets go in the Keychain (`net.stupidtech.StupidAgent`, after first unlock, this device only): each server's key as `apiKey.<server id>` (the server migrated from before accounts were a list keeps `apiKey`), the OpenRouter key as `openRouterKey`, the ChatGPT tokens as JSON in `chatGPTTokens`.
 - **Simulator exception:** stupid-app ad-hoc signs simulator builds without Keychain access, so Keychain writes fail with -34018 (`errSecMissingEntitlement`). In simulator builds (and in tests, through `secretsInDefaults`) secrets are stored in user defaults. Device builds only use the Keychain.
 - **Save order:** the key is stored before the settings, so a failed key write changes nothing.
-- **Keys:** OpenAI, Anthropic, OpenRouter, Groq and DeepSeek need one; Ollama, LM Studio and Custom don't.
+- **Keys:** OpenAI, Anthropic, OpenCode Go, OpenRouter, Groq and DeepSeek need one; Ollama, LM Studio and Custom don't.
 - **OpenRouter:** requests carry `HTTP-Referer` and `X-Title` so OpenRouter shows the app's name.
 - **Local servers:** ATS allows local networking (`NSAllowsLocalNetworking`), with a local network usage description, for models on a computer on the same network.
 - **Saving:** changes save as they're made; the form has only Done. Toggles and pickers write through `AppModel.update`, which starts from the saved settings, so the form never holds a stale copy that would undo a model chosen in a chat or an account added in the sheet (it used to copy the settings once and save the whole copy). Text fields (a server's URL and key, the fast model) save when they're left (Return, focus moving away, Done, or the sheet being swiped away), so a half-typed URL or key never reaches the open conversations. With no chats, the chat list's empty state asks to add an account when none is usable, or to choose a model when none is chosen, with a button for each; with chats, the same appear as a row above them.

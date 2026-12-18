@@ -340,7 +340,7 @@ final class VoiceAskRecorder {
                 throw AssistantError("Set up a model in stupid agent first.")
             }
             let actions = DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) })
-            let options = StreamOptions(headers: settings.requestHeaders, timeout: 30)
+            let options = StreamOptions(headers: settings.requestHeaders(conversation: UUID()), timeout: 30)
             // The key or ChatGPT token is read per request; a ChatGPT token is refreshed here when it's about to expire.
             // With the on-device model chosen, offline or with Always set, the request runs on the downloaded model,
             // on the CPU while the app is in the background.

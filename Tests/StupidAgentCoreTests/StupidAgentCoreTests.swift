@@ -95,7 +95,7 @@ import Testing
         #expect(!settings.isComplete(hasCredential: false))
         #expect(settings.model.api == OpenAIResponses.api)
         #expect(settings.model.baseURL == "https://api.openai.com/v1")
-        #expect(settings.requestHeaders == nil)
+        #expect(settings.requestHeaders(conversation: UUID()) == nil)
     }
 
     @Test func choosingAModelSwitchesItsAccount() {
@@ -445,7 +445,7 @@ private func makeDatabase(in directory: URL) throws -> URL {
         #expect(settings.assistantModel.reasoning)
         #expect(!ModelSettings.onServer(.groq, modelId: "llama").assistantModel.reasoning)
         #expect(ModelSettings.onServer(.ollama, modelId: "llama").resolvedAssistantModelId == "llama")
-        #expect(ModelSettings.onServer(.custom, modelId: "m").requestHeaders == nil)
+        #expect(ModelSettings.onServer(.custom, modelId: "m").requestHeaders(conversation: UUID()) == nil)
     }
 
     @Test func asksOpenRouterForNoReasoning() {

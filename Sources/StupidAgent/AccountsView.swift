@@ -208,6 +208,8 @@ private struct ServerFooter: View {
             Text("On a phone, replace localhost with your computer's address on the local network.")
         case .anthropic:
             Text("Claude through the Anthropic API, with a key from platform.claude.com. The key is stored in the Keychain on this device.")
+        case .openCodeGo:
+            Text("Uses your OpenCode Go subscription, with a personal API key from opencode.ai/console/account. The key is stored in the Keychain on this device.")
         default:
             Text("Any server that speaks the OpenAI Chat Completions API. The key is stored in the Keychain on this device.")
         }

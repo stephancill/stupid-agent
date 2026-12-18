@@ -205,7 +205,7 @@ func tokenResponse(clientID: String, nonce: String?, access: String = "at1", ref
         #expect(settings.model.api == AnthropicMessages.api)
         #expect(settings.model.baseURL == "https://api.anthropic.com/v1")
         #expect(settings.assistantModel.id == "claude-haiku-5-5")
-        #expect(settings.requestHeaders == nil)
+        #expect(settings.requestHeaders(conversation: UUID()) == nil)
         #expect(ModelSettings.onServer(.groq, modelId: "m").model.api == OpenAICompletions.api)
 
         OAuthMockProtocol.enqueue("api.anthropic.com", [(200, #"{"data":[{"id":"claude-opus-5-5","type":"model"},{"id":"claude-haiku-5-5","type":"model"}]}"#)])
@@ -215,6 +215,34 @@ func tokenResponse(clientID: String, nonce: String?, access: String = "at1", ref
         #expect(request.value(forHTTPHeaderField: "x-api-key") == "sk-ant-1")
         #expect(request.value(forHTTPHeaderField: "anthropic-version") == AnthropicMessages.apiVersion)
         #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+    }
+
+    @Test func openCodeGoSendsTheConversationAndListsOnlyItsChatModels() async throws {
+        let settings = ModelSettings.onServer(.openCodeGo, modelId: "glm-5.3")
+        #expect(settings.model.api == OpenAICompletions.api)
+        #expect(settings.model.baseURL == "https://opencode.ai/inference/go/openai/v1")
+        #expect(settings.assistantModel.id == "deepseek-v4.1-flash")
+        let conversation = try #require(UUID(uuidString: "6F9619FF-8B86-D011-B42D-00C04FC964FF"))
+        let headers = try #require(settings.requestHeaders(conversation: conversation))
+        #expect(headers["x-opencode-session"] == "ses_6f9619ff8b86d011b42d00c04fc964ff")
+        #expect(headers["User-Agent"]?.hasPrefix("stupid-agent/") == true)
+
+        let list = #"""
+        {"data":[
+          {"id":"kimi-k3.1-pro","type":"chat","modalities":{"input":["text","image/png"]},"capabilities":{"reasoning":{"supported":true}},"limit":{"context":262144},"go":{"monthly_usage":{"go":60}}},
+          {"id":"glm-5.3","type":"chat","modalities":{"input":["text"]},"capabilities":{"reasoning":{"supported":true}},"limit":{"context":200000},"go":{"monthly_usage":{"go":200}}},
+          {"id":"beam-contributor","type":"chat","go":{"monthly_usage":null}},
+          {"id":"text-embedding-3-small","type":"embedding","go":{"monthly_usage":{"go":1}}},
+          {"id":"gemini-decision-1","type":"decision"}
+        ]}
+        """#
+        OAuthMockProtocol.enqueue("opencode.ai", [(200, list)])
+        let models = try await fetchModels(settings: settings, account: settings.account, bearer: "oc_sk_1", session: OAuthMockProtocol.session())
+        #expect(models == [
+            ListedModel(id: "glm-5.3", reasoning: true, acceptsImages: false, contextWindow: 200_000),
+            ListedModel(id: "kimi-k3.1-pro", reasoning: true, acceptsImages: true, contextWindow: 262_144),
+        ])
+        #expect(OAuthMockProtocol.requests["opencode.ai"]?.last?.value(forHTTPHeaderField: "Authorization") == "Bearer oc_sk_1")
     }
 
     @Test func openRouterExchangesTheCodeForAKey() async throws {

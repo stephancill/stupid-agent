@@ -105,6 +105,8 @@ public struct ModelChoice: Codable, Hashable, Sendable {
 public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiable {
     case openAI
     case anthropic
+    /// An OpenCode Go subscription, with a key from OpenCode's console.
+    case openCodeGo
     case openRouter
     case groq
     case deepSeek
@@ -118,6 +120,7 @@ public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiabl
         switch self {
         case .openAI: "OpenAI"
         case .anthropic: "Anthropic"
+        case .openCodeGo: "OpenCode Go"
         case .openRouter: "OpenRouter"
         case .groq: "Groq"
         case .deepSeek: "DeepSeek"
@@ -132,6 +135,8 @@ public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiabl
         switch self {
         case .openAI: "https://api.openai.com/v1"
         case .anthropic: AnthropicMessages.defaultBaseURL
+        // Every Go model is served on its Chat Completions endpoint, translated when the model speaks another API.
+        case .openCodeGo: "https://opencode.ai/inference/go/openai/v1"
         case .openRouter: "https://openrouter.ai/api/v1"
         case .groq: "https://api.groq.com/openai/v1"
         case .deepSeek: "https://api.deepseek.com/v1"
@@ -151,6 +156,7 @@ public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiabl
         switch self {
         case .openRouter: KeyboardAssistant.defaultOpenRouterModel
         case .anthropic: "claude-haiku-5-5"
+        case .openCodeGo: "deepseek-v4.1-flash"
         default: nil
         }
     }
@@ -168,6 +174,7 @@ public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiabl
         switch self {
         case .openAI: "openai"
         case .anthropic: "anthropic"
+        case .openCodeGo: "opencode-go"
         case .openRouter: "openrouter"
         case .groq: "groq"
         case .deepSeek: "deepseek"
@@ -523,10 +530,25 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         makeModel(id: resolvedAssistantModelId, reasoning: isOpenRouter, input: [.text])
     }
 
-    /// Headers every request to the server carries.
-    public var requestHeaders: [String: String]? {
-        guard isOpenRouter else { return nil }
-        return ["HTTP-Referer": "https://stupidtech.net", "X-Title": "stupid agent"]
+    /// Headers every request to the server carries. `conversation` identifies the conversation a request belongs to:
+    /// OpenCode Go routes and caches by it and refuses requests without one. Requests outside a conversation (the
+    /// keyboard, the Action Button) pass a new id each.
+    public func requestHeaders(conversation: UUID) -> [String: String]? {
+        if isOpenRouter {
+            return ["HTTP-Referer": "https://stupidtech.net", "X-Title": "stupid agent"]
+        }
+        if currentServer?.preset == .openCodeGo {
+            return [
+                "x-opencode-session": "ses_" + conversation.uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
+                "User-Agent": "stupid-agent/\(appVersion)",
+            ]
+        }
+        return nil
+    }
+
+    /// The app's version, for servers that want clients to name themselves.
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
     }
 
     public var model: Model {

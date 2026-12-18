@@ -30,8 +30,9 @@ public struct ListedModel: Hashable, Sendable {
 
     /// Reads one item of a model list. OpenRouter says `architecture.input_modalities` and `supported_parameters`;
     /// Anthropic `capabilities.image_input` and `capabilities.thinking`; ChatGPT's (Codex) list
-    /// `supported_reasoning_levels` and `input_modalities`. The context window is `context_length` (OpenRouter),
-    /// `context_window` (Groq, ChatGPT) or `max_input_tokens` (Anthropic).
+    /// `supported_reasoning_levels` and `input_modalities`; OpenCode Go `capabilities.reasoning` and `modalities.input`.
+    /// The context window is `context_length` (OpenRouter), `context_window` (Groq, ChatGPT), `max_input_tokens`
+    /// (Anthropic) or `limit.context` (OpenCode Go).
     init?(item: JSONValue, slugs: Bool) {
         guard let id = slugs ? item["slug"]?.stringValue ?? item["id"]?.stringValue : item["id"]?.stringValue else { return nil }
         self.id = id
@@ -41,27 +42,37 @@ public struct ListedModel: Hashable, Sendable {
             reasoning = thinking
         } else if let levels = item["supported_reasoning_levels"]?.arrayValue {
             reasoning = !levels.isEmpty
+        } else if let supported = item["capabilities"]?["reasoning"]?["supported"]?.boolValue {
+            reasoning = supported
         }
         if let modalities = item["architecture"]?["input_modalities"]?.arrayValue ?? item["input_modalities"]?.arrayValue {
             acceptsImages = modalities.contains { $0.stringValue == "image" }
         } else if let images = item["capabilities"]?["image_input"]?["supported"]?.boolValue {
             acceptsImages = images
+        } else if let input = item["modalities"]?["input"]?.arrayValue {
+            acceptsImages = input.contains { $0.stringValue?.hasPrefix("image") == true }
         }
         contextWindow = ["context_length", "context_window", "max_input_tokens"].lazy
-            .compactMap { item[$0]?.intValue }.first { $0 > 0 }
+            .compactMap { item[$0]?.intValue }.first { $0 > 0 } ?? item["limit"]?["context"]?.intValue.flatMap { $0 > 0 ? $0 : nil }
     }
 }
 
 /// The models an account offers. ChatGPT lists the models on the user's plan (`visibility == "list"`, by `slug`);
-/// other servers list `GET {baseURL}/models`.
+/// other servers list `GET {baseURL}/models`. OpenCode Go also lists embedding and decision models, and free models
+/// only OpenCode itself may use (no Go allowance); neither can run a chat here.
 public func fetchModels(settings: ModelSettings, account: ModelAccount, bearer: String?, session: URLSession = .shared) async throws -> [ListedModel] {
     let headers = settings.server(for: account)?.preset.modelListHeaders(apiKey: bearer)
     if case .server = account, settings.server(for: account) == nil { throw AssistantError("The server was removed.") }
     let json = try await fetchModelList(baseURL: settings.baseURL(for: account), apiKey: headers == nil ? bearer : nil, headers: headers, session: session)
     let items = json["data"]?.arrayValue ?? json["models"]?.arrayValue ?? []
     let chatGPT = account == .chatGPT
+    let openCodeGo = settings.server(for: account)?.preset == .openCodeGo
     let models = items.compactMap { item -> ListedModel? in
         if chatGPT, let visibility = item["visibility"]?.stringValue, visibility != "list" { return nil }
+        if openCodeGo {
+            if let type = item["type"]?.stringValue, type != "chat" { return nil }
+            if case .null? = item["go"]?["monthly_usage"] { return nil }
+        }
         return ListedModel(item: item, slugs: chatGPT)
     }
     return models.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
@@ -177,6 +188,7 @@ public struct ModelCatalog: Sendable, Codable {
             case .openRouter: return "openrouter"
             case .groq: return "groq"
             case .deepSeek: return "deepseek"
+            case .openCodeGo: return "opencode-go"
             case .ollama, .lmStudio, .custom, nil: return nil
             }
         }

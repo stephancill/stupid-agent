@@ -208,7 +208,7 @@ final class KeyboardViewController: UIInputViewController {
             insert: { [weak self] text in self?.textDocumentProxy.insertText(text) },
             alarms: { [weak self] request in try await self?.handOff(request) ?? "" }
         )
-        let options = StreamOptions(headers: settings.requestHeaders, timeout: 30)
+        let options = StreamOptions(headers: settings.requestHeaders(conversation: UUID()), timeout: 30)
         // The key or ChatGPT token is read per request; a ChatGPT token is refreshed here when it's about to expire.
         let streamFunction = authorizing(credentials: Credentials(store: store), account: { settings.account })
         let started = Date()

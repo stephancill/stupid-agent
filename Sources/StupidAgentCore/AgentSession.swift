@@ -127,7 +127,7 @@ public final class AgentSession {
             tools: tools,
             messages: (prompt.map { [.llm(.system($0))] } ?? []) + conversation.messages,
             thinkingLevel: settings.reasoning ? settings.thinkingLevel : .off,
-            streamOptions: StreamOptions(headers: Self.headers(for: settings)),
+            streamOptions: StreamOptions(headers: settings.requestHeaders(conversation: conversation.id)),
             streamFunction: streamFunction
         )
         let agent = agent
@@ -168,19 +168,20 @@ public final class AgentSession {
 
     // `deinit` can't touch main-actor state; the events task ends when the agent's stream does.
 
-    /// OpenRouter shows the app's name for requests that say where they come from.
-    private static func headers(for settings: ModelSettings) -> [String: String]? {
-        settings.requestHeaders
+    /// OpenRouter shows the app's name for requests that say where they come from; OpenCode Go wants the conversation.
+    private var headers: [String: String]? {
+        settings.requestHeaders(conversation: conversation.id)
     }
 
     /// Applies changed settings to later requests. Keys and tokens come from the stream function, per request.
     public func update(settings: ModelSettings) {
         self.settings = settings
         let tools = toolSet().tools
+        let headers = headers
         Task {
             await agent.setModel(settings.model)
             await agent.setThinkingLevel(settings.reasoning ? settings.thinkingLevel : .off)
-            await agent.setStreamOptions(StreamOptions(headers: Self.headers(for: settings)))
+            await agent.setStreamOptions(StreamOptions(headers: headers))
             await agent.setTools(tools)
         }
     }
@@ -315,7 +316,7 @@ public final class AgentSession {
         guard shouldCompact(messages: transcript, contextWindow: window, settings: compaction) else { return nil }
         return try? await compact(
             messages: transcript, model: settings.model, settings: compaction,
-            options: StreamOptions(headers: Self.headers(for: settings)), streamFunction: streamFunction)
+            options: StreamOptions(headers: headers), streamFunction: streamFunction)
     }
 
     /// Whether a response failed because the conversation no longer fits the model. The on-device runner says so in
@@ -333,7 +334,7 @@ public final class AgentSession {
         let window = settings.effectiveContextWindow
         guard let marker = try? await compact(
             messages: transcript, model: settings.model, settings: .scaled(to: window),
-            options: StreamOptions(headers: Self.headers(for: settings)), streamFunction: streamFunction)
+            options: StreamOptions(headers: headers), streamFunction: streamFunction)
         else { return false }
         do {
             try await agent.setMessages(transcript + [marker])
@@ -411,7 +412,7 @@ public final class AgentSession {
     private func generateTitle(firstMessage: String, fallback: String) {
         // The fast model, as opencode uses its small model for titles.
         let model = settings.assistantModel
-        let options = StreamOptions(headers: Self.headers(for: settings))
+        let options = StreamOptions(headers: headers)
         let streamFunction = streamFunction
         titleTask = Task { [weak self] in
             guard let title = await TitleGenerator.generate(firstMessage: firstMessage, model: model, options: options, streamFunction: streamFunction) else { return }
@@ -531,7 +532,7 @@ public final class AgentSession {
     private var reviewer: ActionReviewer {
         ActionReviewer(
             quickModel: settings.assistantModel, carefulModel: settings.model, carefulReasoning: settings.reasoning ? .low : nil,
-            headers: Self.headers(for: settings), streamFunction: streamFunction)
+            headers: headers, streamFunction: streamFunction)
     }
 
     /// The source of every saved command a command line names, by path.
