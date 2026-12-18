@@ -114,8 +114,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/stephancill/swift-pi",
       "state" : {
-        "revision" : "d792dd28c0ac4fcc71f39c8d1dcec7268f0ccb36",
-        "version" : "0.6.0"
+        "revision" : "31db9a19ea93e77210b7e1ffc5b196dd38e79dd0",
+        "version" : "0.6.1"
       }
     },
     {

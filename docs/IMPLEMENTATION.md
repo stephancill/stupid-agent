@@ -11,7 +11,7 @@
 - **Title:** a new conversation takes its title from the first message as soon as it is sent. Beside the run, `TitleGenerator` names it the way opencode does (its hidden `title` agent: `packages/opencode/src/session/prompt.ts` `ensureTitle` and `agent/prompt/title.txt`, MIT): opencode's title prompt verbatim as the system prompt (a single line of at most 50 characters in the user's language, exact technical terms, no tool names, never an answer, "Greeting"-style titles for small talk, with its examples), then the user messages "Generate a title for this conversation:" and the first message; temperature 0.5, no tools, on the fast model (`assistantModel`, opencode's small model: GPT-6 Luna on OpenRouter, else the chat model, reasoning sent as none). The answer's first non-empty line, without `<think>` blocks and cut to 97 characters plus "..." past 100, replaces the first-message title unless the title changed meanwhile, and is saved. A failed or empty answer keeps the first-message title. Difference from opencode: the placeholder is the first message, not a timestamp.
 - **Sending while running:** a message sent while the agent runs goes to `Agent.steer`. It is read after the current tool calls, before the next request.
 - **Retry:** drops the failed responses at the end of the agent's transcript (keeping its leading system message), then calls `continueRun()`.
-- **Stop:** `Agent.abort()`.
+- **Stop:** `Agent.abort()`. Needs swift pi 0.6.1: before it, a response streaming when Stop was pressed was waited for, its tool calls each failed with "Operation aborted" and the run went on to the next request, so Stop only ended the run once the model stopped calling tools.
 
 ## Prompt, context and skills
 
