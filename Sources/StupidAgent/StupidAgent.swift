@@ -79,6 +79,7 @@ final class AppModel {
     private(set) var chatGPTSignedIn = false
     private(set) var chatGPTEmail: String?
     private(set) var openRouterSignedIn = false
+    private(set) var openCodeSignedIn = false
     /// Each request's key or token, refreshed as needed.
     let credentials: Credentials
     private(set) var conversations: [ConversationSummary]
@@ -166,19 +167,21 @@ final class AppModel {
         switch account {
         case .chatGPT: chatGPTSignedIn
         case .openRouter: openRouterSignedIn
+        case .openCodeGo: openCodeSignedIn
         case let .server(id): serversWithKeys.contains(id)
         }
     }
 
-    /// The accounts models can come from: ChatGPT and OpenRouter while signed in, and every server added.
+    /// The accounts models can come from: ChatGPT, OpenRouter and OpenCode Go while signed in, and every server added.
     var accounts: [ModelAccount] {
-        (chatGPTSignedIn ? [.chatGPT] : []) + (openRouterSignedIn ? [.openRouter] : []) + settings.servers.map(\.account)
+        (chatGPTSignedIn ? [.chatGPT] : []) + (openRouterSignedIn ? [.openRouter] : []) + (openCodeSignedIn ? [.openCodeGo] : [])
+            + settings.servers.map(\.account)
     }
 
     /// Whether an account can list and run models: signed in, or a server with its key when it needs one.
     func isUsable(_ account: ModelAccount) -> Bool {
         switch account {
-        case .chatGPT, .openRouter: return hasCredential(for: account)
+        case .chatGPT, .openRouter, .openCodeGo: return hasCredential(for: account)
         case .server:
             guard let server = settings.server(for: account) else { return false }
             return server.hasValidURL && (!server.preset.needsAPIKey || hasCredential(for: account))
@@ -191,6 +194,7 @@ final class AppModel {
         chatGPTSignedIn = tokens != nil
         chatGPTEmail = tokens?.email
         openRouterSignedIn = settingsStore.hasCredential(for: .openRouter)
+        openCodeSignedIn = settingsStore.hasCredential(for: .openCodeGo)
     }
 
     /// Saves the settings and applies them to the open conversations.
@@ -277,7 +281,7 @@ final class AppModel {
         let pick: ListedModel? = switch account {
         case .openRouter: listed.first { $0.id == "openrouter/auto" } ?? ListedModel(id: "openrouter/auto")
         case .chatGPT: listed.first
-        case .server: nil
+        case .openCodeGo, .server: nil
         }
         guard let pick else { return }
         try selectModel(try await choice(for: pick, on: account))
@@ -354,6 +358,18 @@ final class AppModel {
         reloadCredentials()
     }
 
+    /// Signs in to OpenCode's console with a device code: the console's page opens in a web sheet with the code filled
+    /// in, and the sheet closes once the user approves it there. `showCode` gets the code to check against the page's.
+    func signInWithOpenCode(showCode: @MainActor (String) -> Void) async throws {
+        let authorization = try await OpenCodeAuth.start()
+        showCode(authorization.userCode)
+        let tokens = try await browser.run(url: authorization.verificationURL) {
+            try await OpenCodeAuth.poll(authorization)
+        }
+        try settingsStore.setOpenCodeTokens(tokens)
+        reloadCredentials()
+    }
+
     /// Signs out: ChatGPT's session is revoked at OpenAI first; OpenRouter's key stays valid until the user deletes it
     /// at openrouter.ai/settings/keys, since the key can't revoke itself.
     func signOut(of account: ModelAccount) async throws {
@@ -365,6 +381,8 @@ final class AppModel {
             try settingsStore.setChatGPTTokens(nil)
         case .openRouter:
             try settingsStore.setOpenRouterKey(nil)
+        case .openCodeGo:
+            try settingsStore.setOpenCodeTokens(nil)
         case let .server(id):
             try settingsStore.setAPIKey(nil, server: id)
         }

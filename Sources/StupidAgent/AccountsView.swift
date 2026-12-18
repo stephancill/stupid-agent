@@ -18,7 +18,7 @@ struct AccountRow: View {
     private var detail: String {
         switch account {
         case .chatGPT: return model.chatGPTEmail ?? "Signed In"
-        case .openRouter: return "Signed In"
+        case .openRouter, .openCodeGo: return "Signed In"
         case .server:
             guard let server = model.settings.server(for: account) else { return "" }
             if server.preset.needsAPIKey, !model.hasCredential(for: account) { return "Needs a Key" }
@@ -35,21 +35,20 @@ struct AddAccountView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
-    /// Servers people bring a key for. OpenRouter signs in instead.
+    /// Servers people bring a key for. OpenRouter signs in instead; OpenCode Go does both, for service account keys.
     private static let presets = ProviderPreset.allCases.filter { $0 != .openRouter && $0 != .custom }
+    private static let signIns: [ModelAccount] = [.chatGPT, .openRouter, .openCodeGo]
 
     var body: some View {
         NavigationStack {
             List {
+                let signIns = Self.signIns.filter { !model.hasCredential(for: $0) }
                 Section {
-                    if !model.hasCredential(for: .chatGPT) {
-                        NavigationLink("ChatGPT") { SignInAccountView(account: .chatGPT, onDone: { dismiss() }) }
-                    }
-                    if !model.hasCredential(for: .openRouter) {
-                        NavigationLink("OpenRouter") { SignInAccountView(account: .openRouter, onDone: { dismiss() }) }
+                    ForEach(signIns) { account in
+                        NavigationLink(model.settings.name(of: account)) { SignInAccountView(account: account, onDone: { dismiss() }) }
                     }
                 } header: {
-                    if !model.hasCredential(for: .chatGPT) || !model.hasCredential(for: .openRouter) {
+                    if !signIns.isEmpty {
                         Text("Sign In")
                     }
                 }
@@ -73,41 +72,65 @@ struct AddAccountView: View {
     }
 }
 
-/// Signing in to ChatGPT or OpenRouter in a web sheet.
+/// Signing in to ChatGPT, OpenRouter or OpenCode Go in a web sheet.
 struct SignInAccountView: View {
     @Environment(AppModel.self) private var model
     let account: ModelAccount
     let onDone: () -> Void
     @State private var signingIn = false
     @State private var error: String?
+    /// OpenCode's code, to check against the one on its page.
+    @State private var code: String?
 
     var body: some View {
         Form {
             Section {
-                Button(signingIn ? "Signing In…" : account == .chatGPT ? "Continue with ChatGPT" : "Sign In with OpenRouter") { signIn() }
+                Button(signingIn ? "Signing In…" : buttonTitle) { signIn() }
                     .disabled(signingIn)
+                if signingIn, let code {
+                    LabeledContent("Code", value: code)
+                }
                 if let error {
                     Text(error).foregroundStyle(.red)
                 }
             } footer: {
-                Text(account == .chatGPT
-                    ? "Uses your ChatGPT plan's usage. Sign in with the ChatGPT account you pay for; no API key needed."
-                    : "Uses your OpenRouter credits, with hundreds of models from every major lab. Signing in creates a key for stupid agent on your account.")
+                Text(footer)
             }
         }
         .navigationTitle(model.settings.name(of: account))
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    private var buttonTitle: String {
+        switch account {
+        case .chatGPT: "Continue with ChatGPT"
+        case .openRouter: "Sign In with OpenRouter"
+        default: "Sign In with OpenCode"
+        }
+    }
+
+    private var footer: String {
+        switch account {
+        case .chatGPT:
+            "Uses your ChatGPT plan's usage. Sign in with the ChatGPT account you pay for; no API key needed."
+        case .openRouter:
+            "Uses your OpenRouter credits, with hundreds of models from every major lab. Signing in creates a key for stupid agent on your account."
+        default:
+            "Uses your OpenCode Go subscription. Approve the code on OpenCode's page and choose the workspace with Go."
+        }
+    }
+
     private func signIn() {
         signingIn = true
         error = nil
+        code = nil
         Task {
             defer { signingIn = false }
             do {
                 switch account {
                 case .chatGPT: try await model.signInWithChatGPT()
                 case .openRouter: try await model.signInWithOpenRouter()
+                case .openCodeGo: try await model.signInWithOpenCode { code = $0 }
                 case .server: return
                 }
             } catch is CancellationError {
@@ -241,6 +264,12 @@ struct AccountDetailView: View {
                 } footer: {
                     Text("Uses your OpenRouter credits with the key stupid agent created when you signed in.")
                 }
+            case .openCodeGo:
+                Section {
+                    LabeledContent("Signed In", value: "OpenCode")
+                } footer: {
+                    Text("Uses your OpenCode Go subscription in the workspace you chose when you signed in.")
+                }
             case .server:
                 if let server = model.settings.server(for: account) {
                     ServerSettings(server: server, error: $error)
@@ -252,7 +281,7 @@ struct AccountDetailView: View {
                 }
             }
             Section {
-                Button(account == .chatGPT || account == .openRouter ? "Sign Out" : "Remove Account", role: .destructive) {
+                Button(isSignIn ? "Sign Out" : "Remove Account", role: .destructive) {
                     confirmRemove = true
                 }
             }
@@ -261,15 +290,19 @@ struct AccountDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .alert(removeTitle, isPresented: $confirmRemove) {
             Button("Cancel", role: .cancel) {}
-            Button(account == .chatGPT || account == .openRouter ? "Sign Out" : "Remove", role: .destructive) { remove() }
+            Button(isSignIn ? "Sign Out" : "Remove", role: .destructive) { remove() }
         } message: {
             Text(removeMessage)
         }
     }
 
+    private var isSignIn: Bool {
+        if case .server = account { false } else { true }
+    }
+
     private var removeTitle: String {
         let name = model.settings.name(of: account)
-        return account == .chatGPT || account == .openRouter ? "Sign Out of \(name)?" : "Remove \(name)?"
+        return isSignIn ? "Sign Out of \(name)?" : "Remove \(name)?"
     }
 
     private var removeMessage: String {
@@ -279,6 +312,8 @@ struct AccountDetailView: View {
             return "stupid agent stops using your ChatGPT plan on this iPhone\(Features.keyboard ? ", including in the keyboard" : ""). \(models)"
         case .openRouter:
             return "stupid agent forgets its OpenRouter key on this iPhone. Delete the key at openrouter.ai/settings/keys to revoke it. \(models)"
+        case .openCodeGo:
+            return "stupid agent stops using your OpenCode Go subscription on this iPhone. \(models)"
         case .server:
             return "stupid agent forgets the server and its key on this iPhone. \(models)"
         }

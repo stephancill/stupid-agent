@@ -245,6 +245,50 @@ func tokenResponse(clientID: String, nonce: String?, access: String = "at1", ref
         #expect(OAuthMockProtocol.requests["opencode.ai"]?.last?.value(forHTTPHeaderField: "Authorization") == "Bearer oc_sk_1")
     }
 
+    @Test func openCodeSignsInWithADeviceCodeAndRefreshes() async throws {
+        OAuthMockProtocol.enqueue("opencode.ai", [
+            (200, #"{"device_code":"dc","user_code":"ABCD-EFGH","verification_uri":"/console/device","verification_uri_complete":"/console/device?user_code=ABCD-EFGH&client_id=stupid-agent","expires_in":600,"interval":0}"#),
+            (400, #"{"error":"authorization_pending"}"#),
+            (200, #"{"access_token":"at1","refresh_token":"rt1","expires_in":60}"#),
+            (200, #"{"access_token":"at2","refresh_token":"rt2","expires_in":3600}"#),
+        ])
+        let session = OAuthMockProtocol.session()
+        let authorization = try await OpenCodeAuth.start(session: session)
+        #expect(authorization.userCode == "ABCD-EFGH")
+        #expect(authorization.verificationURL.absoluteString == "https://opencode.ai/console/device?user_code=ABCD-EFGH&client_id=stupid-agent")
+        let tokens = try await OpenCodeAuth.poll(authorization, session: session)
+        #expect(tokens.accessToken == "at1")
+        #expect(tokens.needsRefresh())
+
+        // An expiring token is refreshed before the request, and the new pair is kept.
+        let store = SettingsStore(defaults: try #require(UserDefaults(suiteName: "signin-\(UUID().uuidString)")), keychain: Keychain(service: "test-\(UUID().uuidString)"), secretsInDefaults: true)
+        try store.setOpenCodeTokens(tokens)
+        #expect(store.hasCredential(for: .openCodeGo))
+        let bearer = try await Credentials(store: store, session: session).bearer(for: .openCodeGo)
+        #expect(bearer == "at2")
+        #expect(store.openCodeTokens()?.refreshToken == "rt2")
+
+        let requests = OAuthMockProtocol.requests["opencode.ai"] ?? []
+        let bodies = requests.suffix(4).map { try? JSONValue.parse(String(decoding: $0.httpBody ?? Data(), as: UTF8.self)) }
+        #expect(bodies.allSatisfy { $0?["client_id"]?.stringValue == "stupid-agent" })
+        #expect(bodies.first??["supports_org_scope"]?.boolValue == true)
+        #expect(bodies.last??["grant_type"]?.stringValue == "refresh_token")
+
+        // Signed in, the account sends to Go with the conversation and lists like the key preset.
+        let settings = ModelSettings(account: .openCodeGo, modelId: "glm-5.3")
+        #expect(settings.model.baseURL == "https://opencode.ai/inference/go/openai/v1")
+        #expect(settings.assistantModel.id == "deepseek-v4.1-flash")
+        #expect(settings.requestHeaders(conversation: UUID())?["x-opencode-session"]?.hasPrefix("ses_") == true)
+        #expect(settings.isComplete(hasCredential: true))
+    }
+
+    @Test func openCodeSignInStopsWhenDenied() async throws {
+        OAuthMockProtocol.enqueue("opencode.ai", [(400, #"{"error":"access_denied"}"#)])
+        let authorization = OpenCodeAuth.DeviceAuthorization(
+            deviceCode: "dc", userCode: "X", verificationURL: OpenCodeAuth.consoleURL, expiresAt: Date().addingTimeInterval(60), interval: 0)
+        await #expect(throws: OAuthError.self) { try await OpenCodeAuth.poll(authorization, session: OAuthMockProtocol.session()) }
+    }
+
     @Test func openRouterExchangesTheCodeForAKey() async throws {
         let attempt = OpenRouterAuth.start(port: 3000)
         let items = queryItems(attempt.url)

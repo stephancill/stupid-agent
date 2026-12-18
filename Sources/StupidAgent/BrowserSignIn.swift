@@ -181,6 +181,42 @@ final class BrowserSignIn: NSObject, ASWebAuthenticationPresentationContextProvi
         }
     }
 
+    /// For a device-code sign-in: shows the approval page while `work` polls for the result, and closes the page when
+    /// it's done. Closing the page first cancels `work`.
+    func run<T: Sendable>(url: URL, until work: @escaping @Sendable () async throws -> T) async throws -> T {
+        defer { session = nil }
+        let worker = Task { try await work() }
+        return try await withCheckedThrowingContinuation { continuation in
+            let once = Once()
+            let finish: @Sendable (Result<T, Error>) -> Void = { result in
+                if once.claim() { continuation.resume(with: result) }
+            }
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "stupidagent") { _, error in
+                worker.cancel()
+                if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
+                    finish(.failure(CancellationError()))
+                } else {
+                    finish(.failure(error ?? AssistantSignInError("The sign-in page closed without signing in.")))
+                }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = false
+            self.session = session
+            guard session.start() else {
+                worker.cancel()
+                return finish(.failure(AssistantSignInError("Couldn't open the sign-in page.")))
+            }
+            Task { @MainActor [weak session] in
+                do {
+                    finish(.success(try await worker.value))
+                } catch {
+                    finish(.failure(error))
+                }
+                session?.cancel()
+            }
+        }
+    }
+
     nonisolated func presentationAnchor(for _: ASWebAuthenticationSession) -> ASPresentationAnchor {
         MainActor.assumeIsolated {
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }

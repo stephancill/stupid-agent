@@ -66,7 +66,7 @@ public func fetchModels(settings: ModelSettings, account: ModelAccount, bearer: 
     let json = try await fetchModelList(baseURL: settings.baseURL(for: account), apiKey: headers == nil ? bearer : nil, headers: headers, session: session)
     let items = json["data"]?.arrayValue ?? json["models"]?.arrayValue ?? []
     let chatGPT = account == .chatGPT
-    let openCodeGo = settings.server(for: account)?.preset == .openCodeGo
+    let openCodeGo = settings.preset(of: account) == .openCodeGo
     let models = items.compactMap { item -> ListedModel? in
         if chatGPT, let visibility = item["visibility"]?.stringValue, visibility != "list" { return nil }
         if openCodeGo {
@@ -181,6 +181,7 @@ public struct ModelCatalog: Sendable, Codable {
         switch account {
         case .chatGPT: return "openai"
         case .openRouter: return "openrouter"
+        case .openCodeGo: return "opencode-go"
         case .server:
             switch settings.server(for: account)?.preset {
             case .openAI: return "openai"

@@ -345,3 +345,133 @@ public enum OpenRouterAuth {
         return key
     }
 }
+
+// MARK: - OpenCode
+
+/// Signing in to OpenCode's console with the OAuth device flow, as OpenCode and OpenClaw do: the console issues a code,
+/// the user approves it on the console's page and picks a workspace with a Go subscription, and the app polls until the
+/// approval comes. The access token is the bearer for OpenCode Go's inference API and is refreshed before it expires.
+public enum OpenCodeAuth {
+    public static let consoleURL = URL(string: "https://opencode.ai/console")!
+    public static let clientID = "stupid-agent"
+    static var codeURL: URL { consoleURL.appending(path: "auth/device/code") }
+    static var tokenURL: URL { consoleURL.appending(path: "auth/device/token") }
+
+    /// A code waiting for the user's approval.
+    public struct DeviceAuthorization: Sendable, Hashable {
+        public var deviceCode: String
+        /// The code the console's page shows, to check against the app's.
+        public var userCode: String
+        /// The console's page for approving the code, with the code filled in.
+        public var verificationURL: URL
+        public var expiresAt: Date
+        /// Seconds between polls; raised when the console asks to slow down.
+        public var interval: TimeInterval
+
+        public init(deviceCode: String, userCode: String, verificationURL: URL, expiresAt: Date, interval: TimeInterval) {
+            self.deviceCode = deviceCode
+            self.userCode = userCode
+            self.verificationURL = verificationURL
+            self.expiresAt = expiresAt
+            self.interval = interval
+        }
+    }
+
+    /// Asks the console for a code. `supports_org_scope` has the user pick the workspace the token is for.
+    public static func start(session: URLSession = .shared, now: Date = Date()) async throws -> DeviceAuthorization {
+        let json = try await post(codeURL, ["supports_org_scope": true], session: session)
+        guard let deviceCode = json["device_code"]?.stringValue, !deviceCode.isEmpty,
+              let userCode = json["user_code"]?.stringValue, !userCode.isEmpty,
+              let link = json["verification_uri_complete"]?.stringValue ?? json["verification_uri"]?.stringValue,
+              let url = URL(string: link, relativeTo: consoleURL.appending(path: "")),
+              url.absoluteURL.host() == consoleURL.host(), url.absoluteURL.scheme == "https"
+        else { throw OAuthError("OpenCode sent a sign-in code the app couldn't read. Try again.") }
+        return DeviceAuthorization(
+            deviceCode: deviceCode,
+            userCode: userCode,
+            verificationURL: url.absoluteURL,
+            expiresAt: now.addingTimeInterval(json["expires_in"]?.doubleValue ?? 600),
+            interval: json["interval"]?.doubleValue ?? 5
+        )
+    }
+
+    /// Polls until the user approves the code, denies it or it expires. Cancelling the task stops it.
+    public static func poll(_ authorization: DeviceAuthorization, session: URLSession = .shared) async throws -> OpenCodeTokens {
+        var interval = authorization.interval
+        while Date() < authorization.expiresAt {
+            try await Task.sleep(for: .seconds(interval))
+            do {
+                let json = try await post(tokenURL, [
+                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                    "device_code": .string(authorization.deviceCode),
+                ], session: session)
+                return try tokens(from: json, now: Date())
+            } catch let error as OAuthError {
+                switch error.code {
+                case "authorization_pending": continue
+                case "slow_down": interval += 5
+                case "access_denied": throw OAuthError("The sign-in was denied on OpenCode.", code: error.code)
+                case "expired_token": throw OAuthError("The sign-in code expired. Sign in again.", code: error.code)
+                default: throw error
+                }
+            }
+        }
+        throw OAuthError("The sign-in code expired. Sign in again.", code: "expired_token")
+    }
+
+    /// Fresh tokens; the returned refresh token replaces the old one.
+    public static func refresh(_ tokens: OpenCodeTokens, session: URLSession = .shared, now: Date = Date()) async throws -> OpenCodeTokens {
+        let json = try await post(tokenURL, ["grant_type": "refresh_token", "refresh_token": .string(tokens.refreshToken)], session: session)
+        return try self.tokens(from: json, now: now)
+    }
+
+    /// Refresh errors that mean the sign-in is over.
+    public static let signInAgainCodes: Set<String> = ["invalid_grant", "expired_token", "access_denied", "invalid_token"]
+
+    static func tokens(from json: JSONValue, now: Date) throws -> OpenCodeTokens {
+        guard let access = json["access_token"]?.stringValue, !access.isEmpty,
+              let refresh = json["refresh_token"]?.stringValue, !refresh.isEmpty
+        else { throw OAuthError("OpenCode sent no tokens. Sign in again.") }
+        return OpenCodeTokens(accessToken: access, refreshToken: refresh, expiresAt: now.addingTimeInterval(json["expires_in"]?.doubleValue ?? 3600))
+    }
+
+    /// POSTs JSON with the client id and returns the answer, throwing the OAuth error it carries.
+    static func post(_ url: URL, _ fields: JSONObject, session: URLSession) async throws -> JSONValue {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        var body = fields
+        body["client_id"] = .string(clientID)
+        request.httpBody = Data(JSONValue.object(body).jsonString().utf8)
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let text = String(decoding: data, as: UTF8.self)
+        let json = try? JSONValue.parse(text)
+        if let code = json?["error"]?.stringValue {
+            throw OAuthError("OpenCode sign-in failed (\(status)): \(json?["error_description"]?.stringValue ?? code)", code: code)
+        }
+        guard (200 ..< 300).contains(status), let json else {
+            throw OAuthError("OpenCode sign-in failed (\(status)): \(text.prefix(300))")
+        }
+        return json
+    }
+}
+
+/// A signed-in OpenCode console session, stored in the Keychain as JSON.
+public struct OpenCodeTokens: Codable, Sendable, Hashable {
+    public var accessToken: String
+    public var refreshToken: String
+    public var expiresAt: Date
+
+    public init(accessToken: String, refreshToken: String, expiresAt: Date) {
+        self.accessToken = accessToken
+        self.refreshToken = refreshToken
+        self.expiresAt = expiresAt
+    }
+
+    public func needsRefresh(now: Date = Date()) -> Bool {
+        expiresAt.timeIntervalSince(now) < ChatGPTTokens.refreshMargin
+    }
+}

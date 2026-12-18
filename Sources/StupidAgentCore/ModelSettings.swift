@@ -9,6 +9,8 @@ public enum ModelAccount: Hashable, Sendable, Identifiable, Codable {
     case chatGPT
     /// OpenRouter's OAuth: an API key on the user's OpenRouter account.
     case openRouter
+    /// OpenCode's console sign-in: the user's OpenCode Go subscription, with a refreshed access token.
+    case openCodeGo
     /// A server the user added (`ServerAccount`), by its id.
     case server(String)
 
@@ -22,15 +24,17 @@ public enum ModelAccount: Hashable, Sendable, Identifiable, Codable {
         switch self {
         case .chatGPT: "chatgpt"
         case .openRouter: "openrouter"
+        case .openCodeGo: "opencode-go"
         case .server: "custom"
         }
     }
 
-    /// Saved as a string: `chatGPT`, `openRouter`, `custom` (the legacy server) or `server:<id>`.
+    /// Saved as a string: `chatGPT`, `openRouter`, `openCodeGo`, `custom` (the legacy server) or `server:<id>`.
     private var stringValue: String {
         switch self {
         case .chatGPT: "chatGPT"
         case .openRouter: "openRouter"
+        case .openCodeGo: "openCodeGo"
         case let .server(id): id == Self.legacyServerId ? Self.legacyServerId : "server:\(id)"
         }
     }
@@ -40,6 +44,7 @@ public enum ModelAccount: Hashable, Sendable, Identifiable, Codable {
         switch value {
         case "chatGPT": self = .chatGPT
         case "openRouter": self = .openRouter
+        case "openCodeGo": self = .openCodeGo
         case Self.legacyServerId: self = .server(Self.legacyServerId)
         case _ where value.hasPrefix("server:"): self = .server(String(value.dropFirst("server:".count)))
         default: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown account \(value)"))
@@ -359,11 +364,12 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     /// The chosen model's server, when it's on one.
     public var currentServer: ServerAccount? { server(for: account) }
 
-    /// An account's name: ChatGPT, OpenRouter or the server's.
+    /// An account's name: ChatGPT, OpenRouter, OpenCode Go or the server's.
     public func name(of account: ModelAccount) -> String {
         switch account {
         case .chatGPT: "ChatGPT"
         case .openRouter: "OpenRouter"
+        case .openCodeGo: "OpenCode Go"
         case .server: server(for: account)?.name ?? "Removed Server"
         }
     }
@@ -386,6 +392,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         switch account {
         case .chatGPT: ChatGPTAuth.baseURL
         case .openRouter: ProviderPreset.openRouter.baseURL
+        case .openCodeGo: ProviderPreset.openCodeGo.baseURL
         case .server: server(for: account)?.resolvedBaseURL ?? ""
         }
     }
@@ -399,16 +406,24 @@ public struct ModelSettings: Codable, Hashable, Sendable {
 
     public var providerId: String { providerId(for: account) }
 
-    /// Whether requests go through OpenRouter, which wants to know which app sends them.
-    public var isOpenRouter: Bool {
-        account == .openRouter || currentServer?.preset == .openRouter
+    /// The service behind an account: the signed-in ones' presets, or the server's.
+    public func preset(of account: ModelAccount) -> ProviderPreset? {
+        switch account {
+        case .chatGPT: nil
+        case .openRouter: .openRouter
+        case .openCodeGo: .openCodeGo
+        case .server: server(for: account)?.preset
+        }
     }
+
+    /// Whether requests go through OpenRouter, which wants to know which app sends them.
+    public var isOpenRouter: Bool { preset(of: account) == .openRouter }
 
     /// A model on this account's server.
     func makeModel(id: String, reasoning: Bool, input: [InputModality]) -> Model {
         Model(
             id: id,
-            api: account == .chatGPT ? OpenAIResponses.api : currentServer?.preset.api ?? OpenAICompletions.api,
+            api: account == .chatGPT ? OpenAIResponses.api : preset(of: account)?.api ?? OpenAICompletions.api,
             provider: providerId,
             baseURL: resolvedBaseURL,
             reasoning: reasoning,
@@ -477,7 +492,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     public func isComplete(hasCredential: Bool) -> Bool {
         guard !modelId.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         switch account {
-        case .chatGPT, .openRouter:
+        case .chatGPT, .openRouter, .openCodeGo:
             return hasCredential
         case .server:
             guard let server = currentServer else { return false }
@@ -515,7 +530,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         let set = assistantModelId.trimmingCharacters(in: .whitespaces)
         if !set.isEmpty { return set }
         if isOpenRouter { return KeyboardAssistant.defaultOpenRouterModel }
-        if let fast = currentServer?.preset.fastModelId { return fast }
+        if let fast = preset(of: account)?.fastModelId { return fast }
         // The keyboard can't run the on-device model: it uses the most recent online one on the same account instead.
         if usesOnDeviceModel {
             return recentModels.first { !OnDeviceModel.isOnDevice($0.modelId) && $0.account == account }?.modelId ?? ""
@@ -537,7 +552,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         if isOpenRouter {
             return ["HTTP-Referer": "https://stupidtech.net", "X-Title": "stupid agent"]
         }
-        if currentServer?.preset == .openCodeGo {
+        if preset(of: account) == .openCodeGo {
             return [
                 "x-opencode-session": "ses_" + conversation.uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
                 "User-Agent": "stupid-agent/\(appVersion)",
@@ -572,6 +587,7 @@ public struct SettingsStore: Sendable {
     private static let apiKeyAccount = "apiKey"
     private static let openRouterKeyAccount = "openRouterKey"
     private static let chatGPTTokensAccount = "chatGPTTokens"
+    private static let openCodeTokensAccount = "openCodeTokens"
     /// Not secrets: the install's host id and the client id ChatGPT issued to it, kept across sign-outs.
     private static let chatGPTHostIDKey = "chatGPTHostID"
     private static let chatGPTClientIDKey = "chatGPTClientID"
@@ -669,6 +685,20 @@ public struct SettingsStore: Sendable {
         defaults.set(tokens.clientID, forKey: Self.chatGPTClientIDKey)
     }
 
+    public func openCodeTokens() -> OpenCodeTokens? {
+        guard let json = secret(Self.openCodeTokensAccount) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return try? decoder.decode(OpenCodeTokens.self, from: Data(json.utf8))
+    }
+
+    public func setOpenCodeTokens(_ tokens: OpenCodeTokens?) throws {
+        guard let tokens else { return try setSecret(nil, account: Self.openCodeTokensAccount) }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        try setSecret(String(decoding: try encoder.encode(tokens), as: UTF8.self), account: Self.openCodeTokensAccount)
+    }
+
     /// The client id ChatGPT issued to this install, once it has signed in.
     public func chatGPTClientID() -> String? { defaults.string(forKey: Self.chatGPTClientIDKey) }
 
@@ -685,6 +715,7 @@ public struct SettingsStore: Sendable {
         switch account {
         case .chatGPT: chatGPTTokens() != nil
         case .openRouter: !(openRouterKey() ?? "").isEmpty
+        case .openCodeGo: openCodeTokens() != nil
         case let .server(id): !(apiKey(server: id) ?? "").isEmpty
         }
     }
@@ -733,7 +764,32 @@ public actor Credentials {
             return key
         case .chatGPT:
             return try await chatGPTAccessToken()
+        case .openCodeGo:
+            return try await openCodeAccessToken()
         }
+    }
+
+    private var refreshingOpenCode: Task<OpenCodeTokens, Error>?
+
+    private func openCodeAccessToken() async throws -> String {
+        if let refreshingOpenCode { return try await refreshingOpenCode.value.accessToken }
+        guard let tokens = store.openCodeTokens() else { throw AssistantError("Sign in to OpenCode Go in Settings.") }
+        guard tokens.needsRefresh() else { return tokens.accessToken }
+        let store = store
+        let session = session
+        let task = Task {
+            do {
+                let fresh = try await OpenCodeAuth.refresh(tokens, session: session)
+                try store.setOpenCodeTokens(fresh)
+                return fresh
+            } catch let error as OAuthError where error.code.map(OpenCodeAuth.signInAgainCodes.contains) == true {
+                try? store.setOpenCodeTokens(nil)
+                throw AssistantError("Your OpenCode sign-in ended. Sign in to OpenCode Go again in Settings.")
+            }
+        }
+        refreshingOpenCode = task
+        defer { refreshingOpenCode = nil }
+        return try await task.value.accessToken
     }
 
     private func chatGPTAccessToken() async throws -> String {
