@@ -3,6 +3,36 @@
 import StupidAgentCore
 import SwiftUI
 
+/// A screen in Settings' Connections. Every link in it pushes one of these, and Settings registers their destinations
+/// at its root: a link that builds its screen inline, mixed with value links in one stack, bounces pushes back and
+/// makes Back skip a level.
+enum ConnectionsRoute: Hashable {
+    case list
+    case computer(id: String)
+    case project(ProjectRoute)
+}
+
+extension View {
+    /// The Connections screens, for the root of the stack they're pushed on. The stack itself follows the computers'
+    /// live state (`followsComputers`): a pushed screen's onDisappear would stop it whenever another is pushed over it.
+    func connectionsDestinations(store: ProjectsStore, openChat: @escaping (RemoteChatRoute) -> Void) -> some View {
+        navigationDestination(for: ConnectionsRoute.self) { route in
+            switch route {
+            case .list:
+                ComputersView(store: store, openChat: openChat)
+            case let .computer(id):
+                if let computer = store.computers.first(where: { $0.id == id }) {
+                    ComputerView(store: store, computer: computer, openChat: openChat)
+                }
+            case let .project(route):
+                if let computer = store.computers.first(where: { $0.id == route.computerId }) {
+                    ProjectSessionsView(store: store, computer: computer, route: route, openChat: openChat)
+                }
+            }
+        }
+    }
+}
+
 /// Settings → Connections: the stupid projects instances this app is connected to.
 struct ComputersView: View {
     let store: ProjectsStore
@@ -22,7 +52,7 @@ struct ComputersView: View {
             }
             Section {
                 ForEach(store.computers) { computer in
-                    NavigationLink(value: computer.id) {
+                    NavigationLink(value: ConnectionsRoute.computer(id: computer.id)) {
                         HStack(spacing: 12) {
                             ChatAvatar(connection: computer.connection)
                                 .accessibilityHidden(true)
@@ -51,16 +81,6 @@ struct ComputersView: View {
         }
         .navigationTitle("Connections")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(for: String.self) { id in
-            if let computer = store.computers.first(where: { $0.id == id }) {
-                ComputerView(store: store, computer: computer, openChat: openChat)
-            }
-        }
-        .navigationDestination(for: ProjectRoute.self) { route in
-            if let computer = store.computers.first(where: { $0.id == route.computerId }) {
-                ProjectSessionsView(store: store, computer: computer, route: route, openChat: openChat)
-            }
-        }
         .alert("Add Connection", isPresented: $adding) {
             TextField("my-pc.example.com", text: $address)
                 .textInputAutocapitalization(.never)
@@ -82,7 +102,6 @@ struct ComputersView: View {
             Text("Its sessions keep running.")
         }
         .projectsErrorAlert($error)
-        .followsComputers(store)
     }
 
     private func connect() {
@@ -244,7 +263,7 @@ private struct ComputerView: View {
     }
 
     private func projectRow(_ project: ProjectsState.Project) -> some View {
-        NavigationLink(value: ProjectRoute(computerId: computer.id, path: project.path, name: project.name)) {
+        NavigationLink(value: ConnectionsRoute.project(ProjectRoute(computerId: computer.id, path: project.path, name: project.name))) {
             ProjectRow(title: project.name, detail: [project.lastOpened.map(ProjectRow.ago), project.path].compactMap { $0 }.joined(separator: " · "))
         }
     }

@@ -27,7 +27,7 @@ struct SettingsView: View {
                 accountsSection
 
                 Section {
-                    NavigationLink("Connections") { ComputersView(store: model.projects, openChat: openChat) }
+                    NavigationLink("Connections", value: ConnectionsRoute.list)
                 }
 
                 onDeviceSection
@@ -107,6 +107,7 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .connectionsDestinations(store: model.projects, openChat: openChat)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
@@ -147,6 +148,7 @@ struct SettingsView: View {
                 Text("The browser forgets its cookies, storage and history, and is signed out of every site.")
             }
         }
+        .followsComputers(model.projects)
     }
 
     /// The downloadable model that runs on this iPhone, and when it's used.
