@@ -154,6 +154,9 @@ public enum ProjectsAgent: String, CaseIterable, Decodable, Sendable {
     /// The agents that work in a project's folder.
     public static let coding: [ProjectsAgent] = [.claude, .opencode]
 
+    /// Whether its chats can be deleted from here. OpenCode's API has no way to.
+    public var canDelete: Bool { self != .opencode }
+
     public var name: String {
         switch self {
         case .claude: "Claude Code"

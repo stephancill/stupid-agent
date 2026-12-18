@@ -291,6 +291,13 @@ final class ProjectsStore {
         }
     }
 
+    /// Deletes a session on its computer, for good, and takes it out of the list.
+    func delete(_ session: ProjectsPastSession, on computerId: String) async throws {
+        guard let computer = computers.first(where: { $0.id == computerId }) else { throw ProjectsError("That computer isn't connected anymore.") }
+        try await client(for: computer).deleteChat(session.agent, id: session.id)
+        computer.sessions.removeAll { $0.id == session.id }
+    }
+
     /// Loads the next page of every computer with more.
     func loadMoreSessions() async {
         await withTaskGroup(of: Void.self) { group in

@@ -17,7 +17,8 @@ struct ConversationsView: View {
     @State private var choosingModel = false
     @State private var showComputers = false
     @State private var startingSession = false
-    @State private var pendingDelete: ConversationSummary?
+    @State private var pendingDelete: ChatListItem?
+    @State private var deleteError: String?
     @State private var query = ""
     @State private var order = ChatListOrder()
 
@@ -198,15 +199,28 @@ struct ConversationsView: View {
                 ModelPickerView()
             }
             .alert(
-                "Delete \u{201C}\(pendingDelete?.title ?? "")\u{201D}?",
-                isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
-            ) {
+                "Delete \u{201C}\(pendingDelete.map(title) ?? "")\u{201D}?",
+                isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                presenting: pendingDelete
+            ) { item in
                 Button("Cancel", role: .cancel) {}
-                Button("Delete Chat", role: .destructive) {
-                    if let id = pendingDelete?.id { model.delete(id) }
+                Button("Delete Chat", role: .destructive) { delete(item) }
+            } message: { item in
+                switch item {
+                case .conversation:
+                    Text("This deletes the conversation. Files the agent made stay in your workspace.")
+                case let .remote(chat):
+                    Text("This deletes the conversation on \(chat.computerName). Files the agent made stay there.")
                 }
-            } message: {
-                Text("This deletes the conversation. Files the agent made stay in your workspace.")
+            }
+            .alert(
+                "Couldn\u{2019}t Delete the Chat",
+                isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } }),
+                presenting: deleteError
+            ) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { message in
+                Text(message)
             }
             .onChange(of: path) { model.refresh() }
             .onChange(of: model.openedSubagentLink) { _, link in
@@ -230,7 +244,7 @@ struct ConversationsView: View {
                 .background(NavigationLink(value: ChatRoute.conversation(conversation.id)) { EmptyView() }.opacity(0))
                 .swipeActions {
                     archiveButton(item)
-                    Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = conversation }
+                    deleteButton(item)
                 }
         case let .remote(chat):
             let computer = model.projects.computers.first { $0.id == chat.computerId }
@@ -238,7 +252,37 @@ struct ConversationsView: View {
                 ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: chat.preview, work: computer?.work(in: chat.session), date: chat.session.updated, connection: computer?.connection)
             }
             .buttonStyle(.plain)
-            .swipeActions { archiveButton(item) }
+            .swipeActions {
+                archiveButton(item)
+                if chat.session.agent.canDelete { deleteButton(item) }
+            }
+        }
+    }
+
+    private func deleteButton(_ item: ChatListItem) -> some View {
+        Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = item }
+    }
+
+    private func title(_ item: ChatListItem) -> String {
+        switch item {
+        case let .conversation(conversation): conversation.title
+        case let .remote(chat): chat.session.title
+        }
+    }
+
+    private func delete(_ item: ChatListItem) {
+        switch item {
+        case let .conversation(conversation):
+            model.delete(conversation.id)
+        case let .remote(chat):
+            Task {
+                do {
+                    try await model.projects.delete(chat.session, on: chat.computerId)
+                    model.unarchive(item)
+                } catch {
+                    deleteError = error.localizedDescription
+                }
+            }
         }
     }
 

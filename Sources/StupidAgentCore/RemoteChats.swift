@@ -172,6 +172,16 @@ public extension ProjectsClient {
         let _: Done = try await post("/api/chats/\(agent.rawValue)/stop", ["id": id])
     }
 
+    /// Deletes a session and its messages on the computer, for good. Needs stupid projects from 2026-12-18 or later.
+    func deleteChat(_ agent: ProjectsAgent, id: String) async throws {
+        do {
+            let _: Done = try await post("/api/chats/\(agent.rawValue)/delete", ["id": id])
+        } catch let error as ProjectsError where error.message == "Not found" {
+            // What stupid projects from before deleting answers.
+            throw ProjectsError("Update stupid projects on the computer to delete its chats from here.")
+        }
+    }
+
     func answerChat(_ agent: ProjectsAgent, id: String, request: String, choice: String) async throws {
         let _: Done = try await post("/api/chats/\(agent.rawValue)/answer", ["id": id, "request": request, "choice": choice])
     }
