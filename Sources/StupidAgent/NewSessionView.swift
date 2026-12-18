@@ -34,6 +34,10 @@ struct NewSessionView: View {
         }
     }
 
+    private var recents: [RecentProject] {
+        recentProjects(computers: store.computers.map { (id: $0.id, projects: $0.state?.projects ?? [], sessions: $0.sessions) })
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -42,6 +46,16 @@ struct NewSessionView: View {
                         .disabled(!canChatHere)
                     ForEach(store.computers) { computer in
                         placeRow(.computer(computer.id), title: computer.connection.displayName, detail: computer.statusText, connection: computer.connection)
+                    }
+                }
+                let recents = recents
+                if !recents.isEmpty {
+                    Section("Recents") {
+                        ForEach(recents) { recent in
+                            if let computer = store.computers.first(where: { $0.id == recent.computerId }) {
+                                recentRow(recent, on: computer)
+                            }
+                        }
                     }
                 }
                 if let computer {
@@ -69,7 +83,9 @@ struct NewSessionView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Start", action: start).disabled(!canStart)
+                    Button("Start", action: start)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canStart)
                 }
             }
         }
@@ -106,6 +122,34 @@ struct NewSessionView: View {
         }
         .tint(.primary)
         .accessibilityAddTraits(place == value ? .isSelected : [])
+    }
+
+    /// Starts a chat in the project with the agent last used there; holding it offers the computer's other agents.
+    @ViewBuilder
+    private func recentRow(_ recent: RecentProject, on computer: ProjectsComputer) -> some View {
+        let agents = computer.connection.availableAgents.filter { $0 != .hermes }
+        let agent = recent.agent(among: agents)
+        Button {
+            if let agent { start(recent, on: computer, agent: agent) }
+        } label: {
+            HStack(spacing: 12) {
+                ChatAvatar(connection: computer.connection)
+                    .accessibilityHidden(true)
+                ProjectRow(title: recent.name, detail: [computer.connection.displayName, agent?.name].compactMap { $0 }.joined(separator: " · "))
+            }
+        }
+        .tint(.primary)
+        .disabled(computer.status != .live || agent == nil)
+        .contextMenu {
+            ForEach(agents, id: \.self) { choice in
+                Button(choice.name) { start(recent, on: computer, agent: choice) }
+            }
+        }
+    }
+
+    private func start(_ recent: RecentProject, on computer: ProjectsComputer, agent: ProjectsAgent) {
+        dismiss()
+        openChat(.new(on: computer, agent: agent, project: .existing(path: recent.path, name: recent.name)))
     }
 
     private func start() {
