@@ -160,6 +160,8 @@ final class ProjectsStore {
         for computer in computers {
             computer.task?.cancel()
             computer.task = nil
+            // What it last said is out of date: until the next stream's state, its chats hold their places.
+            computer.hasCurrentState = false
         }
     }
 

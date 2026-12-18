@@ -104,6 +104,8 @@ struct ConversationsView: View {
             }
             .listStyle(.plain)
             .listSectionSeparator(.hidden, edges: .top)
+            // Rows that move, arrive or leave slide into place instead of jumping.
+            .animation(.default, value: items.map(\.id))
             .searchable(text: $query, prompt: "Search")
             .overlay {
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty, items.isEmpty, !hasMore {
@@ -371,7 +373,8 @@ struct ConversationRow: View {
                         .imageScale(.small)
                         .foregroundStyle(.tertiary)
                 }
-                Text(work?.text ?? preview)
+                // An empty string takes no lines, even reserved, so the row would grow when text arrives.
+                Text(Self.nonEmpty(work?.text ?? preview))
                     .font(.subheadline)
                     .foregroundStyle(isRunning ? .primary : .secondary)
                     .lineLimit(2, reservesSpace: true)
@@ -381,6 +384,8 @@ struct ConversationRow: View {
         .padding(.vertical, 4)
         .contentShape(Rectangle())
     }
+
+    private static func nonEmpty(_ text: String) -> String { text.isEmpty ? " " : text }
 
     private var isRunning: Bool {
         if case .running = work { true } else { false }
