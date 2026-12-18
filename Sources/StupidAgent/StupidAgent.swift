@@ -108,6 +108,37 @@ final class AppModel {
     let projects = ProjectsStore()
     /// A tapped link to an agent that the chat on screen started, until it's opened.
     var openedSubagentLink: URL?
+    /// Chats moved out of the list, here and on computers. Kept on this iPhone: computers don't hear of it.
+    private(set) var archived: ArchivedChats = AppModel.loadArchived()
+
+    private static let archivedKey = "archivedChats"
+
+    private static func loadArchived() -> ArchivedChats {
+        guard let data = UserDefaults.standard.data(forKey: archivedKey) else { return ArchivedChats() }
+        do {
+            return try JSONDecoder().decode(ArchivedChats.self, from: data)
+        } catch {
+            fatalError("Couldn't read the archived chats: \(error)")
+        }
+    }
+
+    func archive(_ item: ChatListItem) {
+        archived.archive(item)
+        saveArchived()
+    }
+
+    func unarchive(_ item: ChatListItem) {
+        archived.unarchive(id: item.id)
+        saveArchived()
+    }
+
+    private func saveArchived() {
+        do {
+            UserDefaults.standard.set(try JSONEncoder().encode(archived), forKey: Self.archivedKey)
+        } catch {
+            fatalError("Couldn't save the archived chats: \(error)")
+        }
+    }
 
     init() {
         Connectivity.start()
@@ -423,6 +454,8 @@ final class AppModel {
         sessions[id]?.stop()
         sessions[id] = nil
         try? store.delete(id)
+        archived.unarchive(id: id.uuidString)
+        saveArchived()
         refresh()
     }
 

@@ -7,6 +7,7 @@ import SwiftUI
 private enum ChatRoute: Hashable {
     case conversation(UUID)
     case remote(RemoteChatRoute)
+    case archived
 }
 
 struct ConversationsView: View {
@@ -27,16 +28,24 @@ struct ConversationsView: View {
     private var hasMore: Bool { model.projects.computers.contains { $0.moreSessions != nil } }
 
     /// The chats, with the sessions on connected computers, that have the search text.
-    private var items: [ChatListItem] {
+    private var items: [ChatListItem] { listItems(inArchive: false, query: query) }
+
+    /// The chats not archived, or the archived ones.
+    private func listItems(inArchive: Bool, query: String) -> [ChatListItem] {
         chatListItems(
             conversations: model.conversations,
             computers: model.projects.computers.map { computer in
                 (computer.sessions.map { RemoteChat(computerId: computer.id, computerName: computer.connection.displayName, session: $0) }, computer.moreSessions != nil)
             },
             query: query,
+            archived: model.archived,
+            inArchive: inArchive,
             sort: { order.sort($0, isWorking: isWorking) }
         )
     }
+
+    /// Whether the chat list, or the archived chats, is on screen.
+    private var isOnList: Bool { path.isEmpty || path == [.archived] }
 
     /// Whether an agent is at work in the chat, or may be.
     private func isWorking(_ item: ChatListItem) -> Bool {
@@ -53,6 +62,7 @@ struct ConversationsView: View {
 
     var body: some View {
         let items = items
+        let archivedCount = query.isEmpty ? listItems(inArchive: true, query: "").count : 0
         NavigationStack(path: $path) {
             List {
                 // With no chats yet, the overlay below asks for the account or model instead.
@@ -71,11 +81,18 @@ struct ConversationsView: View {
                         }
                     }
                 }
+                if archivedCount > 0 {
+                    NavigationLink(value: ChatRoute.archived) {
+                        Label("Archived", systemImage: "archivebox")
+                    }
+                    .badge(archivedCount)
+                    .listRowSeparator(.hidden, edges: .top)
+                }
                 ForEach(items) { item in
                     row(item)
                         .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + ConversationRow.textInset }
                         // Messages has no line above the first row.
-                        .listRowSeparator(item.id == items.first?.id ? .hidden : .automatic, edges: .top)
+                        .listRowSeparator(item.id == items.first?.id && archivedCount == 0 ? .hidden : .automatic, edges: .top)
                 }
                 if hasMore {
                     ProgressView()
@@ -91,7 +108,7 @@ struct ConversationsView: View {
             .overlay {
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty, items.isEmpty, !hasMore {
                     ContentUnavailableView.search(text: query)
-                } else if query.isEmpty, items.isEmpty, !hasMore {
+                } else if query.isEmpty, items.isEmpty, archivedCount == 0, !hasMore {
                     if model.isConfigured {
                         ContentUnavailableView {
                             Label("No Chats", systemImage: "bubble.left.and.text.bubble.right")
@@ -123,15 +140,15 @@ struct ConversationsView: View {
                 }
             }
             .refreshable { await model.projects.refreshSessions() }
-            .task(id: path.isEmpty && scenePhase == .active) {
-                guard path.isEmpty, scenePhase == .active else { return }
+            .task(id: isOnList && scenePhase == .active) {
+                guard isOnList, scenePhase == .active else { return }
                 // A launch passes through the list on its way to a new chat.
                 try? await Task.sleep(for: .milliseconds(600))
                 guard !Task.isCancelled else { return }
                 model.projects.start(for: followerId)
                 await model.projects.refreshSessions()
             }
-            .onChange(of: !path.isEmpty || scenePhase == .background) { _, isAway in
+            .onChange(of: !isOnList || scenePhase == .background) { _, isAway in
                 if isAway { model.projects.stop(for: followerId) }
             }
             .navigationTitle("Chats")
@@ -146,6 +163,8 @@ struct ConversationsView: View {
                 case let .remote(route):
                     RemoteChatView(store: model.projects, route: route) { path.append(.remote($0)) }
                         .id(route)
+                case .archived:
+                    ArchivedChatsView(items: { listItems(inArchive: true, query: "") }, row: row)
                 }
             }
             .toolbar {
@@ -208,7 +227,8 @@ struct ConversationsView: View {
                 // The link without its chevron: the row draws one beside the time, as Messages does.
                 .background(NavigationLink(value: ChatRoute.conversation(conversation.id)) { EmptyView() }.opacity(0))
                 .swipeActions {
-                    Button("Delete", role: .destructive) { pendingDelete = conversation }
+                    archiveButton(item)
+                    Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = conversation }
                 }
         case let .remote(chat):
             let computer = model.projects.computers.first { $0.id == chat.computerId }
@@ -216,12 +236,28 @@ struct ConversationsView: View {
                 ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: chat.preview, work: computer?.work(in: chat.session), date: chat.session.updated, connection: computer?.connection)
             }
             .buttonStyle(.plain)
+            .swipeActions { archiveButton(item) }
+        }
+    }
+
+    /// First, so a full swipe archives: it can be undone, unlike Delete.
+    @ViewBuilder private func archiveButton(_ item: ChatListItem) -> some View {
+        if model.archived.contains(item) {
+            Button("Unarchive", systemImage: "tray.and.arrow.up") {
+                withAnimation { model.unarchive(item) }
+            }
+            .tint(.indigo)
+        } else {
+            Button("Archive", systemImage: "archivebox") {
+                withAnimation { model.archive(item) }
+            }
+            .tint(.indigo)
         }
     }
 
     private func open(_ chat: RemoteChat) {
         guard let computer = model.projects.computers.first(where: { $0.id == chat.computerId }) else { return }
-        path = [.remote(.existing(chat.session, on: computer.id))]
+        path.append(.remote(.existing(chat.session, on: computer.id)))
     }
 
     /// Tapping asks where to run the chat; holding starts one straight away, outside any project.
@@ -258,6 +294,33 @@ struct ConversationsView: View {
 
     private func startChat() {
         path = [.conversation(model.newConversation())]
+    }
+}
+
+/// The chats the user archived. Swiping one back returns it to the list.
+private struct ArchivedChatsView<Row: View>: View {
+    /// Read here, so the list follows the model's changes.
+    let items: () -> [ChatListItem]
+    let row: (ChatListItem) -> Row
+
+    var body: some View {
+        let items = items()
+        let inset = ConversationRow.textInset
+        List {
+            ForEach(items) { item in
+                row(item)
+                    .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + inset }
+                    .listRowSeparator(item.id == items.first?.id ? .hidden : .automatic, edges: .top)
+            }
+        }
+        .listStyle(.plain)
+        .listSectionSeparator(.hidden, edges: .top)
+        .overlay {
+            if items.isEmpty {
+                ContentUnavailableView("No Archived Chats", systemImage: "archivebox")
+            }
+        }
+        .navigationTitle("Archived")
     }
 }
 

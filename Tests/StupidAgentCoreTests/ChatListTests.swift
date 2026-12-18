@@ -55,6 +55,25 @@ import Testing
         #expect(titles(chatListItems(conversations: conversations, computers: [([chat("1", at: 20)], true)], query: "MY-PC")) == ["Remote 1"])
     }
 
+    @Test func archivedChatsLeaveTheListUntilTheyChange() {
+        let a = conversation("A", at: 30)
+        var archived = ArchivedChats()
+        archived.archive(.remote(chat("1", at: 20)), now: Date(timeIntervalSince1970: 25))
+        archived.archive(.conversation(a), now: Date(timeIntervalSince1970: 25))
+        let list = { (remoteAt: Double, inArchive: Bool, query: String) in
+            titles(chatListItems(conversations: [a], computers: [([chat("1", at: remoteAt)], false)], query: query, archived: archived, inArchive: inArchive))
+        }
+        // Archived before its last change, the conversation was archived as of that change.
+        #expect(list(20, false, "") == [])
+        #expect(list(20, true, "") == ["A", "Remote 1"])
+        #expect(list(20, false, "remote") == ["Remote 1"])
+        // The session went on after it was archived.
+        #expect(list(40, false, "") == ["Remote 1"])
+        #expect(list(40, true, "") == ["A"])
+        archived.unarchive(id: a.id.uuidString)
+        #expect(list(20, false, "") == ["A"])
+    }
+
     @Test func previews() {
         #expect(chat("1", at: 1).titlePrefix == "app")
         let untitled = ProjectsPastSession(agent: .claude, id: "1", title: "app", preview: "", path: "/p", project: "app", updatedAt: 1)

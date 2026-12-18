@@ -86,12 +86,42 @@ public enum ChatListItem: Identifiable, Hashable, Sendable {
 
 /// The chat list, newest first unless sorted otherwise (`ChatListOrder`): this device's conversations and each computer's sessions loaded so far. A computer
 /// with more to load holds back rows older than its last, which would otherwise move as its next page comes in. A
-/// search shows every match.
-public func chatListItems(conversations: [ConversationSummary], computers: [(chats: [RemoteChat], hasMore: Bool)], query: String, sort: ([ChatListItem]) -> [ChatListItem] = { $0.sorted { $0.updatedAt > $1.updatedAt } }) -> [ChatListItem] {
+/// search shows every match, archived or not. `inArchive` lists the archived chats instead of the others.
+public func chatListItems(conversations: [ConversationSummary], computers: [(chats: [RemoteChat], hasMore: Bool)], query: String, archived: ArchivedChats = ArchivedChats(), inArchive: Bool = false, sort: ([ChatListItem]) -> [ChatListItem] = { $0.sorted { $0.updatedAt > $1.updatedAt } }) -> [ChatListItem] {
     let items = conversations.map(ChatListItem.conversation) + computers.flatMap(\.chats).map(ChatListItem.remote)
     let sorted = sort(items)
     let query = query.trimmingCharacters(in: .whitespaces)
     guard query.isEmpty else { return sorted.filter { $0.matches(query) } }
+    if inArchive { return sorted.filter(archived.contains) }
+    return visible(sorted.filter { !archived.contains($0) }, computers: computers)
+}
+
+/// Rows a computer with more to load would move once its next page comes in are held back.
+private func visible(_ sorted: [ChatListItem], computers: [(chats: [RemoteChat], hasMore: Bool)]) -> [ChatListItem] {
     guard let oldest = computers.filter(\.hasMore).compactMap({ $0.chats.last?.session.updated }).max() else { return sorted }
     return sorted.filter { $0.updatedAt >= oldest }
+}
+
+/// Chats the user archived, by `ChatListItem.id`, with when. A chat that changes after it was archived comes back to
+/// the list, so a computer's session that goes on isn't missed.
+public struct ArchivedChats: Codable, Hashable, Sendable {
+    public private(set) var dates: [String: Date]
+
+    public init(dates: [String: Date] = [:]) {
+        self.dates = dates
+    }
+
+    public func contains(_ item: ChatListItem) -> Bool {
+        guard let archivedAt = dates[item.id] else { return false }
+        return item.updatedAt <= archivedAt
+    }
+
+    public mutating func archive(_ item: ChatListItem, now: Date = Date()) {
+        // Never before its last change, whatever the clocks say, or it would come straight back.
+        dates[item.id] = max(now, item.updatedAt)
+    }
+
+    public mutating func unarchive(id: String) {
+        dates[id] = nil
+    }
 }
