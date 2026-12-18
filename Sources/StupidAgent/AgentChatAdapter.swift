@@ -212,7 +212,8 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         case .user:
             return ChatMessage(id: entry.id, sender: Self.user, timestamp: entry.timestamp, text: entry.text?.isEmpty == false ? entry.text : nil, embeds: entry.files.map(embed(for:)), isOwn: true, isSending: entry.isSending)
         case .agent:
-            return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: entry.text, isMarkdown: true, embeds: entry.files.map(embed(for:)), isOwn: false)
+            let embeds = entry.files.map(embed(for:)) + entry.toolImages.compactMap(embed(for:))
+            return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: entry.text, isMarkdown: true, embeds: embeds, isOwn: false)
         case .steps:
             // Activities only, so the kit draws them without a bubble.
             return ChatMessage(id: entry.id, sender: Self.agentUser, timestamp: entry.timestamp, text: nil, embeds: [.activity(group(for: entry.steps))], isOwn: false)
@@ -228,6 +229,34 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     private func embed(for path: String) -> ChatEmbed {
         let url = (try? app.workspace.resolve(path)) ?? app.workspace.root.appending(path: path)
         return Self.embed(for: url, name: url.lastPathComponent)
+    }
+
+    /// An image a tool returned, such as a screenshot. Written to the caches folder the first time it's shown, and
+    /// again if iOS has cleared it since: the transcript keeps the data.
+    private func embed(for image: ToolImage) -> ChatEmbed? {
+        Self.url(for: image, conversation: session.conversation.id).map { Self.embed(for: $0, name: "Screenshot") }
+    }
+
+    /// A tool image's file in the caches folder, written when it isn't there.
+    static func url(for image: ToolImage, conversation: UUID) -> URL? {
+        let url = toolImagesFolder(conversation: conversation)
+            .appending(path: fileName(for: image.id) + (image.mimeType == "image/png" ? ".png" : ".jpg"))
+        if !FileManager.default.fileExists(atPath: url.path) {
+            guard let data = Data(base64Encoded: image.data) else { return nil }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard (try? data.write(to: url, options: .atomic)) != nil else { return nil }
+        }
+        return url
+    }
+
+    /// Where a conversation's tool images are cached; deleting the conversation deletes it.
+    static func toolImagesFolder(conversation: UUID) -> URL {
+        URL.cachesDirectory.appending(path: "tool-images/\(conversation.uuidString)", directoryHint: .isDirectory)
+    }
+
+    /// A tool call id as a file name: providers' ids can hold characters a path can't.
+    private static func fileName(for id: String) -> String {
+        String(id.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" })
     }
 
     /// A file on the phone: an image shows itself and opens full screen, a video shows its first frame and plays full

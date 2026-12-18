@@ -456,6 +456,7 @@ final class AppModel {
         sessions[id]?.stop()
         sessions[id] = nil
         try? store.delete(id)
+        try? FileManager.default.removeItem(at: AgentChatAdapter.toolImagesFolder(conversation: id))
         archived.unarchive(id: id.uuidString)
         saveArchived()
         refresh()

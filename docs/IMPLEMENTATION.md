@@ -578,6 +578,7 @@ API key.
 - **Kit settings:** the kit's `ChatKit` launch settings (network icon, events) are left at their defaults.
 
 - **Images the agent reads:** a `read` whose result has an image shows the file after the steps, as an agent message with no text (`ChatEntry.files`). Several in one response share a message. The chat shows the file as it is now, so one changed later shows its new contents.
+- **Images tools return:** screenshots from `use_view` and `browser` (and any other tool's image except `read`'s) show after the steps the same way, in the same message as the response's `read` images (`ChatEntry.toolImages`, compared by id so updates don't hash the data). They exist only as base64 in the saved transcript, so the adapter writes each to `Caches/tool-images/<conversation>/<call id>-<position>.jpg` the first time it's shown and again if iOS has cleared the cache; deleting the conversation deletes its folder. Verified in a simulator with a saved conversation holding a view and a browser screenshot: both showed as an album, and again after the cache folder was deleted.
 
 ## Verified
 

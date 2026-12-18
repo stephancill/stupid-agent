@@ -21,6 +21,8 @@ public struct ChatEntry: Identifiable, Hashable, Sendable {
     public var text: String?
     /// The workspace paths of the files a user message carries, or of images the agent looked at.
     public var files: [String]
+    /// Images tools returned, such as screenshots of a view or a page, shown after the steps that took them.
+    public var toolImages: [ToolImage]
     public var steps: [ChatStep]
     public var timestamp: Date
     /// A user message the agent hasn't taken in yet.
@@ -30,17 +32,36 @@ public struct ChatEntry: Identifiable, Hashable, Sendable {
     /// A notice for a failed response, which can be retried.
     public var isError: Bool
 
-    public init(id: String, kind: Kind, text: String? = nil, files: [String] = [], steps: [ChatStep] = [], timestamp: Date, isSending: Bool = false, isStreaming: Bool = false, isError: Bool = false) {
+    public init(id: String, kind: Kind, text: String? = nil, files: [String] = [], toolImages: [ToolImage] = [], steps: [ChatStep] = [], timestamp: Date, isSending: Bool = false, isStreaming: Bool = false, isError: Bool = false) {
         self.id = id
         self.kind = kind
         self.text = text
         self.files = files
+        self.toolImages = toolImages
         self.steps = steps
         self.timestamp = timestamp
         self.isSending = isSending
         self.isStreaming = isStreaming
         self.isError = isError
     }
+}
+
+/// An image a tool returned, kept in the transcript as base64. Compared by id alone: a tool result never changes, and
+/// comparing the data would cost a pass over it on every update.
+public struct ToolImage: Hashable, Sendable {
+    /// Unique within the conversation: the tool call's id and the image's place in its result.
+    public var id: String
+    public var data: String
+    public var mimeType: String
+
+    public init(id: String, data: String, mimeType: String) {
+        self.id = id
+        self.data = data
+        self.mimeType = mimeType
+    }
+
+    public static func == (lhs: ToolImage, rhs: ToolImage) -> Bool { lhs.id == rhs.id }
+    public func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
 /// One step of the agent's work.
@@ -137,11 +158,16 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
         var stepsStart = 0
         // Images the steps read, shown after them.
         var images: [String] = []
+        // Images tools returned, shown the same way.
+        var toolImages: [ToolImage] = []
         func flushSteps(streaming: Bool) {
             if !steps.isEmpty { appendSteps(steps, id: "\(id)-s\(stepsStart)", timestamp: timestamp, streaming: streaming) }
-            if !images.isEmpty { entries.append(ChatEntry(id: "\(id)-i\(stepsStart)", kind: .agent, files: images, timestamp: timestamp)) }
+            if !images.isEmpty || !toolImages.isEmpty {
+                entries.append(ChatEntry(id: "\(id)-i\(stepsStart)", kind: .agent, files: images, toolImages: toolImages, timestamp: timestamp))
+            }
             steps = []
             images = []
+            toolImages = []
         }
         func addStep(_ step: ChatStep, at index: Int) {
             if steps.isEmpty { stepsStart = index }
@@ -183,6 +209,13 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
                 if call.name == "read", let result, !result.isError, let path = call.arguments["path"]?.stringValue,
                    result.content.contains(where: { if case .image = $0 { true } else { false } }), !images.contains(path) {
                     images.append(path)
+                } else if call.name != "read", let result {
+                    // read's image is a workspace file, shown by its path above; other tools' exist only in the result.
+                    for (position, content) in result.content.enumerated() {
+                        if case let .image(image) = content {
+                            toolImages.append(ToolImage(id: "\(call.id)-\(position)", data: image.data, mimeType: image.mimeType))
+                        }
+                    }
                 }
             }
         }

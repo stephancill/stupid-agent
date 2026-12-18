@@ -109,4 +109,21 @@ import Testing
         #expect(entries.map(\.files) == [[], ["a.png", "c.png"], [], []])
         #expect(Set(entries.map(\.id)).count == entries.count)
     }
+
+    @Test func imagesToolsReturn() {
+        func call(_ id: String, _ name: String) -> AssistantContent { .toolCall(ToolCall(id: id, name: name, arguments: [:])) }
+        func result(_ id: String, _ name: String, images: Int) -> AgentMessage {
+            let content: [UserContent] = [.text(TextContent(text: "snapshot"))] + (0..<images).map { _ in .image(ImageContent(data: "AAAA", mimeType: "image/jpeg")) }
+            return .llm(.toolResult(ToolResultMessage(toolCallId: id, toolName: name, content: content, isError: false)))
+        }
+        let messages: [AgentMessage] = [
+            .llm(.assistant(AssistantMessage(content: [call("v", useViewToolName), call("b", browserToolName), call("s", useViewToolName)], api: "a", provider: "p", model: "m", stopReason: .stop))),
+            result("v", useViewToolName, images: 1), result("b", browserToolName, images: 1), result("s", useViewToolName, images: 0),
+        ]
+        let entries = chatEntries(messages: messages, streaming: nil, runningToolCalls: [], isRunning: false)
+        #expect(entries.map(\.kind) == [.steps, .agent])
+        // The id names the call and the image's place in its result, after the text.
+        #expect(entries.last?.toolImages.map(\.id) == ["v-1", "b-1"])
+        #expect(entries.last?.files == [])
+    }
 }
