@@ -579,3 +579,5 @@ API key.
 - Build 23 (1.0.0, 2026-12-16) sends voice messages as text, takes pasted and dropped files (stupid chatkit 0.10.25),
   reviews the agent's actions with a model instead of asking, and shows replies in computers' chats whole. Shipped
   locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
+- Build 24 (1.0.0, 2026-12-18) adds OpenCode Go accounts. Shipped locally; `VALID` and in internal TestFlight
+  (`IN_BETA_TESTING`).
