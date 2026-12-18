@@ -620,3 +620,7 @@ API key.
 - Build 26 (1.0.0, 2026-12-18) swipes chats to archive or delete (a computer's Claude Code and Hermes chats too),
   filters Choose Model by account, and tries the agent's views out of the user's sight. Build 25 was taken in App
   Store Connect without being recorded here. Shipped locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
+- Build 27 (1.0.0, 2026-12-18) moves computers into Settings as Connections, adds chat info from the title (the
+  chat's views and images), drawing on, cropping, rotating and zooming photos before sending them, a ring around a
+  busy chat's avatar, screenshots from tools shown inline, Stop ending a run while the model responds, keeping a turn
+  when the app is closed mid-reply, and New Chat's agent and project right below Run On. Shipped locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
