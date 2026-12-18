@@ -9,6 +9,8 @@ import SwiftUI
 struct ChatAvatar: View {
     /// Nil for this device.
     var connection: ProjectsConnection?
+    /// Whether an agent is at work in the chat: a ring turns around the avatar.
+    var isWorking = false
 
     static let size: CGFloat = 44
 
@@ -26,6 +28,12 @@ struct ChatAvatar: View {
             .foregroundStyle(.white)
             .frame(width: Self.size, height: Self.size)
             .background(Circle().fill(Self.color(for: connection).gradient))
+            .overlay {
+                if isWorking {
+                    WorkingRing(color: Self.color(for: connection))
+                        .padding(-4)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if connection != nil {
                     Image(systemName: "desktopcomputer")
@@ -40,6 +48,26 @@ struct ChatAvatar: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(connection.map { "On \($0.displayName)" } ?? "")
             .accessibilityHidden(connection == nil)
+    }
+}
+
+/// An arc turning around an avatar while its chat's agent works; a still ring with Reduce Motion.
+private struct WorkingRing: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if reduceMotion {
+            Circle().stroke(color, lineWidth: 2)
+        } else {
+            TimelineView(.animation) { context in
+                let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
+                Circle()
+                    .trim(from: 0, to: 0.3)
+                    .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.degrees(turn * 360))
+            }
+        }
     }
 }
 

@@ -401,7 +401,7 @@ struct ConversationRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            ChatAvatar(connection: connection)
+            ChatAvatar(connection: connection, isWorking: isRunning)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     styledTitle
