@@ -475,7 +475,10 @@ API key.
   and new chats start on it. Settings has no Model section any more.
 - **Choose Model…** (`ModelPickerView`): every usable account's `GET /models`, loaded together and kept for the
   launch, in a section per account (the chosen model's first), searchable, with a brain and a photo icon on models
-  that think or see images, and "Use …" for a typed id on each account.
+  that think or see images. Under the field, filter pills (This iPhone, then each account) narrow it to some sources:
+  `FilterPillBar` and `FilterPill` in `FilterPills.swift`, copied from stupid social's Search (a tap selects one, a
+  long press starts selecting several, the clear button ends it). Only listed models can be chosen: the "Use …" rows
+  for a typed id are gone, so a server that lists no models has none to choose.
 - **Detection, no toggles:** a model's `reasoning` and `acceptsImages` are set when it's chosen
   (`ListedModel` in `ModelCapabilities.swift`). The model list says first where it can: OpenRouter's
   `supported_parameters` (`reasoning`) and `architecture.input_modalities`, Anthropic's `capabilities.thinking` and

@@ -33,6 +33,7 @@ Sources/
     SSHSettingsView.swift # Settings → SSH: the app's public key, a new key, known computers
     AccountsView.swift    # Account rows, Add Account (sign in or a server and key), an account's settings
     ModelPickerView.swift # Choose Model…: every account's models, with what each supports
+    FilterPills.swift     # Filter pills under a search field (from stupid social), for Choose Model…
     BrowserSignIn.swift   # Loopback callback server and web sign-in sheet for ChatGPT and OpenRouter
     KeyboardSetupView.swift # Keyboard assistant permissions and setup steps
     AlarmScheduler.swift  # Runs the keyboard's alarm requests with AlarmKit (stupidagent://alarms)

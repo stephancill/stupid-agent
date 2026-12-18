@@ -3,8 +3,14 @@
 import StupidAgentCore
 import SwiftUI
 
-/// Every model each account lists, searchable, for the model menu's "Choose Model…". Thinking and images follow what
-/// the chosen model supports. A typed id no list has can be used on any account.
+/// Where models come from, for the picker's filter pills.
+private enum ModelSource: Hashable {
+    case onDevice
+    case account(ModelAccount)
+}
+
+/// Every model each account lists, searchable and narrowed to some accounts with pills under the field, for the model
+/// menu's "Choose Model…". Thinking and images follow what the chosen model supports.
 struct ModelPickerView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -12,6 +18,7 @@ struct ModelPickerView: View {
     @State private var loadErrors: [ModelAccount: String] = [:]
     @State private var catalog: ModelCatalog?
     @State private var query = ""
+    @State private var sources: Set<ModelSource> = []
     @State private var loading = true
     @State private var selecting: String?
     @State private var selectError: String?
@@ -32,27 +39,56 @@ struct ModelPickerView: View {
         return usable.filter { $0 == app.settings.account } + usable.filter { $0 != app.settings.account }
     }
 
+    /// The sources the pills offer: this iPhone where it can run the model, then the accounts.
+    private var allSources: [ModelSource] {
+        (OnDevice.isSupported ? [.onDevice] : []) + accounts.map { .account($0) }
+    }
+
+    /// Whether a source's models show: every source's while no pill is selected.
+    private func shows(_ source: ModelSource) -> Bool {
+        sources.isEmpty || sources.contains(source)
+    }
+
+    private var showsOnDevice: Bool {
+        OnDevice.isSupported && shows(.onDevice) && (trimmedQuery.isEmpty || OnDevice.model.name.localizedCaseInsensitiveContains(trimmedQuery))
+    }
+
+    private var shownAccounts: [ModelAccount] {
+        accounts.filter { shows(.account($0)) }
+    }
+
+    private var hasResults: Bool {
+        showsOnDevice || shownAccounts.contains { !matches(on: $0).isEmpty || loadErrors[$0] != nil }
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                if !trimmedQuery.isEmpty, !accounts.contains(where: { models[$0]?.contains { $0.id == trimmedQuery } == true }) {
-                    Section {
-                        ForEach(accounts) { account in
-                            Button(accounts.count == 1 ? "Use \u{201C}\(trimmedQuery)\u{201D}" : "Use \u{201C}\(trimmedQuery)\u{201D} on \(app.settings.name(of: account))") {
-                                select(ListedModel(id: trimmedQuery), on: account)
+                if allSources.count > 1 {
+                    // A header rather than a row, which the inset-grouped card clipped at its edge; out by the
+                    // header's inset, so the pills scroll to the screen's edges and line up with the search field.
+                    Section {} header: {
+                        FilterPillBar(selection: $sources) {
+                            ForEach(allSources, id: \.self) { source in
+                                FilterPill(filter: source, selection: $sources) {
+                                    Text(name(of: source))
+                                }
                             }
                         }
+                        .textCase(nil)
+                        .padding(.horizontal, -16)
                     }
+                    .listSectionSpacing(.compact)
                 }
                 if let selectError {
                     Section {
                         Text(selectError).foregroundStyle(.red)
                     }
                 }
-                if OnDevice.isSupported, trimmedQuery.isEmpty || OnDevice.model.name.localizedCaseInsensitiveContains(trimmedQuery) {
+                if showsOnDevice {
                     onDeviceSection
                 }
-                ForEach(accounts) { account in
+                ForEach(shownAccounts) { account in
                     let listed = matches(on: account)
                     if !listed.isEmpty || loadErrors[account] != nil {
                         Section {
@@ -73,11 +109,11 @@ struct ModelPickerView: View {
                     ProgressView()
                 } else if accounts.isEmpty, !OnDevice.isSupported {
                     ContentUnavailableView("No Accounts", systemImage: "person.crop.circle.badge.plus", description: Text("Add an account in Settings to choose its models."))
-                } else if !trimmedQuery.isEmpty, accounts.isEmpty {
+                } else if !trimmedQuery.isEmpty, !hasResults {
                     ContentUnavailableView.search(text: trimmedQuery)
                 }
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search or Type a Model ID")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .navigationTitle("Model")
@@ -88,6 +124,13 @@ struct ModelPickerView: View {
                 }
             }
             .task { await load() }
+        }
+    }
+
+    private func name(of source: ModelSource) -> String {
+        switch source {
+        case .onDevice: "This iPhone"
+        case let .account(account): app.settings.name(of: account)
         }
     }
 
@@ -172,7 +215,7 @@ struct ModelPickerView: View {
             do {
                 let listed = try await load.value
                 models[account] = listed
-                if listed.isEmpty { loadErrors[account] = "The server listed no models. Type a model ID to use it." }
+                if listed.isEmpty { loadErrors[account] = "The server listed no models." }
             } catch {
                 loadErrors[account] = "Couldn't load the models: \(error.localizedDescription)"
             }
