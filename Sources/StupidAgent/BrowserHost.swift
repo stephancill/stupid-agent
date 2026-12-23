@@ -8,18 +8,348 @@ import SwiftUI
 import UIKit
 import WebKit
 
-/// The in-app browser the agent drives (`browser` tool): a `WKWebView` per tab, with the default website data store
-/// so logins persist. One tab is the current one: the sheet shows it and actions apply to it. While the agent uses it, it shows in a sheet that stops at half height without
-/// dimming the chat, so the user sees both and can step in, such as to sign in.
+/// The in-app browser the agent drives (`browser` tool). Tabs belong to a conversation (`BrowserTabs`): each has its
+/// own, and they show only in its chat. Logins are shared by all of them.
+///
+/// While the agent uses the browser in the chat on screen, it shows in a sheet that stops at half height without
+/// dimming the chat, so the user sees both and can step in, such as to sign in. In a chat that isn't on screen the
+/// agent's pages run without the sheet.
 ///
 /// Closing the sheet (its button or a swipe down) minimizes the browser, as Telegram does its in-app browser: a bar at
-/// the bottom of the app shows the page and stays across screens; the page keeps running, and the agent keeps using it
-/// without bringing the sheet back. Tapping the bar opens the sheet again; its × ends the session (every tab closes,
-/// logins stay), and the agent's next action opens the sheet again.
+/// the bottom of the chat shows the page; the page keeps running, and the agent keeps using it without bringing the
+/// sheet back. Tapping the bar opens the sheet again; its × ends the session (every tab closes, logins stay), and the
+/// agent's next action opens the sheet again. Leaving the chat puts the sheet and the bar away; coming back to a chat
+/// with pages open shows its bar.
+@MainActor
+final class BrowserHost: NSObject, UISheetPresentationControllerDelegate {
+    private var sessions: [UUID: BrowserTabs] = [:]
+    /// The conversation whose chat is on screen, which the sheet and the bar belong to.
+    private(set) var visible: UUID?
+    private var navigation: UINavigationController?
+    /// What the minimized bar shows; the app's root view draws it (`BrowserBarView`).
+    let bar = BrowserBarState()
+    private var barObservations: [NSKeyValueObservation] = []
+
+    /// The tabs of the chat on screen, when it has used the browser.
+    private var shown: BrowserTabs? { visible.flatMap { sessions[$0] } }
+
+    private func tabs(for conversation: UUID) -> BrowserTabs {
+        if let tabs = sessions[conversation] { return tabs }
+        let tabs = BrowserTabs(conversation: conversation, host: self)
+        sessions[conversation] = tabs
+        return tabs
+    }
+
+    /// The browser as one conversation's agent drives it: its own tabs.
+    func driver(for conversation: UUID) -> any BrowserDriver {
+        ConversationBrowser(host: self, conversation: conversation)
+    }
+
+    fileprivate func perform(_ action: BrowserAction, in conversation: UUID) async throws -> BrowserResult {
+        try await tabs(for: conversation).perform(action)
+    }
+
+    /// The chat on screen changed (nil: no conversation's chat, such as the Chats list). The sheet and the bar of the
+    /// chat that was showing go, its pages keep running, and a chat with pages open shows its bar.
+    func setVisibleChat(_ conversation: UUID?) {
+        guard conversation != visible else { return }
+        collapsing = false
+        if let navigation, navigation.presentingViewController != nil {
+            shown?.minimized = shown?.hasPages ?? false
+            navigation.dismiss(animated: false)
+        }
+        navigation = nil
+        hideBar(animated: true)
+        visible = conversation
+        if let tabs = shown, tabs.hasPages {
+            tabs.minimized = true
+            bar.card = nil
+            bar.isRevealed = true
+            showBar()
+        }
+    }
+
+    /// A conversation was deleted: its tabs close.
+    func close(conversation: UUID) {
+        if conversation == visible { setVisibleChat(nil) }
+        sessions[conversation]?.closeAll()
+        sessions[conversation] = nil
+    }
+
+    /// Before an action: the browser shows in its chat unless the user minimized it.
+    fileprivate func willAct(_ tabs: BrowserTabs) {
+        if tabs.conversation == visible, !tabs.minimized { show() }
+    }
+
+    /// The sheet and the bar follow the current tab of the chat on screen.
+    fileprivate func currentTabChanged(in tabs: BrowserTabs) {
+        guard tabs.conversation == visible else { return }
+        browserController?.display(tabs.webView)
+        if !barObservations.isEmpty { observeBar() }
+    }
+
+    #if targetEnvironment(simulator)
+    /// A stand-in conversation for the test link when no chat is on screen.
+    private static let testConversation = UUID()
+
+    /// Simulator test hook: `stupidagent://browser-test?args=<JSON tool arguments>` runs the browser tool as the
+    /// agent of the chat on screen would (without one, as a conversation that's never on screen) and writes what
+    /// the model would see to `browser-test.txt` in the workspace. Device builds don't have it.
+    func runTestLink(_ url: URL, workspace: Workspace) {
+        guard url.scheme == "stupidagent", url.host() == "browser-test",
+              let json = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "args" })?.value,
+              let arguments = try? JSONDecoder().decode(JSONObject.self, from: Data(json.utf8)) else { return }
+        let output = workspace.root.appendingPathComponent("browser-test.txt")
+        let driver = driver(for: visible ?? Self.testConversation)
+        Task {
+            var text: String
+            do {
+                let result = try await browserTool(driver: driver, acceptsImages: true).execute("test", arguments) { _ in }
+                text = result.content.map { content -> String in
+                    switch content {
+                    case let .text(block): block.text
+                    case let .image(image): "[image \(image.data.count) base64 characters]"
+                    }
+                }.joined(separator: "\n")
+            } catch {
+                text = "Error: \(error.localizedDescription)"
+            }
+            try? Data(text.utf8).write(to: output)
+        }
+    }
+    #endif
+
+    /// Deletes cookies, storage and caches, which signs the browser out of every site.
+    func clearData() async {
+        await WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+    }
+
+    private var browserController: BrowserViewController? {
+        navigation?.viewControllers.first as? BrowserViewController
+    }
+
+    /// The sheet's Close Tab: closes the current tab, and with the last one the browser.
+    private func closeFromMenu() {
+        guard let tabs = shown else { return }
+        if tabs.count > 1 {
+            tabs.closeCurrent()
+        } else {
+            navigation?.dismiss(animated: true)
+            navigation = nil
+            end()
+        }
+    }
+
+    // MARK: Sheet
+
+    /// The sheet's smallest height: the bar's, which it collapses to when minimized before the bar takes its place.
+    private static let minimizedDetent = UISheetPresentationController.Detent.Identifier("minimized")
+
+    /// Shows the browser if it isn't showing; does nothing while the app is in the background. `completion` runs once
+    /// the sheet is up, or at once when it isn't shown. `minimized` presents it, without animation, at the bar's
+    /// height, for `expand` to grow it from there.
+    private func show(minimized collapsed: Bool = false, completion: (() -> Void)? = nil) {
+        if let navigation, navigation.presentingViewController != nil { completion?(); return }
+        guard let tabs = shown, UIApplication.shared.applicationState != .background, let top = ViewHost.topController() else { completion?(); return }
+        let controller = BrowserViewController(
+            webView: tabs.webView,
+            onMinimize: { [weak self] in self?.minimizeFromButton() },
+            tabs: { [weak self] in self?.shown?.menuTabs() ?? [] },
+            onSelectTab: { [weak self] in self?.shown?.select(id: $0) },
+            onCloseTab: { [weak self] in self?.closeFromMenu() })
+        let navigation = UINavigationController(rootViewController: controller)
+        // A swipe down stops at the bar's height, which minimizes, rather than dismissing.
+        navigation.isModalInPresentation = true
+        if let sheet = navigation.sheetPresentationController {
+            sheet.delegate = self
+            sheet.detents = [.custom(identifier: Self.minimizedDetent) { _ in BrowserBarView.height }, .medium(), .large()]
+            sheet.selectedDetentIdentifier = collapsed ? Self.minimizedDetent : .medium
+            sheet.largestUndimmedDetentIdentifier = .medium
+            sheet.prefersGrabberVisible = true
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+        }
+        self.navigation = navigation
+        // The chat's keyboard would cover the half-height sheet: put it away first.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        top.present(navigation, animated: !collapsed, completion: completion)
+    }
+
+    /// A swipe down to the smallest height minimizes, as the chevron does; a drag back up from it while it's still
+    /// settling keeps the sheet.
+    func sheetPresentationControllerDidChangeSelectedDetentIdentifier(_ sheet: UISheetPresentationController) {
+        if sheet.selectedDetentIdentifier == Self.minimizedDetent {
+            beginMinimizing()
+        } else if collapsing {
+            collapsing = false
+            shown?.minimized = false
+            hideBar(animated: true)
+        }
+    }
+
+    func presentationControllerDidDismiss(_: UIPresentationController) {
+        navigation = nil
+    }
+
+    // MARK: Minimized
+
+    /// How the bar comes and goes, and the screen above makes room for it: about as long as the sheet takes to move.
+    private static let barAnimation = Animation.smooth(duration: 0.35)
+    /// The sheet is collapsing into the bar.
+    private var collapsing = false
+
+    /// The sheet's chevron: the sheet collapses to the bar's height and the bar takes its place.
+    private func minimizeFromButton() {
+        guard let sheet = navigation?.sheetPresentationController else { return }
+        sheet.animateChanges { sheet.selectedDetentIdentifier = Self.minimizedDetent }
+        beginMinimizing()
+    }
+
+    /// While the sheet collapses, the bar comes in under it and the screen above eases up to make room; once the sheet
+    /// has settled at the bar's height, it fades out over the bar and goes. Before, the sheet slid off the screen past
+    /// a bar that was already there.
+    private func beginMinimizing() {
+        guard !collapsing else { return }
+        guard let tabs = shown, tabs.hasPages else {
+            // No page to come back to: just close.
+            navigation?.dismiss(animated: true)
+            return
+        }
+        tabs.minimized = true
+        collapsing = true
+        bar.card = nil
+        bar.isRevealed = false
+        showBar()
+        Task { await finishMinimizing() }
+    }
+
+    /// Waits for the sheet to stop moving at the bar's height, puts the bar in its place as a card, fades the sheet
+    /// out over it and docks the bar.
+    private func finishMinimizing() async {
+        var lastFrame: CGRect?
+        var still = 0
+        let deadline = ContinuousClock.now + .seconds(2)
+        while collapsing, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(16))
+            let frame = navigation?.presentationController?.presentedView?.frame
+            still = frame == lastFrame ? still + 1 : 0
+            lastFrame = frame
+            if still >= 3 { break }
+        }
+        guard collapsing, let navigation else { return }
+        collapsing = false
+        let sheetView = navigation.presentationController?.presentedView
+        if let sheetView, let card = Self.card(for: sheetView) {
+            bar.card = card
+        }
+        bar.isRevealed = true
+        // A frame for the card to draw under the sheet before the sheet fades.
+        try? await Task.sleep(for: .milliseconds(30))
+        UIView.animate(withDuration: 0.15, animations: { sheetView?.alpha = 0 }) { [weak self] _ in
+            navigation.dismiss(animated: false) {
+                sheetView?.alpha = 1
+                if self?.navigation === navigation { self?.navigation = nil }
+            }
+            withAnimation(Self.dockAnimation) { self?.bar.card = nil }
+        }
+    }
+
+    /// How the bar moves between the sheet's card and the dock.
+    private static let dockAnimation = Animation.smooth(duration: 0.3)
+
+    /// The sheet's floating card, measured from its view: inset from the sides, lifted off the bottom, and its
+    /// corner radius (on the view or the container around it).
+    private static func card(for sheetView: UIView) -> BrowserBarCard? {
+        guard let window = sheetView.window else { return nil }
+        let frame = sheetView.convert(sheetView.bounds, to: nil)
+        var radius: CGFloat = 0
+        var view: UIView? = sheetView
+        while let current = view, current !== window {
+            radius = max(radius, current.layer.cornerRadius)
+            view = current.superview
+        }
+        return BrowserBarCard(frame: frame, radius: radius > 0 ? radius : 32)
+    }
+
+    /// Opens the sheet again from the bar: the sheet takes the bar's place at the bar's height, which it nearly
+    /// covers, and grows at once, while the screen above eases back down. (Fading the
+    /// sheet in over the bar left the screen blank for a moment: iOS draws the sheet's glass background outside the
+    /// view that fades.)
+    func expand() {
+        shown?.minimized = false
+        collapsing = false
+        show(minimized: true)
+        // From the next frame, when the sheet is on screen over the bar: hide the bar at once (it would show sliding
+        // away under the floating sheet, and a frame earlier the screen under it shows), let the screen above ease
+        // back down, and grow the sheet, rather than after its presentation completes, which held it at the bar's
+        // height for a moment.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            bar.isRevealed = false
+            hideBar(animated: true)
+            guard let sheet = navigation?.sheetPresentationController else { return }
+            sheet.animateChanges { sheet.selectedDetentIdentifier = .medium }
+        }
+    }
+
+    /// The bar's ×: the chat's tabs close and the bar goes; cookies and logins stay. The next action starts at tab 1.
+    func end() {
+        hideBar(animated: true)
+        shown?.minimized = false
+        shown?.closeAll()
+    }
+
+    private func showBar() {
+        observeBar()
+        withAnimation(Self.barAnimation) { bar.isShown = true }
+    }
+
+    /// Follows the current tab's title and loading in the bar.
+    private func observeBar() {
+        guard let webView = shown?.openWebView else { return }
+        barObservations = [
+            webView.observe(\.title) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshBar() } },
+            webView.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshBar() } },
+            webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshBar() } },
+        ]
+        refreshBar()
+    }
+
+    private func hideBar(animated: Bool) {
+        if animated {
+            withAnimation(Self.barAnimation) { bar.isShown = false }
+        } else {
+            bar.isShown = false
+        }
+        // The card and reveal stay as they are while the bar leaves; minimizing sets them again.
+        barObservations = []
+    }
+
+    private func refreshBar() {
+        // Nothing to show once the tabs are gone, as the bar leaves.
+        guard let webView = shown?.openWebView else { return }
+        bar.title = BrowserTabs.title(of: webView)
+        bar.isLoading = webView.isLoading
+    }
+}
+
+/// The browser for one conversation's agent.
+private struct ConversationBrowser: BrowserDriver {
+    let host: BrowserHost
+    let conversation: UUID
+
+    @MainActor func perform(_ action: BrowserAction) async throws -> BrowserResult {
+        try await host.perform(action, in: conversation)
+    }
+}
+
+/// One conversation's tabs: a `WKWebView` each, sharing the default website data store so logins persist. One tab is
+/// the current one: actions apply to it, and the sheet shows it while the conversation's chat is on screen.
 ///
 /// Page scripts run in their own content world (`BrowserScripts`); `evaluate` runs in the page's.
 @MainActor
-final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDelegate, UISheetPresentationControllerDelegate {
+private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
+    let conversation: UUID
+    private unowned let host: BrowserHost
     private let world = WKContentWorld.world(name: "stupidagent")
     /// The open tabs, in the order they were opened.
     private var tabs: [Tab] = []
@@ -27,12 +357,14 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
     private var nextTabID = 1
     /// A tab a page opened (a link or script that opens a new window), reported with the next result.
     private var openedTab: Int?
-    private var navigation: UINavigationController?
-    /// The user minimized the browser: actions run without the sheet, and the bar shows instead.
-    private var minimized = false
-    /// What the minimized bar shows; the app's root view draws it (`BrowserBarView`).
-    let bar = BrowserBarState()
-    private var barObservations: [NSKeyValueObservation] = []
+    /// The user minimized the browser, or came back to the chat with pages open: actions run without the sheet, and
+    /// the bar shows instead.
+    var minimized = false
+
+    init(conversation: UUID, host: BrowserHost) {
+        self.conversation = conversation
+        self.host = host
+    }
 
     /// One tab: its page, and why its last load failed, reported with the next result.
     private final class Tab {
@@ -53,10 +385,17 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
         tabs.first { $0.id == currentID } ?? addTab()
     }
 
-    private var webView: WKWebView { current.webView }
+    var webView: WKWebView { current.webView }
+
+    /// The current tab's page, when there are tabs: asking doesn't open one.
+    var openWebView: WKWebView? { tabs.first { $0.id == currentID }?.webView }
+
+    var hasPages: Bool { tabs.contains(where: \.hasPage) }
+
+    var count: Int { tabs.count }
 
     func perform(_ action: BrowserAction) async throws -> BrowserResult {
-        if !minimized { show() }
+        host.willAct(self)
         var note: String?
         switch action {
         case let .open(url):
@@ -124,38 +463,6 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
         return try await result(note: note, snapshot: true)
     }
 
-    #if targetEnvironment(simulator)
-    /// Simulator test hook: `stupidagent://browser-test?args=<JSON tool arguments>` runs the browser tool as the
-    /// agent would and writes what the model would see to `browser-test.txt` in the workspace. Device builds don't
-    /// have it.
-    func runTestLink(_ url: URL, workspace: Workspace) {
-        guard url.scheme == "stupidagent", url.host() == "browser-test",
-              let json = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "args" })?.value,
-              let arguments = try? JSONDecoder().decode(JSONObject.self, from: Data(json.utf8)) else { return }
-        let output = workspace.root.appendingPathComponent("browser-test.txt")
-        Task {
-            var text: String
-            do {
-                let result = try await browserTool(driver: self, acceptsImages: true).execute("test", arguments) { _ in }
-                text = result.content.map { content -> String in
-                    switch content {
-                    case let .text(block): block.text
-                    case let .image(image): "[image \(image.data.count) base64 characters]"
-                    }
-                }.joined(separator: "\n")
-            } catch {
-                text = "Error: \(error.localizedDescription)"
-            }
-            try? Data(text.utf8).write(to: output)
-        }
-    }
-    #endif
-
-    /// Deletes cookies, storage and caches, which signs the browser out of every site.
-    func clearData() async {
-        await WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-    }
-
     // MARK: Tabs
 
     /// Opens a tab and makes it the current one. A page that opens a window brings its own `configuration`, which
@@ -179,8 +486,7 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
     /// Makes a tab the current one: the sheet shows its page, and the bar its title.
     private func select(_ tab: Tab) {
         currentID = tab.id
-        browserController?.display(tab.webView)
-        if !barObservations.isEmpty { observeBar() }
+        host.currentTabChanged(in: self)
     }
 
     /// Closes a tab. When it was the current one, the tab before it (or the next) becomes current; closing the last
@@ -203,34 +509,35 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
         tabs.first { $0.webView === webView }
     }
 
-    private static func title(of webView: WKWebView) -> String {
+    static func title(of webView: WKWebView) -> String {
         webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? webView.url?.host() ?? "Browser"
     }
 
-    private var browserController: BrowserViewController? {
-        navigation?.viewControllers.first as? BrowserViewController
-    }
-
     /// The sheet's tabs menu: a tab's row makes it the current one.
-    private func selectFromMenu(_ id: Int) {
+    func select(id: Int) {
         guard let tab = tabs.first(where: { $0.id == id }) else { return }
         select(tab)
     }
 
-    /// The sheet's Close Tab: closes the current tab, and with the last one the browser.
-    private func closeFromMenu() {
-        if tabs.count > 1 {
-            close(current)
-        } else {
-            let navigation = navigation
-            navigation?.dismiss(animated: true) { [weak self] in
-                if self?.navigation === navigation { self?.navigation = nil }
-            }
-            end()
-        }
+    /// The sheet's Close Tab.
+    func closeCurrent() {
+        close(current)
     }
 
-    private func menuTabs() -> [BrowserTab] {
+    /// Closes every tab; the next action starts at tab 1.
+    func closeAll() {
+        for tab in tabs {
+            tab.webView.stopLoading()
+            tab.webView.removeFromSuperview()
+        }
+        tabs = []
+        currentID = 0
+        nextTabID = 1
+        openedTab = nil
+    }
+
+    /// The tabs for the sheet's menu: `url` is the page's host.
+    func menuTabs() -> [BrowserTab] {
         tabs.map { BrowserTab(id: $0.id, url: $0.webView.url?.host() ?? "", title: Self.title(of: $0.webView), isCurrent: $0.id == currentID) }
     }
 
@@ -326,204 +633,6 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
         return error.localizedDescription
     }
 
-    // MARK: Sheet
-
-    /// The sheet's smallest height: the bar's, which it collapses to when minimized before the bar takes its place.
-    private static let minimizedDetent = UISheetPresentationController.Detent.Identifier("minimized")
-
-    /// Shows the browser if it isn't showing; does nothing while the app is in the background. `completion` runs once
-    /// the sheet is up, or at once when it isn't shown. `minimized` presents it, without animation, at the bar's
-    /// height, for `expand` to grow it from there.
-    private func show(minimized collapsed: Bool = false, completion: (() -> Void)? = nil) {
-        if let navigation, navigation.presentingViewController != nil { completion?(); return }
-        guard UIApplication.shared.applicationState != .background, let top = ViewHost.topController() else { completion?(); return }
-        let controller = BrowserViewController(
-            webView: webView,
-            onMinimize: { [weak self] in self?.minimizeFromButton() },
-            tabs: { [weak self] in self?.menuTabs() ?? [] },
-            onSelectTab: { [weak self] in self?.selectFromMenu($0) },
-            onCloseTab: { [weak self] in self?.closeFromMenu() })
-        let navigation = UINavigationController(rootViewController: controller)
-        // A swipe down stops at the bar's height, which minimizes, rather than dismissing.
-        navigation.isModalInPresentation = true
-        if let sheet = navigation.sheetPresentationController {
-            sheet.delegate = self
-            sheet.detents = [.custom(identifier: Self.minimizedDetent) { _ in BrowserBarView.height }, .medium(), .large()]
-            sheet.selectedDetentIdentifier = collapsed ? Self.minimizedDetent : .medium
-            sheet.largestUndimmedDetentIdentifier = .medium
-            sheet.prefersGrabberVisible = true
-            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
-        }
-        self.navigation = navigation
-        // The chat's keyboard would cover the half-height sheet: put it away first.
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        top.present(navigation, animated: !collapsed, completion: completion)
-    }
-
-    /// A swipe down to the smallest height minimizes, as the chevron does; a drag back up from it while it's still
-    /// settling keeps the sheet.
-    func sheetPresentationControllerDidChangeSelectedDetentIdentifier(_ sheet: UISheetPresentationController) {
-        if sheet.selectedDetentIdentifier == Self.minimizedDetent {
-            beginMinimizing()
-        } else if collapsing {
-            collapsing = false
-            minimized = false
-            hideBar(animated: true)
-        }
-    }
-
-    func presentationControllerDidDismiss(_: UIPresentationController) {
-        navigation = nil
-    }
-
-    // MARK: Minimized
-
-    /// How the bar comes and goes, and the screen above makes room for it: about as long as the sheet takes to move.
-    private static let barAnimation = Animation.smooth(duration: 0.35)
-    /// The sheet is collapsing into the bar.
-    private var collapsing = false
-
-    /// The sheet's chevron: the sheet collapses to the bar's height and the bar takes its place.
-    private func minimizeFromButton() {
-        guard let sheet = navigation?.sheetPresentationController else { return }
-        sheet.animateChanges { sheet.selectedDetentIdentifier = Self.minimizedDetent }
-        beginMinimizing()
-    }
-
-    /// While the sheet collapses, the bar comes in under it and the screen above eases up to make room; once the sheet
-    /// has settled at the bar's height, it fades out over the bar and goes. Before, the sheet slid off the screen past
-    /// a bar that was already there.
-    private func beginMinimizing() {
-        guard !collapsing else { return }
-        guard tabs.contains(where: \.hasPage) else {
-            // No page to come back to: just close.
-            navigation?.dismiss(animated: true)
-            return
-        }
-        minimized = true
-        collapsing = true
-        bar.card = nil
-        bar.isRevealed = false
-        showBar()
-        Task { await finishMinimizing() }
-    }
-
-    /// Waits for the sheet to stop moving at the bar's height, puts the bar in its place as a card, fades the sheet
-    /// out over it and docks the bar.
-    private func finishMinimizing() async {
-        var lastFrame: CGRect?
-        var still = 0
-        let deadline = ContinuousClock.now + .seconds(2)
-        while collapsing, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(16))
-            let frame = navigation?.presentationController?.presentedView?.frame
-            still = frame == lastFrame ? still + 1 : 0
-            lastFrame = frame
-            if still >= 3 { break }
-        }
-        guard collapsing, let navigation else { return }
-        collapsing = false
-        let sheetView = navigation.presentationController?.presentedView
-        if let sheetView, let card = Self.card(for: sheetView) {
-            bar.card = card
-        }
-        bar.isRevealed = true
-        // A frame for the card to draw under the sheet before the sheet fades.
-        try? await Task.sleep(for: .milliseconds(30))
-        UIView.animate(withDuration: 0.15, animations: { sheetView?.alpha = 0 }) { [weak self] _ in
-            navigation.dismiss(animated: false) {
-                sheetView?.alpha = 1
-                if self?.navigation === navigation { self?.navigation = nil }
-            }
-            withAnimation(Self.dockAnimation) { self?.bar.card = nil }
-        }
-    }
-
-    /// How the bar moves between the sheet's card and the dock.
-    private static let dockAnimation = Animation.smooth(duration: 0.3)
-
-    /// The sheet's floating card, measured from its view: inset from the sides, lifted off the bottom, and its
-    /// corner radius (on the view or the container around it).
-    private static func card(for sheetView: UIView) -> BrowserBarCard? {
-        guard let window = sheetView.window else { return nil }
-        let frame = sheetView.convert(sheetView.bounds, to: nil)
-        var radius: CGFloat = 0
-        var view: UIView? = sheetView
-        while let current = view, current !== window {
-            radius = max(radius, current.layer.cornerRadius)
-            view = current.superview
-        }
-        return BrowserBarCard(frame: frame, radius: radius > 0 ? radius : 32)
-    }
-
-    /// Opens the sheet again from the bar: the sheet takes the bar's place at the bar's height, which it nearly
-    /// covers, and grows at once, while the screen above eases back down. (Fading the
-    /// sheet in over the bar left the screen blank for a moment: iOS draws the sheet's glass background outside the
-    /// view that fades.)
-    func expand() {
-        minimized = false
-        collapsing = false
-        show(minimized: true)
-        // From the next frame, when the sheet is on screen over the bar: hide the bar at once (it would show sliding
-        // away under the floating sheet, and a frame earlier the screen under it shows), let the screen above ease
-        // back down, and grow the sheet, rather than after its presentation completes, which held it at the bar's
-        // height for a moment.
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            bar.isRevealed = false
-            hideBar(animated: true)
-            guard let sheet = navigation?.sheetPresentationController else { return }
-            sheet.animateChanges { sheet.selectedDetentIdentifier = .medium }
-        }
-    }
-
-    /// The bar's ×: every tab closes and the bar goes; cookies and logins stay. The next action starts at tab 1.
-    func end() {
-        minimized = false
-        hideBar(animated: true)
-        for tab in tabs {
-            tab.webView.stopLoading()
-            tab.webView.removeFromSuperview()
-        }
-        tabs = []
-        currentID = 0
-        nextTabID = 1
-        openedTab = nil
-    }
-
-    private func showBar() {
-        observeBar()
-        withAnimation(Self.barAnimation) { bar.isShown = true }
-    }
-
-    /// Follows the current tab's title and loading in the bar.
-    private func observeBar() {
-        let webView = webView
-        barObservations = [
-            webView.observe(\.title) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshBar() } },
-            webView.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshBar() } },
-            webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshBar() } },
-        ]
-        refreshBar()
-    }
-
-    private func hideBar(animated: Bool) {
-        if animated {
-            withAnimation(Self.barAnimation) { bar.isShown = false }
-        } else {
-            bar.isShown = false
-        }
-        // The card and reveal stay as they are while the bar leaves; minimizing sets them again.
-        barObservations = []
-    }
-
-    private func refreshBar() {
-        // Nothing to show once the tabs are gone, as the bar leaves.
-        guard let tab = tabs.first(where: { $0.id == currentID }) else { return }
-        bar.title = Self.title(of: tab.webView)
-        bar.isLoading = tab.webView.isLoading
-    }
-
     // MARK: WKNavigationDelegate, WKUIDelegate
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
@@ -567,7 +676,9 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
 
     /// A page's alert or confirm, for the user to answer.
     private func present(alert message: String, from webView: WKWebView, cancellable: Bool) async -> Bool {
-        await withCheckedContinuation { continuation in
+        // A page in a chat that isn't on screen has nobody to ask.
+        guard host.visible == conversation else { return false }
+        return await withCheckedContinuation { continuation in
             let alert = UIAlertController(title: webView.url?.host(), message: message, preferredStyle: .alert)
             if cancellable { alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in continuation.resume(returning: false) }) }
             alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in continuation.resume(returning: true) })
@@ -598,25 +709,15 @@ struct BrowserBarCard: Equatable {
 }
 
 /// The minimized browser, as Telegram shows its in-app browser: the page's title with a × that ends the session, at
-/// the bottom of the app over every screen. Tapping it opens the browser again. The app's root view places it with
-/// `safeAreaInset`, so the screens above it, the chat's composer included, end where it starts.
+/// the bottom of its chat. Tapping it opens the browser again. The app's root view places it with `safeAreaInset`, and
+/// tells the chat, which is full-bleed, its height.
 ///
-/// It has three looks, and animates between them:
-/// - docked, on a chat: full width at the bottom edge, its background running under the home indicator;
-/// - floating, on the Chats list (iOS 26): a rounded card above the list's bottom toolbar (search and New Chat), which
-///   doesn't make room for the root's inset and was covered by the docked bar; the space under the card is reserved
-///   so the toolbar stays reachable and the list ends above the card;
+/// It has two looks, and animates between them:
+/// - docked: full width at the bottom edge, its background running under the home indicator;
 /// - as the minimized sheet's card (`BrowserBarCard`), while it takes the sheet's place, drawn at the sheet's frame.
 struct BrowserBarView: View {
     let host: BrowserHost
-    /// Float above the Chats list's toolbar.
-    let aboveToolbar: Bool
     static let height: CGFloat = 52
-    /// The iOS 26 bottom toolbar's height above the home indicator (measured: the list's bottom safe area is 82 points
-    /// with it, 34 of them the home indicator's), plus a gap.
-    static let toolbarClearance: CGFloat = 48 + 8
-    /// Lines the card up with the toolbar's search field and New Chat button (measured: about 27.5 points in).
-    private static let floatingInset: CGFloat = 27
 
     /// Where the row is laid out, before the card's offset moves it, and the home indicator's height under it.
     @State private var rowFrame: CGRect = .zero
@@ -624,34 +725,30 @@ struct BrowserBarView: View {
 
     var body: some View {
         let card = host.bar.card
-        let floating = aboveToolbar && card == nil
-        let inset = card.map { max(0, $0.frame.minX) } ?? (floating ? Self.floatingInset : 0)
+        let inset = card.map { max(0, $0.frame.minX) } ?? 0
         // How far the background reaches below the row: to the card's bottom, under the home indicator when docked.
-        let below = card.map { max(0, $0.frame.height - Self.height) } ?? (aboveToolbar ? 0 : safeBottom)
+        let below = card.map { max(0, $0.frame.height - Self.height) } ?? safeBottom
         let offset = card.map { $0.frame.minY - rowFrame.minY } ?? 0
-        let topRadius = card?.radius ?? (aboveToolbar ? Self.height / 2 : 20)
-        let bottomRadius = card?.radius ?? (aboveToolbar ? Self.height / 2 : 0)
-        VStack(spacing: 0) {
-            row
-                .background {
-                    let shape = UnevenRoundedRectangle(
-                        topLeadingRadius: topRadius, bottomLeadingRadius: bottomRadius,
-                        bottomTrailingRadius: bottomRadius, topTrailingRadius: topRadius, style: .continuous)
-                    ZStack {
-                        shape.fill(.bar)
-                        // As a card it looks like the sheet it replaces; floating, like a card over the list.
-                        shape.fill(Color(.systemBackground)).opacity(card != nil || aboveToolbar ? 1 : 0)
-                    }
-                    .shadow(color: .black.opacity(card != nil || aboveToolbar ? 0.12 : 0), radius: 16, y: 4)
-                    .padding(.bottom, -below)
+        let topRadius = card?.radius ?? 20
+        let bottomRadius = card?.radius ?? 0
+        row
+            .background {
+                let shape = UnevenRoundedRectangle(
+                    topLeadingRadius: topRadius, bottomLeadingRadius: bottomRadius,
+                    bottomTrailingRadius: bottomRadius, topTrailingRadius: topRadius, style: .continuous)
+                ZStack {
+                    shape.fill(.bar)
+                    // As a card it looks like the sheet it replaces.
+                    shape.fill(Color(.systemBackground)).opacity(card != nil ? 1 : 0)
                 }
-                .padding(.horizontal, inset)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rowFrame = $0 }
-                .offset(y: offset)
-            Color.clear.frame(height: aboveToolbar ? Self.toolbarClearance : 0)
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { safeBottom = $0 }
-        .opacity(host.bar.isRevealed ? 1 : 0)
+                .shadow(color: .black.opacity(card != nil ? 0.12 : 0), radius: 16, y: 4)
+                .padding(.bottom, -below)
+            }
+            .padding(.horizontal, inset)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rowFrame = $0 }
+            .offset(y: offset)
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { safeBottom = $0 }
+            .opacity(host.bar.isRevealed ? 1 : 0)
     }
 
     private var row: some View {

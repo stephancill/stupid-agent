@@ -225,9 +225,13 @@ struct ConversationsView: View {
                 guard case let .remote(chat) = path.last, let route = chat.subagent(link: link) else { return }
                 path.append(.remote(route))
             }
-            // The browser bar floats above this screen's bottom toolbar and docks on a chat, moving as screens change.
-            .onChange(of: path.isEmpty, initial: true) { _, isEmpty in
-                withAnimation(.smooth(duration: 0.35)) { model.showsChatList = isEmpty }
+            // The browser's sheet and bar belong to a conversation and show only in its chat.
+            .onChange(of: path.last, initial: true) { _, route in
+                if case let .conversation(id) = route {
+                    model.webBrowser.setVisibleChat(id)
+                } else {
+                    model.webBrowser.setVisibleChat(nil)
+                }
             }
         }
     }

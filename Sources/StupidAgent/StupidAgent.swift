@@ -23,12 +23,12 @@ struct StupidAgentApp: App {
     var body: some Scene {
         WindowGroup {
             ConversationsView()
-                // The minimized browser, over every screen; the screens end where it starts. The chat screen is
+                // The minimized browser of the chat on screen; the chat ends where it starts. The chat screen is
                 // full-bleed, so it's told the bar's height to keep its composer above it.
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if showsBrowserBar {
                         // Rises from the bottom as the browser sheet goes down over it (`BrowserHost`).
-                        BrowserBarView(host: model.webBrowser, aboveToolbar: model.barFloatsAboveToolbar)
+                        BrowserBarView(host: model.webBrowser)
                             .transition(.move(edge: .bottom))
                     }
                 }
@@ -98,7 +98,7 @@ final class AppModel {
     let viewHost: ViewHost
     /// Runs the Home Screen widgets in `widgets/`, for the agent's previews and Settings → Widgets.
     let widgetHost: WidgetHost
-    /// The in-app browser the agent drives, shared by every conversation so logins and the open page carry over.
+    /// The in-app browser the agent drives: every conversation has its own tabs, and they share logins.
     let webBrowser = BrowserHost()
     /// Keeps runs going when the user switches apps, and retries one that was cut off.
     let backgroundRuns = BackgroundRuns()
@@ -422,15 +422,6 @@ final class AppModel {
         reloadCredentials()
     }
 
-    /// The Chats list, not a chat, is on screen (`ConversationsView`).
-    var showsChatList = true
-
-    /// The browser bar floats above the Chats list's bottom toolbar, which iOS 26 has.
-    var barFloatsAboveToolbar: Bool {
-        guard #available(iOS 26.0, *) else { return false }
-        return showsChatList
-    }
-
     func newConversation() -> UUID {
         let conversation = Conversation()
         sessions[conversation.id] = makeSession(conversation)
@@ -455,6 +446,7 @@ final class AppModel {
     func delete(_ id: UUID) {
         sessions[id]?.stop()
         sessions[id] = nil
+        webBrowser.close(conversation: id)
         try? store.delete(id)
         try? FileManager.default.removeItem(at: AgentChatAdapter.toolImagesFolder(conversation: id))
         archived.unarchive(id: id.uuidString)
@@ -466,7 +458,7 @@ final class AppModel {
         let settingsStore = settingsStore
         let session = AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
-            scriptRuntime: scriptRuntime, viewPresenter: viewHost, widgetPreviewer: widgetHost, browser: webBrowser,
+            scriptRuntime: scriptRuntime, viewPresenter: viewHost, widgetPreviewer: widgetHost, browser: webBrowser.driver(for: conversation.id),
             remoteShell: CitadelRemoteShell(),
             // Reminders, the calendar and alarms, as the Action Button's assistant has them.
             deviceActions: DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) }),

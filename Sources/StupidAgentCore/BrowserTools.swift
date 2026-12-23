@@ -70,8 +70,8 @@ public struct BrowserResult: Sendable, Equatable {
     }
 }
 
-/// The in-app browser the `browser` tool drives. The app implements it with a `WKWebView` shown in a sheet
-/// (`BrowserHost`); tests use a fake.
+/// The in-app browser the `browser` tool drives, as one conversation has it: its own tabs. The app implements it
+/// with a `WKWebView` per tab shown in a sheet (`BrowserHost`); tests use a fake.
 public protocol BrowserDriver: Sendable {
     @MainActor func perform(_ action: BrowserAction) async throws -> BrowserResult
 }
@@ -112,8 +112,8 @@ public func browserTool(driver: any BrowserDriver, acceptsImages: Bool) -> Agent
         Actions apply to the current tab, and refs belong to it. Use tabs to keep several pages open at once, such \
         as to compare them; at most \(browserTabLimit). A link that opens a new window opens a tab and switches to it, \
         and the result says so. With more than one tab open, results list them: the current one is marked *, and tab \
-        is the number before the colon. Tabs stay open between conversations until closed, so close the ones you \
-        opened when you're done with them.
+        is the number before the colon. Tabs belong to this conversation: other conversations have their own and \
+        only share logins. Close the ones you're done with.
 
         If a page needs the user to sign in, solve a CAPTCHA or confirm something, ask them to do it in the browser \
         and tell you when they're done. Before buying, booking, sending, posting or deleting anything, describe it \
