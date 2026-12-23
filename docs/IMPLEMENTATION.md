@@ -661,3 +661,7 @@ API key.
   chat's views and images), drawing on, cropping, rotating and zooming photos before sending them, a ring around a
   busy chat's avatar, screenshots from tools shown inline, Stop ending a run while the model responds, keeping a turn
   when the app is closed mid-reply, and New Chat's agent and project right below Run On. Shipped locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
+- Build 28 (1.0.0, 2026-12-23) adds browser tabs, kept per conversation and shown only in its chat, and lets the
+  agent start and manage sessions on connected computers. Shipped by the TestFlight workflow, whose run is marked
+  failed: the IPA uploaded, but the action stopped waiting for App Store Connect to process it after 10 minutes and
+  exited with an error. The build finished processing afterwards and is in TestFlight.
