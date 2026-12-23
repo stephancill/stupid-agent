@@ -199,6 +199,23 @@ fileprivate actor FakeRuntime: ScriptRuntime {
         await #expect(throws: WorkspaceError.self) { _ = try await tool.execute("t", ["name": "nope"]) { _ in } }
     }
 
+    @Test func listsAndDeletesSavedSkillsForSettings() throws {
+        let workspace = try makeWorkspace()
+        #expect(Skills.saved(workspace: workspace).skills.isEmpty)
+        try save("---\ndescription: Plan a trip\n---\nAsk where.", as: "trip", in: workspace)
+        try save("---\ndescription: Cook\n---\nPreheat.", as: "cook", in: workspace)
+        try save("---\ndescription: Clash\n---\n", as: "widgets", in: workspace)
+        try "x".write(to: workspace.root.appendingPathComponent("skills/trip/notes.md"), atomically: true, encoding: .utf8)
+
+        let saved = Skills.saved(workspace: workspace)
+        #expect(saved.skills.map(\.name) == ["cook", "trip"])
+        #expect(saved.problems.count == 1)
+
+        try Skills.delete(name: "trip", workspace: workspace)
+        #expect(Skills.saved(workspace: workspace).skills.map(\.name) == ["cook"])
+        #expect(!FileManager.default.fileExists(atPath: workspace.root.appendingPathComponent("skills/trip").path))
+    }
+
     @Test func reportsScriptsLeftInTools() throws {
         let workspace = try makeWorkspace()
         let tools = workspace.root.appendingPathComponent("tools")

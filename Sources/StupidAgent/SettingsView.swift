@@ -35,6 +35,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("Save Memories", isOn: setting(\.saveMemories))
                     NavigationLink("Memory") { MemoryView() }
+                    NavigationLink("Skills") { SkillsListView() }
                     NavigationLink("Views") { ViewsListView() }
                     NavigationLink("Widgets") { WidgetsListView() }
                     NavigationLink("SSH") { SSHSettingsView() }

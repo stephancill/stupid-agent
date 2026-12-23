@@ -90,6 +90,19 @@ public enum Skills {
         return (skills, problems)
     }
 
+    /// Only the skills saved in the workspace, for Settings, with what `load` reports about the ones it can't use. The
+    /// app has every built-in skill, so all their names are taken.
+    public static func saved(workspace: Workspace) -> (skills: [Skill], problems: [String]) {
+        let loaded = load(workspace: workspace, builtIn: builtIn(scripts: true, views: true, widgets: true, ssh: true))
+        return (loaded.skills.filter { $0.directory != nil }, loaded.problems)
+    }
+
+    /// Deletes a saved skill: its whole folder, with any files its instructions use.
+    public static func delete(name: String, workspace: Workspace) throws {
+        let url = try workspace.resolve("\(AgentFiles.skillsDirectory)/\(name)")
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+
     /// The prompt section listing the skills, or nil when there are none.
     public static func section(_ skills: [Skill], canSave: Bool) -> String? {
         guard !skills.isEmpty || canSave else { return nil }
