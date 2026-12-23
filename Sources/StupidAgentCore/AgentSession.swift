@@ -27,6 +27,9 @@ public final class AgentSession {
             onActivity?(isRunning ? .started : .ended(failed: canRetry))
         }
     }
+    /// An action waiting for `answerApproval`, in manual review.
+    public private(set) var pendingApproval: ActionApproval?
+    @ObservationIgnored private var approvalAnswer: CheckedContinuation<Bool, Never>?
     /// Told when a run starts, makes progress and ends.
     @ObservationIgnored public var onActivity: (@MainActor (RunActivity) -> Void)?
     /// Why the last send failed before the agent started, such as missing settings.
@@ -58,6 +61,8 @@ public final class AgentSession {
     @ObservationIgnored private let pruner = ToolResultPruner(settings: ToolResultPruning(snapshotTools: [browserToolName, useViewToolName]))
     @ObservationIgnored private var settings: ModelSettings
     @ObservationIgnored private let streamFunction: StreamFunction
+    /// Requests to an account whatever the chat's is, for a review model chosen in Settings.
+    @ObservationIgnored private let accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)?
     /// Called on Stop, for work the agent's abort doesn't reach: the on-device model generates on its own thread.
     @ObservationIgnored private let onStop: (@Sendable () -> Void)?
     @ObservationIgnored private var titleTask: Task<Void, Never>?
@@ -78,6 +83,7 @@ public final class AgentSession {
     /// What the run in progress is doing; nil without one.
     public var work: ChatWork? {
         guard isRunning else { return nil }
+        if pendingApproval != nil { return .waiting }
         // Only this turn's messages, since the list asks again with every change.
         let start = messages.lastIndex { if case .llm(.user) = $0 { true } else { false } } ?? messages.startIndex
         return ChatWork(entries: chatEntries(messages: Array(messages[start...]), streaming: streamingMessage, runningToolCalls: runningToolCalls, isRunning: true))
@@ -97,6 +103,7 @@ public final class AgentSession {
         deviceActions: (any AssistantActions)? = nil,
         computers: (any ComputerDirectory)? = nil,
         streamFunction: @escaping StreamFunction = defaultStreamFunction,
+        accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)? = nil,
         onStop: (@Sendable () -> Void)? = nil
     ) {
         // A run the app was closed in the middle of ends where it stopped, with Retry.
@@ -106,6 +113,7 @@ public final class AgentSession {
         self.onStop = onStop
         self.settings = settings
         self.streamFunction = streamFunction
+        self.accountStreamFunction = accountStreamFunction
         self.store = store
         self.workspace = workspace
         self.scriptRuntime = scriptRuntime
@@ -481,7 +489,8 @@ public final class AgentSession {
     }
 
     /// Decides whether a call runs. Ordinary file changes and lookups do; code, commands and changes to what steers
-    /// the agent go to the reviewer (`ActionReviewer`), and the agent hears why when one is blocked.
+    /// the agent go to the reviewer (`ActionReviewer`), or to the user in manual review, and the agent hears why when
+    /// one is blocked.
     private func review(_ context: BeforeToolCallContext) async -> BeforeToolCallResult? {
         let name = context.toolCall.name
         var files: [String: String] = [:]
@@ -518,11 +527,18 @@ public final class AgentSession {
             return BeforeToolCallResult(
                 block: true, reason: ActionReview.closed, terminate: blocksInARow >= ActionReview.blocksBeforeEnding)
         }
-        let verdict: ReviewVerdict = if settings.usesOnDeviceModel {
+        let action = ReviewedAction(tool: name, arguments: context.arguments, files: files)
+        if settings.actionReview == .manual {
+            let allowed = await askUser(ActionApproval(
+                action, purpose: context.arguments["purpose"]?.stringValue, readUntrusted: readUntrusted))
+            blocksInARow = allowed ? 0 : blocksInARow + 1
+            return allowed ? nil : BeforeToolCallResult(block: true, reason: ActionReview.declined)
+        }
+        let verdict: ReviewVerdict = if settings.usesOnDeviceModel, settings.reviewModel == nil {
             .undecided(reason: "Checking actions needs an online model.")
         } else {
             await reviewer.review(
-                ReviewedAction(tool: name, arguments: context.arguments, files: files),
+                action,
                 // Without the call itself, which the reviewer gets in full.
                 transcript: context.context.messages.map { $0.removingToolCall(context.toolCall.id) },
                 instructions: (try? String(contentsOf: workspace.root.appendingPathComponent(AgentFiles.instructions), encoding: .utf8)) ?? "",
@@ -541,10 +557,35 @@ public final class AgentSession {
         }
     }
 
+    /// Shows an action to the user and waits for the answer, however long it takes. Stop counts as no. Swift pi
+    /// prepares calls one at a time, so there is never more than one.
+    private func askUser(_ approval: ActionApproval) async -> Bool {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { return continuation.resume(returning: false) }
+                approvalAnswer = continuation
+                pendingApproval = approval
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.answerApproval(approval.id, allowed: false) }
+        }
+    }
+
+    /// Answers the pending approval; one that was already answered is left alone.
+    public func answerApproval(_ id: ActionApproval.ID, allowed: Bool) {
+        guard pendingApproval?.id == id else { return }
+        pendingApproval = nil
+        approvalAnswer?.resume(returning: allowed)
+        approvalAnswer = nil
+    }
+
     private var reviewer: ActionReviewer {
-        ActionReviewer(
-            quickModel: settings.assistantModel, carefulModel: settings.model, carefulReasoning: settings.reasoning ? .low : nil,
-            headers: headers, streamFunction: streamFunction)
+        let review = settings.reviewSettings
+        // The chat's requests carry the chat account's key, and may move to the on-device model.
+        let stream = settings.reviewModel.flatMap { accountStreamFunction?($0.account) } ?? streamFunction
+        return ActionReviewer(
+            quickModel: review.assistantModel, carefulModel: review.model, carefulReasoning: review.reasoning ? .low : nil,
+            headers: review.requestHeaders(conversation: conversation.id), streamFunction: stream)
     }
 
     /// The source of every saved command a command line names, by path.

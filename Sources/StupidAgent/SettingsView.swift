@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var fastModel = ""
     @State private var saveError: String?
     @State private var addingAccount = false
+    @State private var choosingReviewModel = false
     @State private var confirmDeleteModel = false
     @State private var confirmClearBrowser = false
     @State private var browserCleared = false
@@ -42,8 +43,10 @@ struct SettingsView: View {
                 } header: {
                     Text("Workspace")
                 } footer: {
-                    Text("The agent's files are in the Files app under On My iPhone → stupid agent. Code it runs can use anything the app can, including data you've allowed it to access. Actions that look harmful, or that you didn't ask for, are blocked.")
+                    Text("The agent's files are in the Files app under On My iPhone → stupid agent. Code it runs can use anything the app can, including data you've allowed it to access.")
                 }
+
+                actionReviewSection
 
                 Section {
                     Picker("Web Search", selection: setting(\.webSearchProvider)) {
@@ -72,7 +75,7 @@ struct SettingsView: View {
                     if Features.keyboard {
                         Text("Answers keyboard and Action Button requests and names conversations, using your \(currentAccountName) account. Leave it empty for \(assistantModelPlaceholder).")
                     } else {
-                        Text("Answers Action Button requests, checks what the agent does and names conversations, using your \(currentAccountName) account. Leave it empty for \(assistantModelPlaceholder).")
+                        Text("Answers Action Button requests\(checksWithFastModel ? ", checks what the agent does" : "") and names conversations, using your \(currentAccountName) account. Leave it empty for \(assistantModelPlaceholder).")
                     }
                 }
 
@@ -128,6 +131,11 @@ struct SettingsView: View {
             .onChange(of: model.settings.assistantModelId) { _, id in
                 if !editingFastModel { fastModel = id }
             }
+            .sheet(isPresented: $choosingReviewModel) {
+                ModelPickerView(reviewModel: model.settings.reviewModel) { choice in
+                    try model.update { $0.reviewModel = choice }
+                }
+            }
             .sheet(isPresented: $addingAccount) {
                 AddAccountView()
             }
@@ -150,6 +158,40 @@ struct SettingsView: View {
             }
         }
         .followsComputers(model.projects)
+    }
+
+    /// Whether the fast model makes the first check of the agent's actions.
+    private var checksWithFastModel: Bool {
+        model.settings.actionReview == .automatic && model.settings.reviewModel == nil
+    }
+
+    /// Who checks what the agent does: a model, and which, or the user.
+    @ViewBuilder private var actionReviewSection: some View {
+        let settings = model.settings
+        Section {
+            Picker("Review Actions", selection: setting(\.actionReview)) {
+                ForEach(ActionReviewMode.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            if settings.actionReview == .automatic {
+                Button {
+                    choosingReviewModel = true
+                } label: {
+                    LabeledContent("Model", value: settings.reviewModel.map { modelDisplayName($0.modelId) } ?? "Default")
+                }
+                .tint(.primary)
+            }
+        } header: {
+            Text("Action Review")
+        } footer: {
+            switch settings.actionReview {
+            case .automatic:
+                Text("A model checks code, commands and changes to the agent's instructions and saved code before they run. It blocks what looks harmful or wasn't asked for. \(settings.reviewModel == nil ? "By default the fast model checks first, and the chat's model decides when it isn't sure." : "The chosen model checks every chat, including ones on the on-device model.")")
+            case .manual:
+                Text("You're asked before the agent runs code or commands, or changes its instructions or saved code. It waits for your answer.")
+            }
+        }
     }
 
     /// The downloadable model that runs on this iPhone, and when it's used.

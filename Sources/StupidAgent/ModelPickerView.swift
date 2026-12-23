@@ -10,8 +10,14 @@ private enum ModelSource: Hashable {
 }
 
 /// Every model each account lists, searchable and narrowed to some accounts with pills under the field, for the model
-/// menu's "Choose Model…". Thinking and images follow what the chosen model supports.
+/// menu's "Choose Model…" and the model that reviews actions. Thinking and images follow what the chosen model
+/// supports.
 struct ModelPickerView: View {
+    /// Choosing the model that reviews actions rather than the chats' model: what to do with the choice, nil for the
+    /// default. The on-device model isn't offered, since it's too small to judge them.
+    private let chooseReviewModel: ((ModelChoice?) throws -> Void)?
+    /// The model with the check mark when choosing the review model.
+    private let reviewModel: ModelChoice?
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var models: [ModelAccount: [ListedModel]] = [:]
@@ -22,6 +28,20 @@ struct ModelPickerView: View {
     @State private var loading = true
     @State private var selecting: String?
     @State private var selectError: String?
+
+    /// Chooses the chats' model.
+    init() {
+        chooseReviewModel = nil
+        reviewModel = nil
+    }
+
+    /// Chooses the model that reviews actions.
+    init(reviewModel: ModelChoice?, choose: @escaping (ModelChoice?) throws -> Void) {
+        chooseReviewModel = choose
+        self.reviewModel = reviewModel
+    }
+
+    private var offersOnDevice: Bool { OnDevice.isSupported && chooseReviewModel == nil }
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -41,7 +61,7 @@ struct ModelPickerView: View {
 
     /// The sources the pills offer: this iPhone where it can run the model, then the accounts.
     private var allSources: [ModelSource] {
-        (OnDevice.isSupported ? [.onDevice] : []) + accounts.map { .account($0) }
+        (offersOnDevice ? [.onDevice] : []) + accounts.map { .account($0) }
     }
 
     /// Whether a source's models show: every source's while no pill is selected.
@@ -50,7 +70,7 @@ struct ModelPickerView: View {
     }
 
     private var showsOnDevice: Bool {
-        OnDevice.isSupported && shows(.onDevice) && (trimmedQuery.isEmpty || OnDevice.model.name.localizedCaseInsensitiveContains(trimmedQuery))
+        offersOnDevice && shows(.onDevice) && (trimmedQuery.isEmpty || OnDevice.model.name.localizedCaseInsensitiveContains(trimmedQuery))
     }
 
     private var shownAccounts: [ModelAccount] {
@@ -85,6 +105,9 @@ struct ModelPickerView: View {
                         Text(selectError).foregroundStyle(.red)
                     }
                 }
+                if let chooseReviewModel, trimmedQuery.isEmpty {
+                    defaultReviewSection(chooseReviewModel)
+                }
                 if showsOnDevice {
                     onDeviceSection
                 }
@@ -107,7 +130,7 @@ struct ModelPickerView: View {
             .overlay {
                 if loading {
                     ProgressView()
-                } else if accounts.isEmpty, !OnDevice.isSupported {
+                } else if accounts.isEmpty, !offersOnDevice, chooseReviewModel == nil {
                     ContentUnavailableView("No Accounts", systemImage: "person.crop.circle.badge.plus", description: Text("Add an account in Settings to choose its models."))
                 } else if !trimmedQuery.isEmpty, !hasResults {
                     ContentUnavailableView.search(text: trimmedQuery)
@@ -136,7 +159,11 @@ struct ModelPickerView: View {
 
     private func row(_ model: ListedModel, on account: ModelAccount) -> some View {
         let choice = model.choice(on: account, catalog: catalog?.entry(provider: ModelCatalog.provider(for: account, settings: app.settings), modelId: model.id))
-        let selected = !app.settings.usesOnDeviceModel && app.settings.account == account && app.settings.modelId == model.id
+        let selected = if chooseReviewModel != nil {
+            reviewModel?.isSameModel(as: choice) == true
+        } else {
+            !app.settings.usesOnDeviceModel && app.settings.account == account && app.settings.modelId == model.id
+        }
         return Button {
             select(model, on: account)
         } label: {
@@ -169,6 +196,34 @@ struct ModelPickerView: View {
             }
         }
         .disabled(selecting != nil)
+    }
+
+    /// No model of its own for reviews.
+    private func defaultReviewSection(_ choose: @escaping (ModelChoice?) throws -> Void) -> some View {
+        Section {
+            Button {
+                do {
+                    try choose(nil)
+                    dismiss()
+                } catch {
+                    selectError = "Couldn't save: \(error.localizedDescription)"
+                }
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Default").foregroundStyle(Color.primary)
+                        Text("The fast model, then the chat's model when it isn't sure")
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
+                    }
+                    Spacer()
+                    if reviewModel == nil {
+                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                    }
+                }
+            }
+            .disabled(selecting != nil)
+        }
     }
 
     /// The downloaded model, offered whatever the On-Device Model setting says.
@@ -231,7 +286,12 @@ struct ModelPickerView: View {
             defer { selecting = nil }
             do {
                 let listed = models[account]?.first { $0.id == model.id } ?? model
-                try app.selectModel(try await app.choice(for: listed, on: account))
+                let choice = try await app.choice(for: listed, on: account)
+                if let chooseReviewModel {
+                    try chooseReviewModel(choice)
+                } else {
+                    try app.selectModel(choice)
+                }
                 dismiss()
             } catch {
                 selectError = "Couldn't check what \(model.id) supports: \(error.localizedDescription)"

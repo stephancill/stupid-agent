@@ -470,6 +470,8 @@ final class AppModel {
                 online: authorizing(credentials: credentials, account: { settingsStore.load().account }),
                 useOnDevice: { OnDevice.routes(settingsStore.load()) }
             ),
+            // A review model can be on another account than the chat's.
+            accountStreamFunction: { [credentials] account in authorizing(credentials: credentials, account: { account }) },
             // The runner generates on its own thread, which the agent's abort doesn't reach.
             onStop: { LlamaRunner.shared.cancel() })
         backgroundRuns.observe(session, id: conversation.id)

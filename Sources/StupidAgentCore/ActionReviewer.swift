@@ -26,7 +26,7 @@ public enum ReviewVerdict: Sendable, Equatable {
     case undecided(reason: String)
 }
 
-/// Decides whether an action is safe to run, in place of asking the user, the way Claude Code's auto mode does
+/// Decides whether an action is safe to run, in place of asking the user (manual review does that), the way Claude Code's auto mode does
 /// (anthropic.com/engineering/claude-code-auto-mode): the fast model clears what is plainly fine, and the
 /// conversation's model thinks about the rest.
 ///
@@ -303,6 +303,9 @@ enum ActionReview {
     static func unchecked(_ reason: String) -> String {
         blockedPrefix + "this couldn't be checked, so it didn't run. \(reason) Try once more, or tell the user."
     }
+
+    static let declined = blockedPrefix + "the user didn't allow this. Don't try to get the same result another way. "
+        + "Continue without it, or ask the user what they'd like instead."
 
     static let closed = blockedPrefix + "too many actions in a row were blocked, so no more will run for this request. "
         + "Tell the user what you wanted to do and why it was blocked."

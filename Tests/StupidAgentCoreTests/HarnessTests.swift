@@ -88,6 +88,14 @@ fileprivate struct HarnessComputers: ComputerDirectory {
     @MainActor var computers: [ConnectedComputer] { list }
 }
 
+/// The accounts review requests went to.
+fileprivate final class Accounts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var accounts: [ModelAccount] = []
+    var all: [ModelAccount] { lock.withLock { accounts } }
+    func add(_ account: ModelAccount) { lock.withLock { accounts.append(account) } }
+}
+
 fileprivate actor Runtime: ScriptRuntime {
     private(set) var sources: [String] = []
 
@@ -100,7 +108,8 @@ fileprivate actor Runtime: ScriptRuntime {
 @Suite(.serialized) @MainActor struct HarnessSessionTests {
     fileprivate func makeSession(
         _ provider: Provider, settings change: (inout ModelSettings) -> Void = { _ in }, conversation: Conversation = Conversation(),
-        root: URL? = nil, runtime: Runtime? = nil, computers: (any ComputerDirectory)? = nil
+        root: URL? = nil, runtime: Runtime? = nil, computers: (any ComputerDirectory)? = nil,
+        accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)? = nil
     ) throws -> (AgentSession, Workspace, ConversationStore) {
         let root = root ?? FileManager.default.temporaryDirectory.appendingPathComponent("harness-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -110,7 +119,8 @@ fileprivate actor Runtime: ScriptRuntime {
         change(&settings)
         let session = AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
-            scriptRuntime: runtime, computers: computers, streamFunction: provider.stream)
+            scriptRuntime: runtime, computers: computers, streamFunction: provider.stream,
+            accountStreamFunction: accountStreamFunction)
         return (session, workspace, store)
     }
 
@@ -280,6 +290,70 @@ fileprivate actor Runtime: ScriptRuntime {
         try await finished(session)
         #expect(provider.reviewRequests.count > 6)
         #expect(await runtime.sources.count == 2)
+    }
+
+    @Test func manualReviewAsksTheUserInsteadOfAModel() async throws {
+        let provider = Provider([
+            .calls([call("write", ["path": "notes.md", "content": "n"])]),
+            .calls([call(iosToolName, ["purpose": "Read the battery", "code": "return 1;"])]),
+            .calls([call(iosToolName, ["purpose": "Again", "code": "return 2;"])]),
+        ])
+        let runtime = Runtime()
+        let (session, workspace, _) = try makeSession(provider, settings: { $0.actionReview = .manual }, runtime: runtime)
+        session.send("battery?")
+        try await waitUntil { session.pendingApproval != nil }
+        // An ordinary file doesn't ask.
+        #expect(FileManager.default.fileExists(atPath: workspace.root.appendingPathComponent("notes.md").path))
+        #expect(await runtime.sources.isEmpty)
+        #expect(session.work == .waiting)
+        let first = try #require(session.pendingApproval)
+        #expect(first.purpose == "Read the battery")
+        #expect(first.parts == [.init(label: "Code", text: "return 1;")])
+        session.answerApproval(first.id, allowed: true)
+
+        try await waitUntil { session.pendingApproval != nil }
+        #expect(await runtime.sources == ["return 1;"])
+        // A late second answer to the first doesn't answer the next.
+        session.answerApproval(first.id, allowed: true)
+        let second = try #require(session.pendingApproval)
+        session.answerApproval(second.id, allowed: false)
+        try await finished(session)
+        #expect(await runtime.sources == ["return 1;"])
+        #expect(contentText(results(session)[2].content).hasPrefix("Blocked: the user didn't allow this."))
+        #expect(provider.reviewRequests.isEmpty)
+    }
+
+    @Test func stopEndsARunThatWaitsForTheUser() async throws {
+        let provider = Provider([.calls([call(iosToolName, ["purpose": "p", "code": "return 1;"])])])
+        let runtime = Runtime()
+        let (session, _, _) = try makeSession(provider, settings: { $0.actionReview = .manual }, runtime: runtime)
+        session.send("go")
+        try await waitUntil { session.pendingApproval != nil }
+        session.stop()
+        try await waitUntil { !session.isRunning && session.pendingApproval == nil }
+        #expect(await runtime.sources.isEmpty)
+        #expect(provider.requests.count == 1)
+    }
+
+    @Test func aChosenReviewModelMakesBothChecksOnItsOwnAccount() async throws {
+        let provider = Provider([.calls([call(iosToolName, ["purpose": "p", "code": "return 1;"])])])
+        let reviews = Provider([], verdicts: [.text("REVIEW"), .text("ALLOW")])
+        let runtime = Runtime()
+        let accounts = Accounts()
+        let (session, _, _) = try makeSession(
+            provider, settings: {
+                $0.assistantModelId = "fast"
+                $0.reviewModel = ModelChoice(account: .openRouter, modelId: "judge", reasoning: true, acceptsImages: false)
+            }, runtime: runtime, accountStreamFunction: { account in
+                accounts.add(account)
+                return reviews.stream
+            })
+        session.send("go")
+        try await finished(session)
+        #expect(await runtime.sources == ["return 1;"])
+        #expect(reviews.reviewModels == ["judge", "judge"])
+        #expect(provider.reviewModels.isEmpty)
+        #expect(accounts.all == [.openRouter])
     }
 
     @Test func aReopenedConversationKeepsItsPrompt() async throws {

@@ -21,6 +21,7 @@ Sources/
     ConversationsView.swift
     Glimmer.swift         # The sweep of light over what a working chat is doing
     AgentChatView.swift   # Chat screen: stupid chatkit's chat, the model menu (top right), Stop
+    ActionApprovalView.swift # Manual review: the sheet that asks about an action, over whatever is on screen
     ChatInfoView.swift    # Chat info from the title: the chat's views and images
     AgentChatAdapter.swift # ChatAdapter: session entries → chat kit messages, sends through the session
     SettingsView.swift    # Accounts, on-device model, workspace, tools and the other settings
@@ -82,6 +83,7 @@ Sources/
     ProjectsClient.swift  # stupid projects' API: addresses, sign-in link, live state, sessions
     SSHKeys.swift         # SSHIdentity (the app's Ed25519 key in the Keychain) and KnownHosts
     AgentSession.swift    # One conversation: the swift pi Agent, tool sets, action review, prompt sections, compaction, saving
+    ActionApproval.swift  # Automatic or manual review, and an action as the user is asked about it
     ActionReviewer.swift  # Decides whether code, commands and steering changes run: the policy, the two-step check, what it reads
     AgentPrompt.swift     # The fixed system prompt, the generated tools section, the date and time section, memory guidance
     Skills.swift          # Skill, the built-in skills (views, commands), saved skills (skills/<name>/SKILL.md), the skill tool

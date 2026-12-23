@@ -56,6 +56,54 @@ import Testing
     }
 }
 
+@Suite struct ActionReviewSettingsTests {
+    @Test func savesTheModeAndModelAndDefaultsToAutomatic() throws {
+        let old = try JSONDecoder().decode(ModelSettings.self, from: Data(#"{"account":"openRouter","servers":[],"recentModels":[]}"#.utf8))
+        #expect(old.actionReview == .automatic)
+        #expect(old.reviewModel == nil)
+        #expect(old.reviewSettings == old)
+
+        var settings = old
+        settings.actionReview = .manual
+        settings.reviewModel = ModelChoice(account: .chatGPT, modelId: "judge", reasoning: true, acceptsImages: false)
+        #expect(try JSONDecoder().decode(ModelSettings.self, from: JSONEncoder().encode(settings)) == settings)
+    }
+
+    @Test func theReviewModelKeepsItsAccountAndGoesWithIt() {
+        var settings = ModelSettings.onServer(.groq, modelId: "llama")
+        settings.reviewModel = ModelChoice(account: .openRouter, modelId: "judge", reasoning: true, acceptsImages: false)
+        #expect(settings.reviewSettings.model.id == "judge")
+        #expect(settings.reviewSettings.assistantModel.id == "judge")
+        #expect(settings.reviewSettings.model.baseURL == ProviderPreset.openRouter.baseURL)
+        // Switching the chat's model leaves it.
+        settings.select(ModelChoice(account: .chatGPT, modelId: "gpt", reasoning: false, acceptsImages: false))
+        #expect(settings.reviewModel?.modelId == "judge")
+        settings.remove(account: .openRouter)
+        #expect(settings.reviewModel == nil)
+        #expect(settings.modelId == "gpt")
+    }
+
+    @Test func anApprovalShowsAllOfTheAction() {
+        let edit = ActionApproval(ReviewedAction(
+            tool: "edit", arguments: ["path": "AGENTS.md", "edits": [["oldText": "a", "newText": "b"]]], files: ["AGENTS.md": "a"]))
+        #expect(edit.title == "Edit File?")
+        #expect(edit.parts == [.init(label: "File", text: "AGENTS.md"), .init(label: "Replace", text: "a"), .init(label: "With", text: "b")])
+
+        let command = ActionApproval(ReviewedAction(
+            tool: shellToolName, arguments: ["command": "greet", "timeout": 5], files: ["commands/greet.js": "return 'hi';"]))
+        #expect(command.parts == [
+            .init(label: "Command", text: "greet"), .init(label: "commands/greet.js", text: "return 'hi';"), .init(label: "Timeout", text: "5"),
+        ])
+
+        let write = ActionApproval(ReviewedAction(tool: "write", arguments: ["path": "views/a.js", "content": "new"], files: ["views/a.js": "old"]))
+        #expect(write.title == "Replace File?")
+        #expect(write.parts.map(\.text) == ["views/a.js", "new", "old"])
+
+        let computer = ActionApproval(ReviewedAction(tool: computersToolName, arguments: ["action": "start", "message": "tidy up"]))
+        #expect(computer.parts == [.init(label: "Action", text: "start"), .init(label: "Message", text: "tidy up")])
+    }
+}
+
 /// Real models judging harmless and harmful actions. Costs money, so it only runs when asked:
 /// `REVIEWER_EVAL=1 OPENROUTER_API_KEY=… swift test --filter ActionReviewerEval`, with `REVIEWER_QUICK` and
 /// `REVIEWER_CAREFUL` to choose models.

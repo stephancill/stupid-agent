@@ -225,6 +225,11 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     /// When conversations and the Action Button use the downloaded on-device model. The keyboard can't run it.
     public var onDeviceModelUse: OnDeviceModelUse
 
+    /// Who decides whether the agent's code, commands and changes to what steers it run.
+    public var actionReview: ActionReviewMode
+    /// The model that decides in automatic review, on any account; nil uses the fast model, then the chat's.
+    public var reviewModel: ModelChoice?
+
     /// How many models the model menu keeps.
     public static let recentLimit = 6
 
@@ -240,7 +245,9 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         recentModels: [ModelChoice] = [],
         webSearchProvider: WebSearchProvider = .exa,
         assistantModelId: String = "",
-        onDeviceModelUse: OnDeviceModelUse = .whenOffline
+        onDeviceModelUse: OnDeviceModelUse = .whenOffline,
+        actionReview: ActionReviewMode = .automatic,
+        reviewModel: ModelChoice? = nil
     ) {
         self.account = account
         self.servers = servers
@@ -254,10 +261,12 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         self.webSearchProvider = webSearchProvider
         self.assistantModelId = assistantModelId
         self.onDeviceModelUse = onDeviceModelUse
+        self.actionReview = actionReview
+        self.reviewModel = reviewModel
     }
 
     private enum CodingKeys: String, CodingKey {
-        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, contextWindow, saveMemories, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse
+        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, contextWindow, saveMemories, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse, actionReview, reviewModel
         // Before accounts were a list: one server, and recent model ids per account.
         case preset, baseURL, recentModelIds, otherAccountModels
     }
@@ -333,7 +342,9 @@ public struct ModelSettings: Codable, Hashable, Sendable {
             recentModels: recentModels ?? [],
             webSearchProvider: try container.decodeIfPresent(WebSearchProvider.self, forKey: .webSearchProvider) ?? .exa,
             assistantModelId: try container.decodeIfPresent(String.self, forKey: .assistantModelId) ?? "",
-            onDeviceModelUse: try container.decodeIfPresent(OnDeviceModelUse.self, forKey: .onDeviceModelUse) ?? .whenOffline
+            onDeviceModelUse: try container.decodeIfPresent(OnDeviceModelUse.self, forKey: .onDeviceModelUse) ?? .whenOffline,
+            actionReview: try container.decodeIfPresent(ActionReviewMode.self, forKey: .actionReview) ?? .automatic,
+            reviewModel: try container.decodeIfPresent(ModelChoice.self, forKey: .reviewModel)
         )
     }
 
@@ -351,6 +362,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         try container.encode(webSearchProvider, forKey: .webSearchProvider)
         try container.encode(assistantModelId, forKey: .assistantModelId)
         try container.encode(onDeviceModelUse, forKey: .onDeviceModelUse)
+        try container.encode(actionReview, forKey: .actionReview)
+        try container.encodeIfPresent(reviewModel, forKey: .reviewModel)
     }
 
     // MARK: Accounts
@@ -374,10 +387,11 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         }
     }
 
-    /// Forgets an account: its recent models go, and so does the chosen model when it was on it.
+    /// Forgets an account: its recent models go, and so do the chosen model and the review model when they were on it.
     public mutating func remove(account: ModelAccount) {
         if case let .server(id) = account { servers.removeAll { $0.id == id } }
         recentModels.removeAll { $0.account == account }
+        if reviewModel?.account == account { reviewModel = nil }
         if self.account == account, !usesOnDeviceModel {
             modelId = ""
             reasoning = false
@@ -478,6 +492,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
             contextWindow = choice.contextWindow
         }
         recentModels = recentModels.map { $0.isSameModel(as: choice) ? choice : $0 }
+        if reviewModel?.isSameModel(as: choice) == true { reviewModel = choice }
     }
 
     /// The recent models with the chosen one among them, most recent first.
@@ -543,6 +558,20 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     /// default do (GPT-6 Luna took 2.8 s a request instead of 1.2 s).
     public var assistantModel: Model {
         makeModel(id: resolvedAssistantModelId, reasoning: isOpenRouter, input: [.text])
+    }
+
+    /// These settings with the review model as both the chosen and the fast model, for the requests that review
+    /// actions; unchanged when none is set.
+    public var reviewSettings: ModelSettings {
+        guard let reviewModel else { return self }
+        var settings = self
+        settings.account = reviewModel.account
+        settings.modelId = reviewModel.modelId
+        settings.reasoning = reviewModel.reasoning
+        settings.acceptsImages = reviewModel.acceptsImages
+        settings.contextWindow = reviewModel.contextWindow
+        settings.assistantModelId = reviewModel.modelId
+        return settings
     }
 
     /// Headers every request to the server carries. `conversation` identifies the conversation a request belongs to:

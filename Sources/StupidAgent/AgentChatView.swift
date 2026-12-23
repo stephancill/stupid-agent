@@ -11,6 +11,7 @@ struct AgentChatView: View {
     @Bindable var session: AgentSession
     @Environment(AppModel.self) private var app
     @State private var choosingModel = false
+    @State private var approvals = ActionApprovalPresenter()
 
     var body: some View {
         AgentChatScreen(session: session, app: app)
@@ -23,6 +24,10 @@ struct AgentChatView: View {
             .sheet(isPresented: $choosingModel) {
                 ModelPickerView()
             }
+            // Manual review: the action the agent waits to run.
+            .onChange(of: session.pendingApproval?.id) { approvals.update(for: session) }
+            .onAppear { approvals.update(for: session) }
+            .onDisappear { approvals.hide() }
             .alert("Couldn't Send", isPresented: Binding(get: { session.notice != nil }, set: { if !$0 { session.notice = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
