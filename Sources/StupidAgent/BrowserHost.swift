@@ -8,37 +8,81 @@ import SwiftUI
 import UIKit
 import WebKit
 
-/// The in-app browser the agent drives (`browser` tool): one `WKWebView` for the app's life, with the default website
-/// data store so logins persist. While the agent uses it, it shows in a sheet that stops at half height without
+/// The in-app browser the agent drives (`browser` tool): a `WKWebView` per tab, with the default website data store
+/// so logins persist. One tab is the current one: the sheet shows it and actions apply to it. While the agent uses it, it shows in a sheet that stops at half height without
 /// dimming the chat, so the user sees both and can step in, such as to sign in.
 ///
 /// Closing the sheet (its button or a swipe down) minimizes the browser, as Telegram does its in-app browser: a bar at
 /// the bottom of the app shows the page and stays across screens; the page keeps running, and the agent keeps using it
-/// without bringing the sheet back. Tapping the bar opens the sheet again; its × ends the session (the page stops,
+/// without bringing the sheet back. Tapping the bar opens the sheet again; its × ends the session (every tab closes,
 /// logins stay), and the agent's next action opens the sheet again.
 ///
 /// Page scripts run in their own content world (`BrowserScripts`); `evaluate` runs in the page's.
 @MainActor
 final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDelegate, UISheetPresentationControllerDelegate {
     private let world = WKContentWorld.world(name: "stupidagent")
-    private lazy var webView: WKWebView = makeWebView()
+    /// The open tabs, in the order they were opened.
+    private var tabs: [Tab] = []
+    private var currentID = 0
+    private var nextTabID = 1
+    /// A tab a page opened (a link or script that opens a new window), reported with the next result.
+    private var openedTab: Int?
     private var navigation: UINavigationController?
     /// The user minimized the browser: actions run without the sheet, and the bar shows instead.
     private var minimized = false
     /// What the minimized bar shows; the app's root view draws it (`BrowserBarView`).
     let bar = BrowserBarState()
     private var barObservations: [NSKeyValueObservation] = []
-    /// Why the last load failed, reported with the next result.
-    private var loadError: String?
+
+    /// One tab: its page, and why its last load failed, reported with the next result.
+    private final class Tab {
+        let id: Int
+        let webView: WKWebView
+        var loadError: String?
+
+        init(id: Int, webView: WKWebView) {
+            self.id = id
+            self.webView = webView
+        }
+
+        var hasPage: Bool { webView.url.map { $0.absoluteString != "about:blank" } == true }
+    }
+
+    /// The tab actions apply to; the first use opens one.
+    private var current: Tab {
+        tabs.first { $0.id == currentID } ?? addTab()
+    }
+
+    private var webView: WKWebView { current.webView }
 
     func perform(_ action: BrowserAction) async throws -> BrowserResult {
         if !minimized { show() }
         var note: String?
         switch action {
         case let .open(url):
-            loadError = nil
+            current.loadError = nil
             webView.load(URLRequest(url: url))
             try await settle(navigating: true)
+        case .tabs:
+            return try await result(note: nil, snapshot: false)
+        case let .newTab(url):
+            // An empty browser's one tab is the new tab.
+            if tabs.count != 1 || current.hasPage {
+                guard tabs.count < browserTabLimit else {
+                    throw AssistantError("\(browserTabLimit) tabs are open, the most the browser keeps. Close one first.")
+                }
+                addTab()
+            }
+            if let url {
+                webView.load(URLRequest(url: url))
+                try await settle(navigating: true)
+            }
+        case let .switchTab(id):
+            select(try tab(id))
+        case let .closeTab(id):
+            let tab = try id.map { try tab($0) } ?? current
+            close(tab)
+            note = "Closed tab \(tab.id)."
         case .snapshot:
             break
         case let .click(ref):
@@ -74,7 +118,7 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
         case .screenshot:
             return try await result(note: nil, snapshot: false, image: screenshot())
         }
-        if let error = loadError {
+        if let error = current.loadError {
             note = [note, "The page didn't load: \(error)"].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: "\n")
         }
         return try await result(note: note, snapshot: true)
@@ -112,10 +156,88 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
         await WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
     }
 
+    // MARK: Tabs
+
+    /// Opens a tab and makes it the current one. A page that opens a window brings its own `configuration`, which
+    /// WebKit requires the new web view to have.
+    @discardableResult
+    private func addTab(configuration: WKWebViewConfiguration? = nil) -> Tab {
+        let tab = Tab(id: nextTabID, webView: makeWebView(configuration: configuration))
+        nextTabID += 1
+        tabs.append(tab)
+        select(tab)
+        return tab
+    }
+
+    private func tab(_ id: Int) throws -> Tab {
+        guard let tab = tabs.first(where: { $0.id == id }) else {
+            throw AssistantError("There's no tab \(id). Open tabs: \(tabs.map { String($0.id) }.joined(separator: ", ")).")
+        }
+        return tab
+    }
+
+    /// Makes a tab the current one: the sheet shows its page, and the bar its title.
+    private func select(_ tab: Tab) {
+        currentID = tab.id
+        browserController?.display(tab.webView)
+        if !barObservations.isEmpty { observeBar() }
+    }
+
+    /// Closes a tab. When it was the current one, the tab before it (or the next) becomes current; closing the last
+    /// leaves an empty tab.
+    private func close(_ tab: Tab) {
+        guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+        tabs.remove(at: index)
+        if tab.id == currentID {
+            if tabs.isEmpty {
+                addTab()
+            } else {
+                select(tabs[max(0, index - 1)])
+            }
+        }
+        tab.webView.stopLoading()
+        tab.webView.removeFromSuperview()
+    }
+
+    private func tab(for webView: WKWebView) -> Tab? {
+        tabs.first { $0.webView === webView }
+    }
+
+    private static func title(of webView: WKWebView) -> String {
+        webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? webView.url?.host() ?? "Browser"
+    }
+
+    private var browserController: BrowserViewController? {
+        navigation?.viewControllers.first as? BrowserViewController
+    }
+
+    /// The sheet's tabs menu: a tab's row makes it the current one.
+    private func selectFromMenu(_ id: Int) {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return }
+        select(tab)
+    }
+
+    /// The sheet's Close Tab: closes the current tab, and with the last one the browser.
+    private func closeFromMenu() {
+        if tabs.count > 1 {
+            close(current)
+        } else {
+            let navigation = navigation
+            navigation?.dismiss(animated: true) { [weak self] in
+                if self?.navigation === navigation { self?.navigation = nil }
+            }
+            end()
+        }
+    }
+
+    private func menuTabs() -> [BrowserTab] {
+        tabs.map { BrowserTab(id: $0.id, url: $0.webView.url?.host() ?? "", title: Self.title(of: $0.webView), isCurrent: $0.id == currentID) }
+    }
+
     // MARK: Pages
 
-    private func makeWebView() -> WKWebView {
-        let configuration = WKWebViewConfiguration()
+    private func makeWebView(configuration given: WKWebViewConfiguration?) -> WKWebView {
+        let configuration = given ?? WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.allowsInlineMediaPlayback = true
         // Sites serve their mobile Safari pages to a user agent that ends like Safari's.
@@ -166,12 +288,24 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
     }
 
     private func result(note: String?, snapshot: Bool, image: Data? = nil) async throws -> BrowserResult {
-        BrowserResult(
+        var notes = [note].compactMap { $0?.isEmpty == false ? $0 : nil }
+        if let opened = openedTab {
+            openedTab = nil
+            if tabs.contains(where: { $0.id == opened }) {
+                notes.append("The page opened tab \(opened)\(opened == currentID ? ", now the current tab" : "").")
+            }
+        }
+        return BrowserResult(
             url: webView.url?.absoluteString ?? "about:blank",
             title: webView.title ?? "",
             snapshot: snapshot && webView.url != nil ? try await call("return __sa.snapshot();", [:]) : nil,
-            note: note,
-            image: image)
+            note: notes.isEmpty ? nil : notes.joined(separator: "\n"),
+            image: image,
+            tabs: tabs.map {
+                BrowserTab(
+                    id: $0.id, url: $0.webView.url?.absoluteString ?? "about:blank", title: $0.webView.title ?? "",
+                    isCurrent: $0.id == currentID)
+            })
     }
 
     /// What the browser shows, 800 points wide at most, as a JPEG.
@@ -203,7 +337,12 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
     private func show(minimized collapsed: Bool = false, completion: (() -> Void)? = nil) {
         if let navigation, navigation.presentingViewController != nil { completion?(); return }
         guard UIApplication.shared.applicationState != .background, let top = ViewHost.topController() else { completion?(); return }
-        let controller = BrowserViewController(webView: webView) { [weak self] in self?.minimizeFromButton() }
+        let controller = BrowserViewController(
+            webView: webView,
+            onMinimize: { [weak self] in self?.minimizeFromButton() },
+            tabs: { [weak self] in self?.menuTabs() ?? [] },
+            onSelectTab: { [weak self] in self?.selectFromMenu($0) },
+            onCloseTab: { [weak self] in self?.closeFromMenu() })
         let navigation = UINavigationController(rootViewController: controller)
         // A swipe down stops at the bar's height, which minimizes, rather than dismissing.
         navigation.isModalInPresentation = true
@@ -256,7 +395,7 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
     /// a bar that was already there.
     private func beginMinimizing() {
         guard !collapsing else { return }
-        guard webView.url.map({ $0.absoluteString != "about:blank" }) == true else {
+        guard tabs.contains(where: \.hasPage) else {
             // No page to come back to: just close.
             navigation?.dismiss(animated: true)
             return
@@ -338,22 +477,34 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
         }
     }
 
-    /// The bar's ×: the page stops and the bar goes; cookies and logins stay.
+    /// The bar's ×: every tab closes and the bar goes; cookies and logins stay. The next action starts at tab 1.
     func end() {
         minimized = false
         hideBar(animated: true)
-        webView.stopLoading()
-        webView.load(URLRequest(url: URL(string: "about:blank")!))
+        for tab in tabs {
+            tab.webView.stopLoading()
+            tab.webView.removeFromSuperview()
+        }
+        tabs = []
+        currentID = 0
+        nextTabID = 1
+        openedTab = nil
     }
 
     private func showBar() {
+        observeBar()
+        withAnimation(Self.barAnimation) { bar.isShown = true }
+    }
+
+    /// Follows the current tab's title and loading in the bar.
+    private func observeBar() {
+        let webView = webView
         barObservations = [
             webView.observe(\.title) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshBar() } },
             webView.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshBar() } },
             webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshBar() } },
         ]
         refreshBar()
-        withAnimation(Self.barAnimation) { bar.isShown = true }
     }
 
     private func hideBar(animated: Bool) {
@@ -367,40 +518,55 @@ final class BrowserHost: NSObject, BrowserDriver, WKNavigationDelegate, WKUIDele
     }
 
     private func refreshBar() {
-        bar.title = webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? webView.url?.host() ?? "Browser"
-        bar.isLoading = webView.isLoading
+        // Nothing to show once the tabs are gone, as the bar leaves.
+        guard let tab = tabs.first(where: { $0.id == currentID }) else { return }
+        bar.title = Self.title(of: tab.webView)
+        bar.isLoading = tab.webView.isLoading
     }
 
     // MARK: WKNavigationDelegate, WKUIDelegate
 
-    func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { loadError = error.localizedDescription }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { tab(for: webView)?.loadError = error.localizedDescription }
     }
 
-    func webView(_: WKWebView, didFail _: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { loadError = error.localizedDescription }
+    func webView(_ webView: WKWebView, didFail _: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { tab(for: webView)?.loadError = error.localizedDescription }
     }
 
-    func webView(_: WKWebView, didStartProvisionalNavigation _: WKNavigation!) {
-        loadError = nil
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation _: WKNavigation!) {
+        tab(for: webView)?.loadError = nil
     }
 
-    /// Links that open a new window load in the one tab.
-    func webView(_ webView: WKWebView, createWebViewWith _: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures _: WKWindowFeatures) -> WKWebView? {
-        if action.targetFrame == nil { webView.load(action.request) }
-        return nil
+    /// A link or script that opens a new window opens a tab, which becomes the current one, as in Safari; the page
+    /// that opened it stays in its tab, and the two can reach each other (`window.opener`, as sign-in popups do). At
+    /// the tab limit it loads in the tab that asked.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures _: WKWindowFeatures) -> WKWebView? {
+        guard action.targetFrame == nil else { return nil }
+        guard tabs.count < browserTabLimit else {
+            webView.load(action.request)
+            return nil
+        }
+        let tab = addTab(configuration: configuration)
+        openedTab = tab.id
+        return tab.webView
     }
 
-    func webView(_: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame _: WKFrameInfo) async {
-        await present(alert: message, cancellable: false)
+    /// A page closed its window (`window.close()`): its tab goes.
+    func webViewDidClose(_ webView: WKWebView) {
+        if let tab = tab(for: webView) { close(tab) }
     }
 
-    func webView(_: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame _: WKFrameInfo) async -> Bool {
-        await present(alert: message, cancellable: true)
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame _: WKFrameInfo) async {
+        await present(alert: message, from: webView, cancellable: false)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame _: WKFrameInfo) async -> Bool {
+        await present(alert: message, from: webView, cancellable: true)
     }
 
     /// A page's alert or confirm, for the user to answer.
-    private func present(alert message: String, cancellable: Bool) async -> Bool {
+    private func present(alert message: String, from webView: WKWebView, cancellable: Bool) async -> Bool {
         await withCheckedContinuation { continuation in
             let alert = UIAlertController(title: webView.url?.host(), message: message, preferredStyle: .alert)
             if cancellable { alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in continuation.resume(returning: false) }) }
@@ -515,18 +681,29 @@ struct BrowserBarView: View {
     }
 }
 
-/// The browser sheet: the page under a bar with its title, back, forward and a button that minimizes it.
+/// The browser sheet: the current tab's page under a bar with its title, back, forward, the tabs menu and a button
+/// that minimizes it.
 private final class BrowserViewController: UIViewController {
-    private let webView: WKWebView
+    private var webView: WKWebView
     private let progress = UIProgressView(progressViewStyle: .bar)
     private var observations: [NSKeyValueObservation] = []
     private var back: UIBarButtonItem?
     private var forward: UIBarButtonItem?
     private let onMinimize: () -> Void
+    /// The open tabs, for the menu: `url` is the page's host.
+    private let tabs: () -> [BrowserTab]
+    private let onSelectTab: (Int) -> Void
+    private let onCloseTab: () -> Void
 
-    init(webView: WKWebView, onMinimize: @escaping () -> Void) {
+    init(
+        webView: WKWebView, onMinimize: @escaping () -> Void, tabs: @escaping () -> [BrowserTab],
+        onSelectTab: @escaping (Int) -> Void, onCloseTab: @escaping () -> Void
+    ) {
         self.webView = webView
         self.onMinimize = onMinimize
+        self.tabs = tabs
+        self.onSelectTab = onSelectTab
+        self.onCloseTab = onCloseTab
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -536,16 +713,9 @@ private final class BrowserViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        webView.removeFromSuperview()
-        for subview in [webView, progress] {
-            subview.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(subview)
-        }
+        progress.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(progress)
         NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             progress.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             progress.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             progress.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -562,13 +732,49 @@ private final class BrowserViewController: UIViewController {
             self?.onMinimize()
         })
         minimize.accessibilityLabel = "Minimize"
-        navigationItem.rightBarButtonItem = minimize
+        // Built each time it opens, so it lists the tabs as they are.
+        let tabsMenu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+            guard let self else { return completion([]) }
+            let rows = tabs().map { tab in
+                UIAction(title: tab.title, subtitle: tab.url.isEmpty ? nil : tab.url, state: tab.isCurrent ? .on : .off) { [weak self] _ in
+                    self?.onSelectTab(tab.id)
+                }
+            }
+            let close = UIAction(title: "Close Tab", image: UIImage(systemName: "xmark")) { [weak self] _ in self?.onCloseTab() }
+            completion([UIMenu(options: .displayInline, children: rows), close])
+        }])
+        let tabsButton = UIBarButtonItem(image: UIImage(systemName: "square.on.square"), menu: tabsMenu)
+        tabsButton.accessibilityLabel = "Tabs"
+        navigationItem.rightBarButtonItems = [minimize, tabsButton]
+        attach()
+    }
+
+    /// Shows another tab's page in place of this one.
+    func display(_ webView: WKWebView) {
+        guard webView !== self.webView else { return }
+        self.webView.removeFromSuperview()
+        self.webView = webView
+        if isViewLoaded { attach() }
+    }
+
+    /// Puts the page under the bar and follows its title, progress and history.
+    private func attach() {
+        webView.removeFromSuperview()
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(webView, belowSubview: progress)
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
         observations = [
             webView.observe(\.title) { [weak self] _, _ in MainActor.assumeIsolated { self?.refresh() } },
             webView.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.refresh() } },
             webView.observe(\.estimatedProgress) { [weak self] _, _ in MainActor.assumeIsolated { self?.refresh() } },
             webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { self?.refresh() } },
             webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { self?.refresh() } },
+            webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { self?.refresh() } },
         ]
         refresh()
     }

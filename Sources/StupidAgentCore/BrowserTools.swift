@@ -20,9 +20,34 @@ public enum BrowserAction: Sendable, Equatable {
     case screenshot
     case evaluate(String)
     case wait(seconds: Double, text: String?)
+    /// Lists the open tabs without reading the page.
+    case tabs
+    /// Opens a tab and makes it the current one, loading the page when there's one.
+    case newTab(URL?)
+    case switchTab(id: Int)
+    /// Closes a tab: the current one when there's no id.
+    case closeTab(id: Int?)
 }
 
-/// What the browser shows after an action: the page, its snapshot, and what the action returned.
+/// One of the browser's tabs. Ids count up from 1 and aren't used again once a tab closes.
+public struct BrowserTab: Sendable, Equatable {
+    public var id: Int
+    public var url: String
+    public var title: String
+    public var isCurrent: Bool
+
+    public init(id: Int, url: String, title: String, isCurrent: Bool) {
+        self.id = id
+        self.url = url
+        self.title = title
+        self.isCurrent = isCurrent
+    }
+}
+
+/// How many tabs the browser keeps open: each is a page running in memory.
+public let browserTabLimit = 8
+
+/// What the browser shows after an action: the current tab's page, its snapshot, and what the action returned.
 public struct BrowserResult: Sendable, Equatable {
     public var url: String
     public var title: String
@@ -32,8 +57,11 @@ public struct BrowserResult: Sendable, Equatable {
     public var note: String?
     /// A JPEG of what the browser shows, for `screenshot`.
     public var image: Data?
+    /// The open tabs, in the order they were opened.
+    public var tabs: [BrowserTab]
 
-    public init(url: String, title: String, snapshot: String? = nil, note: String? = nil, image: Data? = nil) {
+    public init(url: String, title: String, snapshot: String? = nil, note: String? = nil, image: Data? = nil, tabs: [BrowserTab] = []) {
+        self.tabs = tabs
         self.url = url
         self.title = title
         self.snapshot = snapshot
@@ -50,15 +78,15 @@ public protocol BrowserDriver: Sendable {
 
 public let browserToolName = "browser"
 
-/// `browser`: drives one in-app browser tab, whose logins persist. Every action returns the page's snapshot, so the
-/// agent reads the result of a click without another call.
+/// `browser`: drives the in-app browser's tabs, whose logins persist. Every action returns the current tab's snapshot,
+/// so the agent reads the result of a click without another call.
 public func browserTool(driver: any BrowserDriver, acceptsImages: Bool) -> AgentTool {
     AgentTool(
         name: browserToolName,
         label: "Browser",
         description: """
         Use a web browser on the iPhone, shown to the user in a sheet while you work. It keeps logins between \
-        conversations, so prefer it over web_fetch for sites that need interaction or a signed-in account. One tab.
+        conversations, so prefer it over web_fetch for sites that need interaction or a signed-in account.
 
         Every action returns the page's URL, title and a snapshot: text in reading order, with each control as \
         [ref] role "name" and its state, such as [12] button "Sign in" or [3] textbox "Email" value="a@b.c". Act on \
@@ -75,7 +103,17 @@ public func browserTool(driver: any BrowserDriver, acceptsImages: Bool) -> Agent
         - back, forward, reload
         - wait {seconds, text}: wait until text appears, or for seconds (at most 30)
         - evaluate {script}: run JavaScript in the page as an async function body and return its JSON value
+        - tabs: list the open tabs
+        - new_tab {url}: open a tab, with a page or empty, and switch to it
+        - switch_tab {tab}: make a tab the current one
+        - close_tab {tab}: close a tab, the current one without tab
         - screenshot: \(acceptsImages ? "see the page as an image, for layouts, charts or images the snapshot can't describe" : "unavailable: this model doesn't accept images")
+
+        Actions apply to the current tab, and refs belong to it. Use tabs to keep several pages open at once, such \
+        as to compare them; at most \(browserTabLimit). A link that opens a new window opens a tab and switches to it, \
+        and the result says so. With more than one tab open, results list them: the current one is marked *, and tab \
+        is the number before the colon. Tabs stay open between conversations until closed, so close the ones you \
+        opened when you're done with them.
 
         If a page needs the user to sign in, solve a CAPTCHA or confirm something, ask them to do it in the browser \
         and tell you when they're done. Before buying, booking, sending, posting or deleting anything, describe it \
@@ -84,6 +122,7 @@ public func browserTool(driver: any BrowserDriver, acceptsImages: Bool) -> Agent
         parameters: ["type": "object", "properties": [
             "action": ["type": "string", "enum": [
                 "open", "snapshot", "click", "type", "select", "scroll", "back", "forward", "reload", "wait", "evaluate", "screenshot",
+                "tabs", "new_tab", "switch_tab", "close_tab",
             ]],
             "url": ["type": "string"],
             "ref": ["type": "integer", "description": "A control's number from the latest snapshot"],
@@ -93,11 +132,12 @@ public func browserTool(driver: any BrowserDriver, acceptsImages: Bool) -> Agent
             "direction": ["type": "string", "enum": ["up", "down"]],
             "seconds": ["type": "number"],
             "script": ["type": "string"],
+            "tab": ["type": "integer", "description": "A tab's number from the tab list"],
         ], "required": ["action"]]
     ) { _, arguments, _ in
         let action = try browserAction(from: arguments, acceptsImages: acceptsImages)
         let result = try await driver.perform(action)
-        return browserToolResult(result)
+        return browserToolResult(result, listsTabs: action == .tabs)
     }
 }
 
@@ -113,15 +153,33 @@ func browserAction(from arguments: JSONObject, acceptsImages: Bool) throws -> Br
         return value
     }
     let name = arguments["action"]?.stringValue ?? ""
-    switch name {
-    case "open":
+    func url() throws -> URL {
         let raw = (arguments["url"]?.stringValue ?? "").trimmingCharacters(in: .whitespaces)
         // A bare host such as "example.com" means https.
         let text = raw.contains("://") ? raw : "https://" + raw
         guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host() != nil else {
-            throw AssistantError("open needs an http or https url.")
+            throw AssistantError("\(name) needs an http or https url.")
         }
-        return .open(url)
+        return url
+    }
+    /// The tab's number, which models sometimes send as text; nil when there's none.
+    func tab() throws -> Int? {
+        guard let argument = arguments["tab"], argument != .null else { return nil }
+        guard let value = argument.intValue ?? argument.stringValue.flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }), value >= 1 else {
+            throw AssistantError("tab is a tab's number from the tab list.")
+        }
+        return value
+    }
+    switch name {
+    case "open": return .open(try url())
+    case "tabs": return .tabs
+    case "new_tab":
+        let hasURL = arguments["url"]?.stringValue.map { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? false
+        return .newTab(hasURL ? try url() : nil)
+    case "switch_tab":
+        guard let id = try tab() else { throw AssistantError("switch_tab needs tab, a tab's number from the tab list.") }
+        return .switchTab(id: id)
+    case "close_tab": return .closeTab(id: try tab())
     case "snapshot": return .snapshot
     case "click": return .click(ref: try ref())
     case "type":
@@ -150,13 +208,20 @@ func browserAction(from arguments: JSONObject, acceptsImages: Bool) throws -> Br
         }
         return .screenshot
     default:
-        throw AssistantError("Unknown action \(name). Use open, snapshot, click, type, select, scroll, back, forward, reload, wait, evaluate or screenshot.")
+        throw AssistantError("Unknown action \(name). Use open, snapshot, click, type, select, scroll, back, forward, reload, wait, evaluate, screenshot, tabs, new_tab, switch_tab or close_tab.")
     }
 }
 
-/// The result as the model sees it: where the browser is, the note, the snapshot, then the image.
-func browserToolResult(_ result: BrowserResult) -> AgentToolResult {
+/// The result as the model sees it: where the browser is, its tabs when there's more than one (or `listsTabs`), the
+/// note, the snapshot, then the image.
+func browserToolResult(_ result: BrowserResult, listsTabs: Bool = false) -> AgentToolResult {
     var sections = ["URL: \(result.url)\nTitle: \(result.title)"]
+    if result.tabs.count > 1 || (listsTabs && !result.tabs.isEmpty) {
+        let lines = result.tabs.map { tab in
+            "\(tab.isCurrent ? "*" : " ") \(tab.id): \(tab.title.isEmpty ? "(no title)" : tab.title) (\(tab.url))"
+        }
+        sections.append("Tabs:\n" + lines.joined(separator: "\n"))
+    }
     if let note = result.note, !note.isEmpty { sections.append(note) }
     if let snapshot = result.snapshot { sections.append(snapshot.isEmpty ? "(The page has no text or controls.)" : snapshot) }
     let (text, _) = truncateForModel(sections.joined(separator: "\n\n"))

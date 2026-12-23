@@ -98,10 +98,11 @@ import WebKit
 /// Records actions and returns a canned page.
 @MainActor fileprivate final class FakeBrowser: BrowserDriver {
     var actions: [BrowserAction] = []
+    var tabs: [BrowserTab] = []
 
     func perform(_ action: BrowserAction) async throws -> BrowserResult {
         actions.append(action)
-        return BrowserResult(url: "https://shop.test/", title: "Shop", snapshot: "[1] button \"Buy\"", note: "Clicked", image: Data([1, 2]))
+        return BrowserResult(url: "https://shop.test/", title: "Shop", snapshot: "[1] button \"Buy\"", note: "Clicked", image: Data([1, 2]), tabs: tabs)
     }
 }
 
@@ -124,6 +125,39 @@ import WebKit
         #expect(throws: AssistantError.self) { try action(["action": "hover"]) }
     }
 
+    @Test func parsesTabActions() throws {
+        func action(_ arguments: JSONObject) throws -> BrowserAction {
+            try browserAction(from: arguments, acceptsImages: true)
+        }
+        #expect(try action(["action": "tabs"]) == .tabs)
+        #expect(try action(["action": "new_tab"]) == .newTab(nil))
+        #expect(try action(["action": "new_tab", "url": ""]) == .newTab(nil))
+        #expect(try action(["action": "new_tab", "url": "example.com"]) == .newTab(URL(string: "https://example.com")!))
+        #expect(try action(["action": "switch_tab", "tab": 2]) == .switchTab(id: 2))
+        #expect(try action(["action": "switch_tab", "tab": "3"]) == .switchTab(id: 3))
+        #expect(try action(["action": "close_tab"]) == .closeTab(id: nil))
+        #expect(try action(["action": "close_tab", "tab": 2]) == .closeTab(id: 2))
+        #expect(throws: AssistantError.self) { try action(["action": "new_tab", "url": "file:///etc/passwd"]) }
+        #expect(throws: AssistantError.self) { try action(["action": "switch_tab"]) }
+        #expect(throws: AssistantError.self) { try action(["action": "switch_tab", "tab": 0]) }
+        #expect(throws: AssistantError.self) { try action(["action": "close_tab", "tab": "first"]) }
+    }
+
+    @Test func listsTabsWhenThereIsMoreThanOne() async throws {
+        let browser = await FakeBrowser()
+        let tool = browserTool(driver: browser, acceptsImages: true)
+        let shop = BrowserTab(id: 1, url: "https://shop.test/", title: "Shop", isCurrent: true)
+        // One tab: only the tabs action lists it.
+        await MainActor.run { browser.tabs = [shop] }
+        let one = try await tool.execute("t", ["action": "snapshot"]) { _ in }
+        #expect(!contentText(one.content).contains("Tabs:"))
+        let listed = try await tool.execute("t", ["action": "tabs"]) { _ in }
+        #expect(contentText(listed.content).contains("Tabs:\n* 1: Shop (https://shop.test/)"))
+        await MainActor.run { browser.tabs = [shop, BrowserTab(id: 3, url: "about:blank", title: "", isCurrent: false)] }
+        let two = try await tool.execute("t", ["action": "snapshot"]) { _ in }
+        #expect(contentText(two.content).hasPrefix("URL: https://shop.test/\nTitle: Shop\n\nTabs:\n* 1: Shop (https://shop.test/)\n  3: (no title) (about:blank)\n\nClicked"))
+    }
+
     @Test func returnsThePageWithItsImage() async throws {
         let browser = await FakeBrowser()
         let result = try await browserTool(driver: browser, acceptsImages: true).execute("t", ["action": "click", "ref": 1]) { _ in }
@@ -136,5 +170,9 @@ import WebKit
         #expect(toolSummary(name: browserToolName, arguments: ["action": "open", "url": "https://example.com/menu?x=1"]) == "open example.com/menu")
         #expect(toolSummary(name: browserToolName, arguments: ["action": "click", "ref": 4]) == "click 4")
         #expect(toolSummary(name: browserToolName, arguments: ["action": "snapshot"]) == "snapshot")
+        #expect(toolSummary(name: browserToolName, arguments: ["action": "new_tab", "url": "example.com/menu"]) == "new tab example.com/menu")
+        #expect(toolSummary(name: browserToolName, arguments: ["action": "new_tab"]) == "new tab")
+        #expect(toolSummary(name: browserToolName, arguments: ["action": "switch_tab", "tab": 2]) == "switch tab 2")
+        #expect(toolSummary(name: browserToolName, arguments: ["action": "close_tab"]) == "close tab")
     }
 }

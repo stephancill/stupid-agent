@@ -315,13 +315,15 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
     }
 }
 
-/// A browser call in a few words: "open example.com/menu", "click 12", "type 3".
+/// A browser call in a few words: "open example.com/menu", "click 12", "type 3", "new tab example.com", "switch tab 2".
 func browserSummary(_ arguments: JSONObject) -> String {
-    let action = arguments["action"]?.stringValue ?? ""
-    if action == "open", let raw = arguments["url"]?.stringValue {
-        guard let url = URL(string: raw.contains("://") ? raw : "https://" + raw), let host = url.host() else { return "open \(raw)" }
-        return "open " + host + (url.path() == "/" ? "" : url.path())
+    // "new_tab" reads as "new tab".
+    let action = (arguments["action"]?.stringValue ?? "").replacingOccurrences(of: "_", with: " ")
+    if action == "open" || action == "new tab", let raw = arguments["url"]?.stringValue, !raw.isEmpty {
+        guard let url = URL(string: raw.contains("://") ? raw : "https://" + raw), let host = url.host() else { return "\(action) \(raw)" }
+        return "\(action) " + host + (url.path() == "/" ? "" : url.path())
     }
+    if let tab = arguments["tab"]?.intValue ?? arguments["tab"]?.stringValue.flatMap({ Int($0) }) { return "\(action) \(tab)" }
     if let ref = arguments["ref"]?.intValue ?? arguments["ref"]?.stringValue.flatMap({ Int($0) }) { return "\(action) \(ref)" }
     return action
 }

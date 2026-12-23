@@ -44,7 +44,7 @@ Sources/
     ViewInspector.swift   # The shown view as text with numbered controls, and taps, typing and settings on them
     WidgetHost.swift      # Runs widgets for preview_widget, copies widgets/ to the App Group; Settings → Widgets
     BackgroundRuns.swift  # Keeps runs going when the user leaves the app (background and continued processing tasks), retries cut-off ones
-    BrowserHost.swift     # The in-app browser: a WKWebView in a half-height sheet that the browser tool drives
+    BrowserHost.swift     # The in-app browser: its tabs (a WKWebView each) in a half-height sheet that the browser tool drives
     OnDeviceModelStore.swift # Downloading the on-device model, connectivity, routing requests to it
   StupidAgentKeyboard/    # Keyboard extension (iOS only): the voice assistant. Switched off: not in stupid-app.yml, Features.keyboard false
     KeyboardViewController.swift # Listen, auto-stop on silence, run the assistant, show the reply
@@ -91,7 +91,7 @@ Sources/
     ScriptTools.swift     # ScriptRuntime and the ios tool
     ViewTools.swift       # ViewPresenter, SavedView (views/*.js), the show_view and use_view tools
     WidgetTools.swift     # SavedWidget (widgets/*.js), WidgetMirror, WidgetPreviewer, preview_widget and the widgets skill
-    BrowserTools.swift    # BrowserDriver, BrowserAction and the browser tool
+    BrowserTools.swift    # BrowserDriver, BrowserAction, BrowserTab and the browser tool
     BrowserScripts.swift  # The browser's page scripts: snapshot with refs, click, type, select, scroll
     IOSAPITool.swift      # ios_api: Objective-C runtime lookup with NativeScript's JavaScript names
     TitleGenerator.swift  # Short conversation titles from the first message
