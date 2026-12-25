@@ -719,8 +719,9 @@ struct BrowserBarView: View {
     let host: BrowserHost
     static let height: CGFloat = 52
 
-    /// Where the row is laid out, before the card's offset moves it, and the home indicator's height under it.
-    @State private var rowFrame: CGRect = .zero
+    /// The top of the row where it's laid out, before the card's offset moves it, and the home indicator's height
+    /// under it.
+    @State private var rowTop: CGFloat = 0
     @State private var safeBottom: CGFloat = 0
 
     var body: some View {
@@ -728,7 +729,7 @@ struct BrowserBarView: View {
         let inset = card.map { max(0, $0.frame.minX) } ?? 0
         // How far the background reaches below the row: to the card's bottom, under the home indicator when docked.
         let below = card.map { max(0, $0.frame.height - Self.height) } ?? safeBottom
-        let offset = card.map { $0.frame.minY - rowFrame.minY } ?? 0
+        let offset = card.map { $0.frame.minY - rowTop } ?? 0
         let topRadius = card?.radius ?? 20
         let bottomRadius = card?.radius ?? 0
         row
@@ -745,8 +746,10 @@ struct BrowserBarView: View {
                 .padding(.bottom, -below)
             }
             .padding(.horizontal, inset)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rowFrame = $0 }
             .offset(y: offset)
+            // Measured outside the offset, which comes from it: inside, each changed the other without end, and a
+            // layout that waits for it to settle (the keyboard coming up over the sheet) froze the app.
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { rowTop = $0 }
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { safeBottom = $0 }
             .opacity(host.bar.isRevealed ? 1 : 0)
     }
