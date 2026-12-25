@@ -171,7 +171,7 @@ struct ModelMenu: View {
     }
 }
 
-/// How full the model's context is, as a ring just inside the edge of a bar button. Nothing shows for an empty chat.
+/// How full the model's context is, as an arc just inside the edge of a bar button: only the used part is drawn. Nothing shows for an empty chat.
 private struct ContextRing: View {
     let fraction: Double
 
@@ -180,17 +180,14 @@ private struct ContextRing: View {
 
     var body: some View {
         if fraction > 0 {
-            ZStack {
-                Circle().stroke(.quaternary, lineWidth: Self.width)
-                Circle()
-                    .trim(from: 0, to: fraction)
-                    .stroke(.tint, style: StrokeStyle(lineWidth: Self.width, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            .frame(width: Self.size, height: Self.size)
-            .animation(.smooth, value: fraction)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            Circle()
+                .trim(from: 0, to: fraction)
+                .stroke(.tint, style: StrokeStyle(lineWidth: Self.width, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .frame(width: Self.size, height: Self.size)
+                .animation(.smooth, value: fraction)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 }
