@@ -245,7 +245,7 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 ## Browser
 
 - **What:** a `browser` tool that drives the conversation's tabs in the in-app browser, a `WKWebView` each: open, snapshot, click, type,
-  select, scroll, back/forward/reload, wait, evaluate, screenshot and the tab actions (see Tabs). Chosen over a Safari Web Extension: on iOS the app can't push
+  press_key, upload, select, scroll, back/forward/reload, wait, evaluate, screenshot, read_clipboard, write_clipboard and the tab actions (see Tabs). Chosen over a Safari Web Extension: on iOS the app can't push
   messages to an extension, an extension's background script is unloaded about 30 s after its last message, and only
   one app runs in the foreground, so the agent couldn't run while it drove Safari. The cost is a separate cookie store:
   the user signs in to sites in the in-app browser once.
@@ -256,7 +256,9 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   expanded and selected. Roles come from tags, input types and ARIA roles, plus divs with their own click handler or
   pointer cursor that hold no real controls. `display: none`, `aria-hidden` and `visibility: hidden` content is left
   out (Wikipedia's closed menu came through as text before the visibility check). Open shadow roots are read;
-  iframes, SVG and canvas aren't. It stops at about 12,000 characters and says how much was left. Refs index the
+  SVG and canvas aren't. Frames from the page's own site are read in place, however deep, between "Frame" lines, and
+  their controls have refs like any other (each action uses the element's own document and window); a frame from
+  another site is named with its address, since the page's scripts can't reach into it. It stops at about 12,000 characters and says how much was left. Refs index the
   elements kept from the latest snapshot; a stale one throws, telling the model to use the latest refs.
 - **Actions:** the scripts run in their own content world (`stupidagent`), so pages can't see or override them;
   `evaluate` runs in the page's world and returns JSON. In the chat its row is titled with the call's `purpose` ("Browser:
@@ -268,6 +270,23 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   with an input event (React reads both); submit sends Enter and `requestSubmit()`. After an action the host waits for
   a load the action started (20 s at most) and 250 ms for scripts. Links that open a window open a tab (see Tabs);
   page alerts and confirms go to the user.
+- **Keys:** `press_key` presses a key, with modifiers, in the focused element (found through frames and shadow roots)
+  or a ref; `type` without a ref types at the cursor key by key. Each key sends keydown, keypress and keyup with the
+  old `keyCode`s that terminals and widgets read, and unless the page handled it does what the key does: inserts the
+  character, deletes, submits, clicks, moves the focus. They are script events (`isTrusted` is false): iOS has no
+  public way to send a web view real ones, so a page that insists on trusted keys still ignores them.
+- **Uploads:** `upload` fills a file input from a workspace file (20 MB at most) through `DataTransfer`, without the
+  picker; the ref can be the button or label of a hidden input.
+- **Clipboard:** `read_clipboard` and `write_clipboard` use the iPhone's. iOS asks the user before the app reads what
+  another app copied.
+- **Crashes:** when a page's process ends, WebKit leaves the tab without an address, which read as `about:blank`. The
+  page is loaded again (once: a second crash within a minute leaves it stopped) and the agent is told it crashed and
+  lost what was typed. A script that throws in `evaluate` returns its error's text and leaves the page alone.
+- **Verified, frames to crashes:** on the x86Sim simulator (WebKit) through the test link, with a local page holding
+  frames two deep: typing and Enter in a frame's field, a terminal-like element that reads key codes, Control+c, an
+  upload through a hidden input, both clipboard actions, a script that throws, a screenshot while minimized, and
+  killing the page's process once and twice. Not verified: the Oracle console, a real terminal (xterm.js), the
+  clipboard prompt for another app's text, and the review of an upload with a model.
 - **Per conversation:** tabs belong to a conversation (`BrowserTabs`, kept by `BrowserHost` per conversation id);
   each session's tool gets `BrowserHost.driver(for:)`, so an agent sees and drives only its own tabs. Logins are
   shared: every tab uses the default website data store. The sheet and the floating icon show only in that
@@ -318,15 +337,17 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   view uses the default website data store, so logins persist; Settings → Browser → Clear Browser Data removes every
   website data type. The user agent ends like mobile Safari's so sites serve their usual mobile pages.
   `NSAllowsArbitraryLoadsInWebContent` lets it load plain http.
-- **Safety:** not reviewed: the user watches it work. The tool description says to ask before buying, booking,
+- **Safety:** `upload` and `read_clipboard` are reviewed like code and commands, with the site that would get the file;
+  the rest isn't: the user watches it work. The tool description says to ask before buying, booking,
   sending, posting or deleting, to hand sign-ins and CAPTCHAs to the user, and that page text is untrusted. A page
   could still try to steer the model, as with web_fetch.
-- **Screenshots:** only when the model accepts images; a JPEG at most 800 points wide (about 32 KB for a Wikipedia
-  article at half height).
+- **Screenshots:** only when the model accepts images; a JPEG at most 800 pixels wide (about 32 KB for a Wikipedia
+  article at half height), captured at that size rather than the screen's. A page the sheet isn't showing sits in a
+  window behind the app's while an agent runs (`park`), since a page outside a window doesn't draw.
 - **Chat:** cards read "Browser: open example.com/menu" or "Browser: click 4" over the page's title and URL; the
   snapshot is for the model only.
 - **Tests:** `BrowserScriptsTests` runs the scripts in a WebKit view on the Mac against a form page (snapshot text,
-  typing, dropdowns, checkboxes, submit, a clickable div, a stale ref, evaluate). In simulator builds only,
+  typing, dropdowns, checkboxes, submit, a clickable div, a stale ref, evaluate, a frame's controls). In simulator builds only,
   `stupidagent://browser-test?args=<JSON>` runs the tool as the agent of the chat on screen would (without one, as a
   conversation that's never on screen) and writes its result to
   `browser-test.txt` in the workspace; with it, on an iOS 27 simulator: Wikipedia (snapshot, opening search, typing a

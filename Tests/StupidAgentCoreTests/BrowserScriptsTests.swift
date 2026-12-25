@@ -1,6 +1,7 @@
 #if canImport(WebKit)
 import Foundation
 import PiAI
+import PiTools
 @testable import StupidAgentCore
 import Testing
 import WebKit
@@ -85,6 +86,34 @@ import WebKit
         await #expect(throws: (any Error).self) { _ = try await call("return __sa.click(ref);", ["ref": 40]) }
     }
 
+    @Test func usesControlsInsideFrames() async throws {
+        try await load()
+        _ = try await call("""
+            const frame = document.createElement("iframe");
+            frame.title = "Console";
+            document.body.append(frame);
+            frame.contentDocument.body.innerHTML = '<p>Inside</p><input aria-label="CIDR"><textarea aria-label="Terminal"></textarea><input type="file" aria-label="Key">';
+            return "";
+            """)
+        let snapshot = try await call("return __sa.snapshot();")
+        #expect(snapshot.contains("""
+            Frame "Console":
+            Inside
+            [8] textbox "CIDR"
+            [9] textbox "Terminal"
+            [10] file "Key"
+            (end of frame "Console")
+            """))
+        _ = try await call("return __sa.type(ref, text, false);", ["ref": 8, "text": "0.0.0.0/0"])
+        _ = try await call("return __sa.click(ref);", ["ref": 9])
+        _ = try await call("return __sa.type(0, text, true);", ["text": "ls"])
+        _ = try await call("return __sa.press(0, key);", ["key": "Backspace"])
+        #expect(try await call("return __sa.upload(0, 'id.pub', 'text/plain', 'a2V5');").contains("3 bytes"))
+        let after = try await call("return __sa.snapshot();")
+        #expect(after.contains(#"[8] textbox "CIDR" value="0.0.0.0/0""#))
+        #expect(after.contains(#"[9] textbox "Terminal" value="ls""#))
+    }
+
     @Test func evaluatesInThePage() async throws {
         try await load()
         let result = try await webView.callAsyncJavaScript(
@@ -107,9 +136,30 @@ import WebKit
 }
 
 @Suite struct BrowserToolTests {
+    private let workspace = Workspace(root: FileManager.default.temporaryDirectory.appendingPathComponent("browser-\(UUID().uuidString)"))
+
+    @Test func parsesKeysClipboardAndUploads() throws {
+        try FileManager.default.createDirectory(at: workspace.root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: workspace.root) }
+        try Data("key".utf8).write(to: workspace.root.appendingPathComponent("id.pub"))
+        func action(_ arguments: JSONObject) throws -> BrowserAction {
+            try browserAction(from: arguments, workspace: workspace, acceptsImages: true)
+        }
+        #expect(try action(["action": "type", "text": "ls"]) == .type(ref: nil, text: "ls", submit: false))
+        #expect(try action(["action": "press_key", "key": "Control+c"]) == .press(ref: nil, key: "Control+c"))
+        #expect(try action(["action": "press_key", "key": "Enter", "ref": 4]) == .press(ref: 4, key: "Enter"))
+        #expect(try action(["action": "upload", "path": "id.pub"]) == .upload(ref: nil, file: workspace.resolve("id.pub")))
+        #expect(try action(["action": "read_clipboard"]) == .readClipboard)
+        #expect(try action(["action": "write_clipboard", "text": "hi"]) == .writeClipboard("hi"))
+        #expect(throws: AssistantError.self) { try action(["action": "press_key"]) }
+        #expect(throws: AssistantError.self) { try action(["action": "upload", "path": "missing"]) }
+        #expect(throws: AssistantError.self) { try action(["action": "upload", "path": "."]) }
+        #expect(throws: (any Error).self) { try action(["action": "upload", "path": "../../etc/passwd"]) }
+    }
+
     @Test func parsesActions() throws {
         func action(_ arguments: JSONObject, images: Bool = true) throws -> BrowserAction {
-            try browserAction(from: arguments, acceptsImages: images)
+            try browserAction(from: arguments, workspace: workspace, acceptsImages: images)
         }
         #expect(try action(["action": "open", "url": "example.com/menu"]) == .open(URL(string: "https://example.com/menu")!))
         #expect(try action(["action": "click", "ref": 3]) == .click(ref: 3))
@@ -127,7 +177,7 @@ import WebKit
 
     @Test func parsesTabActions() throws {
         func action(_ arguments: JSONObject) throws -> BrowserAction {
-            try browserAction(from: arguments, acceptsImages: true)
+            try browserAction(from: arguments, workspace: workspace, acceptsImages: true)
         }
         #expect(try action(["action": "tabs"]) == .tabs)
         #expect(try action(["action": "new_tab"]) == .newTab(nil))
@@ -145,7 +195,7 @@ import WebKit
 
     @Test func listsTabsWhenThereIsMoreThanOne() async throws {
         let browser = await FakeBrowser()
-        let tool = browserTool(driver: browser, acceptsImages: true)
+        let tool = browserTool(driver: browser, workspace: workspace, acceptsImages: true)
         let shop = BrowserTab(id: 1, url: "https://shop.test/", title: "Shop", isCurrent: true)
         // One tab: only the tabs action lists it.
         await MainActor.run { browser.tabs = [shop] }
@@ -160,7 +210,7 @@ import WebKit
 
     @Test func returnsThePageWithItsImage() async throws {
         let browser = await FakeBrowser()
-        let result = try await browserTool(driver: browser, acceptsImages: true).execute("t", ["action": "click", "ref": 1]) { _ in }
+        let result = try await browserTool(driver: browser, workspace: workspace, acceptsImages: true).execute("t", ["action": "click", "ref": 1]) { _ in }
         #expect(contentText(result.content) == "URL: https://shop.test/\nTitle: Shop\n\nClicked\n\n[1] button \"Buy\"")
         #expect(result.content.contains { if case .image = $0 { true } else { false } })
         #expect(await browser.actions == [.click(ref: 1)])
@@ -176,6 +226,8 @@ import WebKit
         #expect(toolSummary(name: browserToolName, arguments: ["action": "close_tab"]) == "close tab")
         #expect(toolSummary(name: browserToolName, arguments: ["action": "evaluate", "script": "1", "purpose": "list the\nfields"]) == "list the fields")
         #expect(toolSummary(name: browserToolName, arguments: ["action": "evaluate", "script": "1"]) == "evaluate")
+        #expect(toolSummary(name: browserToolName, arguments: ["action": "press_key", "key": "Enter"]) == "press Enter")
+        #expect(toolSummary(name: browserToolName, arguments: ["action": "upload", "path": "keys/id.pub", "ref": 3]) == "upload id.pub")
     }
 
     @Test func showsWhatAScriptReturned() {

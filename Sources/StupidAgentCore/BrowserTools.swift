@@ -10,7 +10,14 @@ public enum BrowserAction: Sendable, Equatable {
     case open(URL)
     case snapshot
     case click(ref: Int)
-    case type(ref: Int, text: String, submit: Bool)
+    /// Replaces a control's text; without a ref, types at the cursor of whatever has the focus.
+    case type(ref: Int?, text: String, submit: Bool)
+    /// Presses a key, such as "Enter" or "Control+c", in a control or whatever has the focus.
+    case press(ref: Int?, key: String)
+    /// Gives a file input a file: the one `ref` is or belongs to, or the page's only one.
+    case upload(ref: Int?, file: URL)
+    case readClipboard
+    case writeClipboard(String)
     case select(ref: Int, option: String)
     case scroll(ScrollDirection)
     case scrollTo(ref: Int)
@@ -78,9 +85,15 @@ public protocol BrowserDriver: Sendable {
 
 public let browserToolName = "browser"
 
+/// The largest file `upload` sends: it goes to the page through a script.
+public let browserUploadLimit = 20_000_000
+
+/// The browser actions that are reviewed: they hand the user's files or what they copied to a page or the agent.
+let browserActionsReviewed: Set<String> = ["upload", "read_clipboard"]
+
 /// `browser`: drives the in-app browser's tabs, whose logins persist. Every action returns the current tab's snapshot,
 /// so the agent reads the result of a click without another call.
-public func browserTool(driver: any BrowserDriver, acceptsImages: Bool) -> AgentTool {
+public func browserTool(driver: any BrowserDriver, workspace: Workspace, acceptsImages: Bool) -> AgentTool {
     AgentTool(
         name: browserToolName,
         label: "Browser",
@@ -91,13 +104,22 @@ public func browserTool(driver: any BrowserDriver, acceptsImages: Bool) -> Agent
         Every action returns the page's URL, title and a snapshot: text in reading order, with each control as \
         [ref] role "name" and its state, such as [12] button "Sign in" or [3] textbox "Email" value="a@b.c". Act on \
         controls by ref; refs come from the latest snapshot only, so after the page changes use the new ones. The \
-        snapshot is cut at about 12,000 characters: scroll or search the page with evaluate for the rest.
+        snapshot is cut at about 12,000 characters: scroll or search the page with evaluate for the rest. Frames \
+        (iframes) are part of it, between "Frame" lines, and their controls work by ref like any other. A frame from \
+        another site can't be read: open its address in a tab if you need it.
 
         Actions:
         - open {url}: load a page
         - snapshot: read the page again
         - click {ref}
-        - type {ref, text, submit}: replace a field's text; submit presses return
+        - type {ref, text, submit}: replace a field's text; submit presses return. Without ref, types at the cursor \
+        of whatever has the focus, key by key, as for a terminal or editor: click it first
+        - press_key {key, ref}: press a key in the focused element, or in ref: a character, Enter, Tab, Escape, \
+        Backspace, ArrowDown and so on, with modifiers as in Control+c or Shift+Tab
+        - upload {path, ref}: give the page's file field a workspace file; ref is the field or its button, needed \
+        when there's more than one
+        - read_clipboard, write_clipboard {text}: the iPhone's clipboard. Reading may ask the user; writing replaces \
+        what they copied, so only when it helps them
         - select {ref, option}: choose a dropdown option by its text or value
         - scroll {direction: "up"|"down"} or scroll {ref}: move the page or bring a control into view
         - back, forward, reload
@@ -123,12 +145,14 @@ public func browserTool(driver: any BrowserDriver, acceptsImages: Bool) -> Agent
         parameters: ["type": "object", "properties": [
             "action": ["type": "string", "enum": [
                 "open", "snapshot", "click", "type", "select", "scroll", "back", "forward", "reload", "wait", "evaluate", "screenshot",
-                "tabs", "new_tab", "switch_tab", "close_tab",
+                "press_key", "upload", "read_clipboard", "write_clipboard", "tabs", "new_tab", "switch_tab", "close_tab",
             ]],
             "url": ["type": "string"],
             "ref": ["type": "integer", "description": "A control's number from the latest snapshot"],
-            "text": ["type": "string", "description": "For type: the text; for wait: text to wait for"],
+            "text": ["type": "string", "description": "For type and write_clipboard: the text; for wait: text to wait for"],
             "submit": ["type": "boolean"],
+            "key": ["type": "string", "description": "For press_key"],
+            "path": ["type": "string", "description": "For upload: the file's path in the workspace"],
             "option": ["type": "string"],
             "direction": ["type": "string", "enum": ["up", "down"]],
             "seconds": ["type": "number"],
@@ -137,14 +161,14 @@ public func browserTool(driver: any BrowserDriver, acceptsImages: Bool) -> Agent
             "tab": ["type": "integer", "description": "A tab's number from the tab list"],
         ], "required": ["action"]]
     ) { _, arguments, _ in
-        let action = try browserAction(from: arguments, acceptsImages: acceptsImages)
+        let action = try browserAction(from: arguments, workspace: workspace, acceptsImages: acceptsImages)
         let result = try await driver.perform(action)
         return browserToolResult(result, listsTabs: action == .tabs)
     }
 }
 
 /// The tool's arguments as an action, or why they don't make one.
-func browserAction(from arguments: JSONObject, acceptsImages: Bool) throws -> BrowserAction {
+func browserAction(from arguments: JSONObject, workspace: Workspace, acceptsImages: Bool) throws -> BrowserAction {
     func ref() throws -> Int {
         // Models sometimes send the ref as text, as it's printed: "12" or "[12]".
         let value = arguments["ref"]?.intValue
@@ -153,6 +177,11 @@ func browserAction(from arguments: JSONObject, acceptsImages: Bool) throws -> Br
             throw AssistantError("This action needs ref, a control's number from the latest snapshot.")
         }
         return value
+    }
+    /// For actions that work on whatever has the focus when there's no ref.
+    func optionalRef() throws -> Int? {
+        guard let argument = arguments["ref"], argument != .null else { return nil }
+        return try ref()
     }
     let name = arguments["action"]?.stringValue ?? ""
     func url() throws -> URL {
@@ -186,7 +215,23 @@ func browserAction(from arguments: JSONObject, acceptsImages: Bool) throws -> Br
     case "click": return .click(ref: try ref())
     case "type":
         guard let text = arguments["text"]?.stringValue else { throw AssistantError("type needs text.") }
-        return .type(ref: try ref(), text: text, submit: arguments["submit"]?.boolValue ?? false)
+        return .type(ref: try optionalRef(), text: text, submit: arguments["submit"]?.boolValue ?? false)
+    case "press_key":
+        guard let key = arguments["key"]?.stringValue, !key.isEmpty else { throw AssistantError("press_key needs key, such as Enter or Control+c.") }
+        return .press(ref: try optionalRef(), key: key)
+    case "upload":
+        guard let path = arguments["path"]?.stringValue, !path.isEmpty else { throw AssistantError("upload needs path, a file in the workspace.") }
+        let file = try workspace.resolve(path)
+        let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values?.isRegularFile == true else { throw AssistantError("There's no file at \(path).") }
+        guard (values?.fileSize ?? 0) <= browserUploadLimit else {
+            throw AssistantError("\(path) is too large: the browser uploads files up to \(browserUploadLimit / 1_000_000) MB.")
+        }
+        return .upload(ref: try optionalRef(), file: file)
+    case "read_clipboard": return .readClipboard
+    case "write_clipboard":
+        guard let text = arguments["text"]?.stringValue else { throw AssistantError("write_clipboard needs text.") }
+        return .writeClipboard(text)
     case "select":
         guard let option = arguments["option"]?.stringValue, !option.isEmpty else { throw AssistantError("select needs option.") }
         return .select(ref: try ref(), option: option)
@@ -210,7 +255,7 @@ func browserAction(from arguments: JSONObject, acceptsImages: Bool) throws -> Br
         }
         return .screenshot
     default:
-        throw AssistantError("Unknown action \(name). Use open, snapshot, click, type, select, scroll, back, forward, reload, wait, evaluate, screenshot, tabs, new_tab, switch_tab or close_tab.")
+        throw AssistantError("Unknown action \(name). Use open, snapshot, click, type, press_key, upload, read_clipboard, write_clipboard, select, scroll, back, forward, reload, wait, evaluate, screenshot, tabs, new_tab, switch_tab or close_tab.")
     }
 }
 

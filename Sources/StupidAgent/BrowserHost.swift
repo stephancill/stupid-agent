@@ -6,6 +6,7 @@ import Observation
 import StupidAgentCore
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 /// The in-app browser the agent drives (`browser` tool). Tabs belong to a conversation (`BrowserTabs`): each has its
@@ -73,6 +74,36 @@ final class BrowserHost: NSObject, UISheetPresentationControllerDelegate {
     /// Before an action: the browser shows in its chat unless the user minimized it.
     fileprivate func willAct(_ tabs: BrowserTabs) {
         if tabs.conversation == visible, !tabs.minimized { show() }
+        // Only a page in a window draws, which screenshots need, and runs at full speed.
+        if !(isPresented && tabs.conversation == visible) { park(tabs.webView) }
+    }
+
+    /// Where the page an agent uses is while the sheet doesn't show it: a window behind the app's.
+    private var parking: TrialWindow?
+
+    private func park(_ webView: WKWebView) {
+        guard webView.window == nil || webView.window !== parking else { return }
+        if parking == nil {
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+            let window = TrialWindow(windowScene: scene)
+            window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue - 1)
+            window.rootViewController = UIViewController()
+            window.isHidden = false
+            parking = window
+        }
+        guard let view = parking?.rootViewController?.view else { return }
+        webView.removeFromSuperview()
+        webView.translatesAutoresizingMaskIntoConstraints = true
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        webView.frame = view.bounds
+        view.addSubview(webView)
+    }
+
+    /// No agent run is going any more: pages that aren't showing leave their window, so they stop drawing.
+    func agentFinished() {
+        parking?.rootViewController?.view.subviews.forEach { $0.removeFromSuperview() }
+        parking?.isHidden = true
+        parking = nil
     }
 
     /// The sheet and the icon follow the tabs of the chat on screen.
@@ -98,11 +129,14 @@ final class BrowserHost: NSObject, UISheetPresentationControllerDelegate {
         Task {
             var text: String
             do {
-                let result = try await browserTool(driver: driver, acceptsImages: true).execute("test", arguments) { _ in }
+                let result = try await browserTool(driver: driver, workspace: workspace, acceptsImages: true).execute("test", arguments) { _ in }
                 text = result.content.map { content -> String in
                     switch content {
-                    case let .text(block): block.text
-                    case let .image(image): "[image \(image.data.count) base64 characters]"
+                    case let .text(block): return block.text
+                    case let .image(image):
+                        // Beside the text, to look at.
+                        Data(base64Encoded: image.data).map { try? $0.write(to: workspace.root.appendingPathComponent("browser-test.jpg")) }
+                        return "[image \(image.data.count) base64 characters]"
                     }
                 }.joined(separator: "\n")
             } catch {
@@ -262,11 +296,18 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
         let id: Int
         let webView: WKWebView
         var loadError: String?
+        /// The page it's on, kept because a page that crashes leaves its web view without an address.
+        var lastURL: URL?
+        /// When its page last crashed, until the agent hears of it.
+        var crash: Crash?
+        var lastCrash: ContinuousClock.Instant?
 
         init(id: Int, webView: WKWebView) {
             self.id = id
             self.webView = webView
         }
+
+        enum Crash { case reloaded, stopped }
 
         var hasPage: Bool { webView.url.map { $0.absoluteString != "about:blank" } == true }
     }
@@ -287,10 +328,34 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func perform(_ action: BrowserAction) async throws -> BrowserResult {
         host.willAct(self)
+        let tab = current
+        do {
+            // A page that crashed since the last action may still be loading again.
+            if tab.crash == .reloaded { try await settle(navigating: true) }
+            return try await run(action)
+        } catch {
+            // When the page's process ended under the action, WebKit says so just after the action fails.
+            try? await Task.sleep(for: .milliseconds(100))
+            guard tab.crash != nil else { throw error }
+            try await settle(navigating: true)
+            throw AssistantError(crashNote(tab))
+        }
+    }
+
+    /// Tells the agent about a crash, once.
+    private func crashNote(_ tab: Tab) -> String {
+        defer { tab.crash = nil }
+        return tab.crash == .reloaded
+            ? "The page crashed and was loaded again, so what was typed or open in it is gone. Take a snapshot to see where it is, and don't repeat what crashed it."
+            : "The page crashed again right after it was reloaded, so it was left stopped. Open an address to go on."
+    }
+
+    private func run(_ action: BrowserAction) async throws -> BrowserResult {
         var note: String?
         switch action {
         case let .open(url):
             current.loadError = nil
+            current.crash = nil
             webView.load(URLRequest(url: url))
             try await settle(navigating: true)
         case .tabs:
@@ -319,8 +384,25 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
             note = try await call("return __sa.click(ref);", ["ref": ref])
             try await settle(navigating: false)
         case let .type(ref, text, submit):
-            note = try await call("return __sa.type(ref, text, submit);", ["ref": ref, "text": text, "submit": submit])
+            note = try await call("return __sa.type(ref, text, submit);", ["ref": ref ?? 0, "text": text, "submit": submit])
             try await settle(navigating: false)
+        case let .press(ref, key):
+            note = try await call("return __sa.press(ref, key);", ["ref": ref ?? 0, "key": key])
+            try await settle(navigating: false)
+        case let .upload(ref, file):
+            let data = try Data(contentsOf: file)
+            let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            note = try await call(
+                "return __sa.upload(ref, name, type, data);",
+                ["ref": ref ?? 0, "name": file.lastPathComponent, "type": type, "data": data.base64EncodedString()])
+            try await settle(navigating: false)
+        case .readClipboard:
+            // iOS asks the user when another app copied it.
+            let text = UIPasteboard.general.string
+            return try await result(note: text.map { "Clipboard: \($0)" } ?? "The clipboard has no text, or the user didn't allow reading it.", snapshot: false)
+        case let .writeClipboard(text):
+            UIPasteboard.general.string = text
+            return try await result(note: "Copied to the clipboard.", snapshot: false)
         case let .select(ref, option):
             note = try await call("return __sa.select(ref, option);", ["ref": ref, "option": option])
             try await settle(navigating: false)
@@ -342,8 +424,13 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
         case let .wait(seconds, text):
             note = try await wait(seconds: seconds, text: text)
         case let .evaluate(script):
-            let value = try await webView.callAsyncJavaScript(
-                BrowserScripts.evaluation(script), arguments: [:], in: nil, contentWorld: .page)
+            let value: Any?
+            do {
+                value = try await webView.callAsyncJavaScript(
+                    BrowserScripts.evaluation(script), arguments: [:], in: nil, contentWorld: .page)
+            } catch {
+                throw AssistantError(Self.message(from: error))
+            }
             return try await result(note: browserEvaluationPrefix + (value as? String ?? "null"), snapshot: false)
         case .screenshot:
             return try await result(note: nil, snapshot: false, image: screenshot())
@@ -489,6 +576,9 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func result(note: String?, snapshot: Bool, image: Data? = nil) async throws -> BrowserResult {
         var notes = [note].compactMap { $0?.isEmpty == false ? $0 : nil }
+        // A crash the action didn't fail on, or between actions.
+        if current.crash != nil { notes.insert(crashNote(current), at: 0) }
+        current.lastURL = webView.url ?? current.lastURL
         if let opened = openedTab {
             openedTab = nil
             if tabs.contains(where: { $0.id == opened }) {
@@ -510,8 +600,30 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// What the browser shows, 800 points wide at most, as a JPEG.
     private func screenshot() async throws -> Data {
-        let image = try await webView.takeSnapshot(configuration: nil)
-        let width = min(image.size.width, 800)
+        guard UIApplication.shared.applicationState != .background else {
+            throw AssistantError("Pages can't be captured while the app is in the background. Read the page with snapshot instead.")
+        }
+        // A page that was just put in a window hasn't drawn yet.
+        webView.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        guard webView.bounds.width > 0, webView.bounds.height > 0 else { throw AssistantError("The browser has no size to capture.") }
+        let configuration = WKSnapshotConfiguration()
+        // Captured at the size that's sent: at the screen's scale a heavy page can run out of memory.
+        configuration.snapshotWidth = NSNumber(value: min(webView.bounds.width, 800) / webView.traitCollection.displayScale)
+        let image: UIImage
+        do {
+            image = try await webView.takeSnapshot(configuration: configuration)
+        } catch {
+            // Waiting for the page's next frame fails on pages that never stop drawing: take what's on screen.
+            configuration.afterScreenUpdates = false
+            do {
+                image = try await webView.takeSnapshot(configuration: configuration)
+            } catch {
+                throw AssistantError("Couldn't capture the page: \(error.localizedDescription)")
+            }
+        }
+        guard image.size.width > 0, image.size.height > 0 else { throw AssistantError("The page came out empty. Read it with snapshot instead.") }
+        let width = min(image.size.width * image.scale, 800)
         let size = CGSize(width: width, height: image.size.height * width / image.size.width)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -538,6 +650,24 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation _: WKNavigation!) {
         tab(for: webView)?.loadError = nil
+    }
+
+    func webView(_ webView: WKWebView, didCommit _: WKNavigation!) {
+        tab(for: webView)?.lastURL = webView.url
+    }
+
+    /// A page's process ended: it ran out of memory or crashed. Its web view is left empty, so the page loads again,
+    /// once: one that crashes again within a minute stays stopped.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard let tab = tab(for: webView) else { return }
+        let again = tab.lastCrash.map { ContinuousClock.now - $0 < .seconds(60) } ?? false
+        tab.lastCrash = .now
+        if let url = tab.lastURL, !again {
+            tab.crash = .reloaded
+            webView.load(URLRequest(url: url))
+        } else {
+            tab.crash = .stopped
+        }
     }
 
     /// A link or script that opens a new window opens a tab, which becomes the current one, as in Safari; the page

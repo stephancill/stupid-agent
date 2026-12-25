@@ -101,6 +101,13 @@ import Testing
 
         let computer = ActionApproval(ReviewedAction(tool: computersToolName, arguments: ["action": "start", "message": "tidy up"]))
         #expect(computer.parts == [.init(label: "Action", text: "start"), .init(label: "Message", text: "tidy up")])
+
+        let upload = ActionApproval(ReviewedAction(
+            tool: browserToolName, arguments: ["action": "upload", "path": "id.pub"], files: ["website": "https://shop.test"]))
+        #expect(upload.title == "Upload File?")
+        #expect(upload.parts == [
+            .init(label: "Website", text: "https://shop.test"), .init(label: "Action", text: "upload"), .init(label: "Path", text: "id.pub"),
+        ])
     }
 }
 

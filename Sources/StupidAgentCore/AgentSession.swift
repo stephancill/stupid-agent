@@ -232,7 +232,7 @@ public final class AgentSession {
         var tools = fileTools(workspace: workspace) + [sqliteTool(workspace: workspace)]
             + webTools(searchProvider: settings.webSearchProvider)
             + [javaScriptTool(workspace: workspace), shellTool(workspace: workspace, programs: shell.programs)]
-        if let browser { tools.append(browserTool(driver: browser, acceptsImages: settings.acceptsImages)) }
+        if let browser { tools.append(browserTool(driver: browser, workspace: workspace, acceptsImages: settings.acceptsImages)) }
         if let scriptRuntime {
             tools += [iosTool(runtime: scriptRuntime), iosAPITool()]
             if let viewPresenter {
@@ -499,6 +499,13 @@ public final class AgentSession {
         } else if name == computersToolName {
             // What an agent on a computer is asked or allowed to do; reading and listing change nothing.
             guard computerActionsReviewed.contains(context.arguments["action"]?.stringValue ?? "") else { return nil }
+        } else if name == browserToolName {
+            // The user watches the rest. These hand over their files, or what they copied in another app.
+            guard browserActionsReviewed.contains(context.arguments["action"]?.stringValue ?? "") else { return nil }
+            // Which site would get it. Only its address: the rest of a URL is the page's to write.
+            if let page = try? await browser?.perform(.tabs), let url = URL(string: page.url), let host = url.host() {
+                files["website"] = "\(url.scheme ?? "")://\(host)"
+            }
         } else if name == shellToolName {
             let command = context.arguments["command"]?.stringValue ?? ""
             // A saved command's code was reviewed when it was saved.

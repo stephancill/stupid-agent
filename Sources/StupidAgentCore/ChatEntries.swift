@@ -328,6 +328,8 @@ func browserSummary(_ arguments: JSONObject) -> String {
         guard let url = URL(string: raw.contains("://") ? raw : "https://" + raw), let host = url.host() else { return "\(action) \(raw)" }
         return "\(action) " + host + (url.path() == "/" ? "" : url.path())
     }
+    if action == "press key", let key = arguments["key"]?.stringValue { return "press \(key)" }
+    if action == "upload", let path = arguments["path"]?.stringValue { return "upload \((path as NSString).lastPathComponent)" }
     if let tab = arguments["tab"]?.intValue ?? arguments["tab"]?.stringValue.flatMap({ Int($0) }) { return "\(action) \(tab)" }
     if let ref = arguments["ref"]?.intValue ?? arguments["ref"]?.stringValue.flatMap({ Int($0) }) { return "\(action) \(ref)" }
     return action

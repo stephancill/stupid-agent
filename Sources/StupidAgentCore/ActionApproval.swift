@@ -58,6 +58,9 @@ public struct ActionApproval: Identifiable, Equatable, Sendable {
             parts += (arguments["edits"]?.arrayValue ?? []).flatMap { edit in
                 [Part(label: "Replace", text: edit["oldText"]?.stringValue ?? ""), Part(label: "With", text: edit["newText"]?.stringValue ?? "")]
             }
+        case browserToolName:
+            title = text("action") == "upload" ? "Upload File?" : "Read Clipboard?"
+            parts = action.files.map { Part(label: $0.key.capitalized, text: $0.value) }
         default:
             title = action.tool == computersToolName ? "Use Computer?" : "Allow \(action.tool)?"
             parts = []

@@ -157,7 +157,11 @@ final class AppModel {
             return true
         }
         // The view the agent opened to try closes when it's done, so its timers stop.
-        backgroundRuns.onAllEnded = { viewHost.agentFinished() }
+        let webBrowser = webBrowser
+        backgroundRuns.onAllEnded = {
+            viewHost.agentFinished()
+            webBrowser.agentFinished()
+        }
         reloadCredentials()
         seedWorkspace(documents)
         seedAgentFiles(documents)

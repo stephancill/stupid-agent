@@ -235,9 +235,9 @@ final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerD
     }
 }
 
-/// The window the agent's views open in, behind the app's. It never becomes key, so a field the agent types in (or a
+/// The window the agent's views open in, and the pages of a browser that isn't showing, behind the app's. It never becomes key, so a field the agent types in (or a
 /// view that focuses one itself) doesn't bring up the keyboard over the app.
-private final class TrialWindow: UIWindow {
+final class TrialWindow: UIWindow {
     override var canBecomeKey: Bool { false }
 }
 
