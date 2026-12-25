@@ -678,3 +678,6 @@ API key.
   agent start and manage sessions on connected computers. Shipped by the TestFlight workflow, whose run is marked
   failed: the IPA uploaded, but the action stopped waiting for App Store Connect to process it after 10 minutes and
   exited with an error. The build finished processing afterwards and is in TestFlight.
+- Build 31 (1.0.0, 2026-12-25) minimizes the browser to a floating icon with its tab count, which also removes the bar
+  that could freeze the app, and moves to stupid chatkit 0.10.32, whose open step groups no longer hang the chat on each
+  new step. Shipped by the TestFlight workflow; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
