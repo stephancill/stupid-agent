@@ -174,5 +174,20 @@ import WebKit
         #expect(toolSummary(name: browserToolName, arguments: ["action": "new_tab"]) == "new tab")
         #expect(toolSummary(name: browserToolName, arguments: ["action": "switch_tab", "tab": 2]) == "switch tab 2")
         #expect(toolSummary(name: browserToolName, arguments: ["action": "close_tab"]) == "close tab")
+        #expect(toolSummary(name: browserToolName, arguments: ["action": "evaluate", "script": "1", "purpose": "list the\nfields"]) == "list the fields")
+        #expect(toolSummary(name: browserToolName, arguments: ["action": "evaluate", "script": "1"]) == "evaluate")
+    }
+
+    @Test func showsWhatAScriptReturned() {
+        func detail(_ value: String, failed: Bool = false) -> String {
+            browserEvaluationDetail(script: " return x; ", output: failed ? value : "URL: https://a.test/\nTitle: A\n\nResult: \(value)", failed: failed)
+        }
+        #expect(detail("3") == "Result\n3\n\nScript\nreturn x;")
+        #expect(detail("\"two\\nlines\"") == "Result\ntwo\nlines\n\nScript\nreturn x;")
+        // An object, and text made of one with JSON.stringify, read the same.
+        #expect(detail("{\"url\":\"/a\"}") == "Result\n{\n  \"url\" : \"/a\"\n}\n\nScript\nreturn x;")
+        #expect(detail("\"{\\\"url\\\":\\\"/a\\\"}\"") == detail("{\"url\":\"/a\"}"))
+        #expect(detail("undefined") == "Result\nundefined\n\nScript\nreturn x;")
+        #expect(detail("ins is undefined", failed: true) == "Error\nins is undefined\n\nScript\nreturn x;")
     }
 }

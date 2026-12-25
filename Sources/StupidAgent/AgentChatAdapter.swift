@@ -363,7 +363,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
             case .succeeded: .done
             case .failed, .interrupted: .failed
             }
-            return ChatActivity(title: Self.title(for: call), systemImage: Self.symbol(for: call), detail: state == .running ? nil : Self.body(for: call), state: state)
+            return ChatActivity(title: Self.title(for: call), systemImage: Self.symbol(for: call), detail: state == .running ? nil : body(for: call), state: state)
         }
     }
 
@@ -398,7 +398,23 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         }
     }
 
-    private static func body(for call: ToolCallItem) -> String {
+    /// Evaluated scripts' details by call, with the output each was made from: a chat can hold hundreds, and every
+    /// change to it makes all its messages again.
+    private var evaluations: [String: (output: String, detail: String)] = [:]
+
+    private func evaluationDetail(for call: ToolCallItem, script: String) -> String {
+        let output = call.output ?? ""
+        if let made = evaluations[call.id], made.output == output { return made.detail }
+        let detail = browserEvaluationDetail(script: script, output: output, failed: call.status == .failed)
+        evaluations[call.id] = (output, detail)
+        return detail
+    }
+
+    private func body(for call: ToolCallItem) -> String {
+        if call.name == browserToolName, call.status == .succeeded || call.status == .failed,
+           call.arguments["action"]?.stringValue == "evaluate", let script = call.arguments["script"]?.stringValue {
+            return evaluationDetail(for: call, script: script)
+        }
         switch call.status {
         case .preparing: return "Preparing…"
         case .running: return "Running…"

@@ -319,6 +319,11 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
 func browserSummary(_ arguments: JSONObject) -> String {
     // "new_tab" reads as "new tab".
     let action = (arguments["action"]?.stringValue ?? "").replacingOccurrences(of: "_", with: " ")
+    // What a script does reads better than that one ran; older calls and some models don't say.
+    if action == "evaluate", let purpose = arguments["purpose"]?.stringValue {
+        let line = purpose.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if !line.isEmpty { return line }
+    }
     if action == "open" || action == "new tab", let raw = arguments["url"]?.stringValue, !raw.isEmpty {
         guard let url = URL(string: raw.contains("://") ? raw : "https://" + raw), let host = url.host() else { return "\(action) \(raw)" }
         return "\(action) " + host + (url.path() == "/" ? "" : url.path())

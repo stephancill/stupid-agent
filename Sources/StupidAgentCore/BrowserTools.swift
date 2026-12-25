@@ -102,7 +102,8 @@ public func browserTool(driver: any BrowserDriver, acceptsImages: Bool) -> Agent
         - scroll {direction: "up"|"down"} or scroll {ref}: move the page or bring a control into view
         - back, forward, reload
         - wait {seconds, text}: wait until text appears, or for seconds (at most 30)
-        - evaluate {script}: run JavaScript in the page as an async function body and return its JSON value
+        - evaluate {script, purpose}: run JavaScript in the page as an async function body and return its JSON \
+        value; purpose tells the user what it does in a few words, such as "list the form's fields"
         - tabs: list the open tabs
         - new_tab {url}: open a tab, with a page or empty, and switch to it
         - switch_tab {tab}: make a tab the current one
@@ -132,6 +133,7 @@ public func browserTool(driver: any BrowserDriver, acceptsImages: Bool) -> Agent
             "direction": ["type": "string", "enum": ["up", "down"]],
             "seconds": ["type": "number"],
             "script": ["type": "string"],
+            "purpose": ["type": "string", "description": "For evaluate: what the script does, in a few words the user sees"],
             "tab": ["type": "integer", "description": "A tab's number from the tab list"],
         ], "required": ["action"]]
     ) { _, arguments, _ in
@@ -230,4 +232,34 @@ func browserToolResult(_ result: BrowserResult, listsTabs: Bool = false) -> Agen
         content.append(.image(ImageContent(data: image.base64EncodedString(), mimeType: "image/jpeg")))
     }
     return AgentToolResult(content: content)
+}
+
+/// What an `evaluate` call's row opens to in the chat: the value the script returned (or why it failed), then the
+/// script. The page's address, which starts the output, is for the model.
+public func browserEvaluationDetail(script: String, output: String, failed: Bool) -> String {
+    let limit = 2000
+    func cut(_ text: String) -> String { text.count > limit ? String(text.prefix(limit)) + "…" : text }
+    var result = output
+    if !failed, let start = output.range(of: "\n\n" + browserEvaluationPrefix) {
+        result = String(output[start.upperBound...])
+        // Scripts mostly return objects, or text they made of one with JSON.stringify.
+        if result.utf8.count <= 20000 { result = readableJSON(result) }
+    }
+    return "\(failed ? "Error" : "Result")\n\(cut(result))\n\nScript\n\(cut(script.trimmingCharacters(in: .whitespacesAndNewlines)))"
+}
+
+/// What an evaluated script's value follows in the result's note.
+public let browserEvaluationPrefix = "Result: "
+
+/// JSON on indented lines, and a JSON string as its text; anything else as it is.
+private func readableJSON(_ text: String) -> String {
+    guard let value = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: .fragmentsAllowed) else { return text }
+    if let string = value as? String {
+        guard let first = string.first, first == "{" || first == "[" else { return string }
+        return readableJSON(string)
+    }
+    guard value is [Any] || value is [String: Any],
+          let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    else { return text }
+    return String(decoding: data, as: UTF8.self)
 }

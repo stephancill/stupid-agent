@@ -259,7 +259,10 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   iframes, SVG and canvas aren't. It stops at about 12,000 characters and says how much was left. Refs index the
   elements kept from the latest snapshot; a stale one throws, telling the model to use the latest refs.
 - **Actions:** the scripts run in their own content world (`stupidagent`), so pages can't see or override them;
-  `evaluate` runs in the page's world and returns JSON. A click scrolls the element into view and sends pointer and
+  `evaluate` runs in the page's world and returns JSON. In the chat its row is titled with the call's `purpose` ("Browser:
+  list the form's fields"; "evaluate" when the model leaves it out) and opens to the value the script returned, with
+  JSON on indented lines, then the script (`browserEvaluationDetail`); other actions open to the page's title and
+  address. A click scrolls the element into view and sends pointer and
   mouse events and `click()`, and reports when another element covers it. Typing selects the field and uses
   `execCommand("insertText")`, which goes through the page's input events, falling back to the native value setter
   with an input event (React reads both); submit sends Enter and `requestSubmit()`. After an action the host waits for

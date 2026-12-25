@@ -344,7 +344,7 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
         case let .evaluate(script):
             let value = try await webView.callAsyncJavaScript(
                 BrowserScripts.evaluation(script), arguments: [:], in: nil, contentWorld: .page)
-            return try await result(note: "Result: \(value as? String ?? "null")", snapshot: false)
+            return try await result(note: browserEvaluationPrefix + (value as? String ?? "null"), snapshot: false)
         case .screenshot:
             return try await result(note: nil, snapshot: false, image: screenshot())
         }
