@@ -16,31 +16,12 @@ struct StupidAgentApp: App {
     @State private var model = AppModel()
     @State private var alarms = AlarmScheduler.shared
     @Environment(\.scenePhase) private var scenePhase
-    /// Whether the on-screen keyboard (or a hardware keyboard's shortcut bar) is up: the minimized browser's bar hides.
-    @State private var keyboardShown = false
-    private var showsBrowserBar: Bool { model.webBrowser.bar.isShown && !keyboardShown }
 
     var body: some Scene {
         WindowGroup {
             ConversationsView()
-                // The minimized browser of the chat on screen; the chat ends where it starts. The chat screen is
-                // full-bleed, so it's told the bar's height to keep its composer above it.
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if showsBrowserBar {
-                        // Rises from the bottom as the browser sheet goes down over it (`BrowserHost`).
-                        BrowserBarView(host: model.webBrowser)
-                            .transition(.move(edge: .bottom))
-                    }
-                }
-                .environment(\.chatBottomInset, showsBrowserBar ? BrowserBarView.height : 0)
-                // The bar would rise with the keyboard over the chat's composer, which sits on the keyboard: it steps
-                // aside while the keyboard is up, as the composer has the keyboard's top to itself.
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                    withAnimation(.easeOut(duration: 0.25)) { keyboardShown = true }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-                    withAnimation(.easeOut(duration: 0.25)) { keyboardShown = false }
-                }
+                // The minimized browser of the chat on screen.
+                .overlay { BrowserIconView(host: model.webBrowser) }
                 .environment(model)
                 // The keyboard opens the app to schedule alarms; activation also catches a request queued earlier.
                 .onOpenURL { url in

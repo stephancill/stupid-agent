@@ -46,7 +46,7 @@ Sources/
     ViewInspector.swift   # The shown view as text with numbered controls, and taps, typing and settings on them
     WidgetHost.swift      # Runs widgets for preview_widget, copies widgets/ to the App Group; Settings → Widgets
     BackgroundRuns.swift  # Keeps runs going when the user leaves the app (background and continued processing tasks), retries cut-off ones
-    BrowserHost.swift     # The in-app browser: each conversation's tabs (a WKWebView each), shown in its chat in a half-height sheet
+    BrowserHost.swift     # The in-app browser: each conversation's tabs (a WKWebView each), shown in its chat in a half-height sheet or, minimized, as a floating icon
     OnDeviceModelStore.swift # Downloading the on-device model, connectivity, routing requests to it
   StupidAgentKeyboard/    # Keyboard extension (iOS only): the voice assistant. Switched off: not in stupid-app.yml, Features.keyboard false
     KeyboardViewController.swift # Listen, auto-stop on silence, run the assistant, show the reply

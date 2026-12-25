@@ -267,14 +267,13 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   page alerts and confirms go to the user.
 - **Per conversation:** tabs belong to a conversation (`BrowserTabs`, kept by `BrowserHost` per conversation id);
   each session's tool gets `BrowserHost.driver(for:)`, so an agent sees and drives only its own tabs. Logins are
-  shared: every tab uses the default website data store. The sheet and the minimized bar show only in that
+  shared: every tab uses the default website data store. The sheet and the floating icon show only in that
   conversation's chat: `ConversationsView` tells the host which chat is on screen (`setVisibleChat`, nil on the Chats
-  list, the archive and chats on computers). Leaving a chat dismisses its sheet and hides its bar; its pages keep
+  list, the archive and chats on computers). Leaving a chat dismisses its sheet and hides its icon; its pages keep
   running, and an agent working in a chat that isn't on screen drives its pages without a sheet. Coming back to a
-  chat with pages open shows its bar. A page's alert or confirm in a chat that isn't on screen is answered Cancel.
-  Deleting a conversation closes its tabs; otherwise they stay until the bar's × or the app quits, and nothing caps
-  how many conversations hold tabs. The bar no longer has a floating look for the Chats list, and
-  `AppModel.showsChatList` is gone.
+  chat with pages open shows its icon. A page's alert or confirm in a chat that isn't on screen is answered Cancel.
+  Deleting a conversation closes its tabs; otherwise they stay until Close Browser or the app quits, and nothing caps
+  how many conversations hold tabs.
 - **Tabs:** one tab is the current one: the sheet shows it, actions apply to it and refs belong to it. `tabs` lists
   them, `new_tab {url}` opens one and switches to it (an empty browser's one tab is reused), `switch_tab {tab}` and
   `close_tab {tab}` (the current one without `tab`) take a tab's number. Numbers count up from 1 and aren't reused
@@ -286,8 +285,7 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   limit it loads in the tab that asked. `window.close()` closes its tab. Load errors are kept per tab. In the sheet, a
   Tabs button (a menu) lists the tabs by title and host with a checkmark on the current one, and has Close Tab;
   closing the last tab there closes the browser. There's no New Tab for the user: the sheet has no address field.
-  Background tabs keep running. The minimized bar follows the current tab, and its × closes the chat's tabs, so its
-  next session starts at tab 1.
+  Background tabs keep running. Closing the browser closes the chat's tabs, so its next session starts at tab 1.
 - **Verified, tabs and scoping:** in the Linux (x86Sim) simulator through the test link, with empty tabs only (its
   WebKit loaded no pages there, in Safari either). Before tabs were per conversation: opening, listing, switching, a
   missing tab's error, closing a background, the current and the last tab, and the sheet's menu (switching, Close
@@ -297,15 +295,20 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   chat, a page opening a tab, `window.close()`, snapshots and screenshots of a tab that was never in the sheet), and
   two chats' tabs side by side. The core tests for the tab actions weren't run: `swift test` doesn't build on Linux
   (swift pi needs `FoundationNetworking` there).
-- **Minimized, as Telegram's in-app browser:** the sheet's button (a chevron) and a swipe down minimize the browser instead of closing it. A bar at the bottom of the chat (`BrowserBarView`, placed with `safeAreaInset` on the root view; see Per conversation) shows the page's title, with a spinner while it loads; the page keeps running and the agent keeps using it without bringing the sheet back. Tapping the bar opens the sheet; its × ends the session (every tab closes, logins stay) and the agent's next action opens the sheet again. The chat screen is full-bleed and doesn't follow `safeAreaInset`, so the root also sets chatkit's `chatBottomInset` (added in 0.10.9 for this) to the bar's height, which keeps the composer above the bar. Setting `additionalSafeAreaInsets` on the window's root controller didn't reach it either. Verified in a simulator: minimizing, the composer above the bar, reopening from the bar, and ending with the ×.
-- **Hidden while the keyboard is up:** the root's `safeAreaInset` follows the keyboard, so the bar rose to sit on top of it, while chatkit pins the composer to the keyboard layout guide, which ignores `chatBottomInset` while the keyboard shows: the bar covered the composer. The root watches the keyboard's will-show and will-hide notifications and takes the bar out (and `chatBottomInset` back to 0) while the keyboard is up; it returns when the keyboard goes. The page keeps running meanwhile. Verified in the Linux (x86Sim) simulator with the software keyboard: before, the bar sat on the keyboard over the composer; now the composer sits on the keyboard, and the bar comes back when the keyboard is dismissed. That simulator's WebKit loads no pages, so the check skipped the minimize guard for `about:blank` locally.
-- **Minimize and expand transitions:** the sheet collapses into the bar rather than sliding off past it. The sheet has a third, smallest detent at the bar's height (`minimized`), and `isModalInPresentation`, so a swipe down settles there instead of dismissing. The chevron animates the sheet to that detent; a swipe that ends there does the same through `sheetPresentationControllerDidChangeSelectedDetentIdentifier`, and a drag back up while it settles keeps the sheet. Meanwhile the bar is added, invisible, so the screen above eases up to make room (0.35 s). iOS 26 floats a small sheet as a card, inset about 25 pt from the sides and lifted about 30 pt off the bottom, nearly the bar's height with the home indicator's area. So once the sheet stops moving (its frame unchanged for three polls), the bar is drawn as that card, measured from the sheet at runtime (`BrowserBarCard`: inset, lift, corner radius), the sheet fades out over it in 0.15 s and is dismissed, and the bar moves to its place (0.3 s): it drops, widens and squares its lower corners. Expanding presents the sheet at the smallest detent without animation, which iOS places over the docked bar, then on the next frame hides the bar at once (it would show leaving through the gap under the floating sheet, and hiding it in the same frame as presenting showed the screen under it for a frame), lets the screen above ease down, and grows the sheet to half height. Tried and dropped: showing the bar as the sheet slid off (the sheet still scrolled past it); crossfading the collapsed sheet into the docked bar (the card floats above the dock, so two titles showed one over the other); lifting the bar into the card on expand and fading the sheet in (iOS draws the sheet's glass background outside the view that fades, so the screen went blank for a moment, and a freshly presented small sheet floats about 37 pt lower than one that collapsed). Checked frame by frame in simulator recordings of the chevron, a swipe down and expanding from the bar.
-- **The minimized card's position:** `BrowserBarView` offsets itself onto the sheet's card by the distance from where
-  its row is laid out, and measures that outside the offset. Measured inside it, the offset and the measurement changed
-  each other without end; when a page focused a field while the sheet was collapsing, the keyboard's synchronous layout
-  waited for them to settle and the app froze (a 9.4 s hang report from build 30). Reproduced on the x86Sim simulator
-  with a harness using the same view, a sheet settling at the bar's height and a text field taking focus: the old view
-  evaluated its body about 500 times a second without stopping, the fixed one 5 times in all.
+- **Minimized to a floating icon:** the sheet's button (a chevron) and a swipe down minimize the browser instead of
+  closing it, to a floating icon over the chat (`BrowserIconView`, an overlay on the root view) with the number of
+  tabs in a badge. The pages keep running and the agent keeps using them without bringing the sheet back; the icon
+  pulses while the current page loads. It drags anywhere and snaps to the nearer side, or the one it's flicked to,
+  between the navigation bar and the composer; it moves up with the keyboard. Its place is one side and a fraction of
+  the height (`BrowserIconState`), shared by every chat and kept while the app runs. Tapping it opens the sheet; a
+  long press shows the page's title with Open Browser and Close Browser, which ends the session (every tab closes,
+  logins stay), and the agent's next action opens the sheet again. A browser without a page just closes. Verified on
+  the x86Sim simulator with a local page through the test link: minimizing by button and swipe, the count as tabs open
+  and close, dragging to both sides, the keyboard, the menu, closing, and leaving and returning to the chat.
+- **Before the icon:** a bar across the bottom of the chat, which the sheet collapsed into. It needed chatkit's
+  `chatBottomInset`, had to hide for the keyboard, and drew itself at the collapsed sheet's frame by measuring itself
+  inside its own offset: a page focusing a field while the sheet collapsed made that layout loop without end and froze
+  the app (a 9.4 s hang report from build 30).
 - **Sheet (`BrowserHost`):** the keyboard is dismissed first (it would cover the half-height sheet), then the first action shows the browser in a sheet with medium and large detents, undimmed at
   medium, so the chat stays visible above it; back, forward, the page title and a progress bar sit in its bar.
   Closing it keeps the page, and the next action shows it again (not while the app is in the background). The web
