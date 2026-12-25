@@ -70,6 +70,13 @@ public final class AgentSession {
     /// The model this conversation talks to.
     public var modelId: String { settings.modelId }
 
+    /// About how many tokens of the model's context the conversation takes: what the provider counted for the last
+    /// response, plus an estimate of what came after it. Starts over from the summary when the conversation is compacted.
+    public var contextTokens: Int {
+        // A new chat, whose transcript is at most the prompt's sections, hasn't used any.
+        messages.contains { $0.assistant != nil } ? estimateContextTokens(messages) : 0
+    }
+
     /// Messages sent that the agent hasn't taken in yet, shown as sending.
     public private(set) var queued: [QueuedMessage] = []
     /// The queued message each user message of this session's run came from, by its place in `messages`, so its row

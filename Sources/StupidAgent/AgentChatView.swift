@@ -18,7 +18,7 @@ struct AgentChatView: View {
             .id(session.conversation.id)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    ModelMenu(chooseModel: { choosingModel = true }, onError: { session.notice = $0 })
+                    ModelMenu(session: session, chooseModel: { choosingModel = true }, onError: { session.notice = $0 })
                 }
             }
             .sheet(isPresented: $choosingModel) {
@@ -68,9 +68,11 @@ private struct AgentChatScreen: View {
 }
 
 /// The brain at the top right: the recent models across accounts, every model, and how hard the model thinks when
-/// it can. A choice applies to every conversation and is saved, so the next chat starts on it.
+/// it can. A choice applies to every conversation and is saved, so the next chat starts on it. The ring around it is
+/// how much of the model's context the chat takes.
 struct ModelMenu: View {
     @Environment(AppModel.self) private var app
+    let session: AgentSession
     let chooseModel: () -> Void
     let onError: (String) -> Void
 
@@ -106,10 +108,29 @@ struct ModelMenu: View {
                 }
                 .pickerStyle(.menu)
             }
+            if session.contextTokens > 0 {
+                Section { Text(contextText) }
+            }
         } label: {
             Image(systemName: "brain")
         }
+        .overlay {
+            ContextRing(fraction: contextFraction)
+        }
         .accessibilityLabel("Model")
+        .accessibilityValue(session.contextTokens > 0 ? contextText : "")
+    }
+
+    private var contextFraction: Double {
+        min(1, Double(session.contextTokens) / Double(app.settings.effectiveContextWindow))
+    }
+
+    /// "Context: 84K of 200K", with "~" when nobody says how much the model holds and a size is assumed.
+    private var contextText: String {
+        let settings = app.settings
+        let known = settings.usesOnDeviceModel || settings.contextWindow != nil
+        func short(_ tokens: Int) -> String { tokens.formatted(.number.notation(.compactName)) }
+        return "Context: \(short(session.contextTokens)) of \(known ? "" : "~")\(short(settings.effectiveContextWindow))"
     }
 
     /// The recent models, plus the on-device one once it's downloaded, whatever the On-Device Model setting.
@@ -146,6 +167,30 @@ struct ModelMenu: View {
             try app.update { $0.thinkingLevel = level }
         } catch {
             onError("Couldn't save: \(error.localizedDescription)")
+        }
+    }
+}
+
+/// How full the model's context is, as a ring just inside the edge of a bar button. Nothing shows for an empty chat.
+private struct ContextRing: View {
+    let fraction: Double
+
+    private static let size: CGFloat = 38
+    private static let width: CGFloat = 2.5
+
+    var body: some View {
+        if fraction > 0 {
+            ZStack {
+                Circle().stroke(.quaternary, lineWidth: Self.width)
+                Circle()
+                    .trim(from: 0, to: fraction)
+                    .stroke(.tint, style: StrokeStyle(lineWidth: Self.width, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: Self.size, height: Self.size)
+            .animation(.smooth, value: fraction)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 }

@@ -131,6 +131,19 @@ fileprivate actor Runtime: ScriptRuntime {
         #expect(condition())
     }
 
+    @Test func countsTheContextAConversationTakes() throws {
+        let (empty, _, _) = try makeSession(Provider([]))
+        #expect(empty.contextTokens == 0)
+        let reply = AssistantMessage(
+            content: [.text(TextContent(text: "Hi"))], api: "a", provider: "p", model: "m",
+            usage: Usage(input: 1000, output: 50, cacheRead: 3000), stopReason: .stop)
+        var conversation = Conversation()
+        conversation.messages = [.llm(.user(UserMessage(text: "Hello"))), .llm(.assistant(reply)), .llm(.user(UserMessage(text: "12345678")))]
+        let (session, _, _) = try makeSession(Provider([]), conversation: conversation)
+        // What the provider counted, and four characters a token for what followed.
+        #expect(session.contextTokens == 4052)
+    }
+
     fileprivate func finished(_ session: AgentSession, saying text: String = "Done") async throws {
         try await waitUntil { !session.isRunning && session.messages.last?.assistant?.text == text }
     }
