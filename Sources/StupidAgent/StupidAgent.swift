@@ -126,8 +126,11 @@ final class AppModel {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         workspace = Workspace(root: documents)
         // Scripts reach SSH, downloads and the shell through host.call; the shell they get runs built-in programs only.
-        scriptRuntime = NativeScriptRuntime(workspace: documents, functions: scriptHostFunctions(
-            shell: ShellHost(workspace: Workspace(root: documents), remote: CitadelRemoteShell(), runtime: nil)))
+        let hostFunctions = scriptHostFunctions(shell: ShellHost(
+            workspace: Workspace(root: documents), remote: CitadelRemoteShell(), runtime: nil))
+        scriptRuntime = NativeScriptRuntime(
+            workspace: documents,
+            functions: hostFunctions.merging(nativeBridgeHostFunctions()) { _, new in new })
         viewHost = ViewHost(runtime: scriptRuntime, workspace: Workspace(root: documents))
         widgetHost = WidgetHost(workspace: Workspace(root: documents))
         store = ConversationStore.appDefault()
