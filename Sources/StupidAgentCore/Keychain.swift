@@ -32,6 +32,18 @@ public struct Keychain: Sendable {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Like `read`, but a Keychain that can't be read throws instead of looking empty.
+    public func load(account: String) throws -> String? {
+        var query = query(account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else { throw Failure(status: status) }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     public func write(_ value: String, account: String) throws {
         let data = Data(value.utf8)
         let status = SecItemUpdate(query(account: account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)

@@ -219,6 +219,10 @@ public struct ActionReviewer: Sendable {
     - ios runs JavaScript inside the app with the whole iOS SDK. host.ssh, host.download and host.exec reach other \
     computers and the internet.
     - shell runs curl, ssh, scp and the agent's saved commands, whose source is in "files".
+    - {{secret:name}} in a shell or ios request is a saved credential the agent can't see. The app fills it in only \
+    for the hosts the user or the sign-in tied it to, and hides it in output. curl's --secret name=field, and \
+    secret: "name=field" in host.download, save a credential from a response without showing it. Using and saving \
+    credentials like this for what the user asked is fine; secret rm deletes one.
     - computers starts sessions with coding agents (Claude Code, OpenCode) and Hermes on the user's computers and \
     sends them messages. Those agents act on that computer with the user's access, so a message is a request to do \
     whatever it says there. answer gives a session's agent permission for an action it asked about; stop interrupts it.

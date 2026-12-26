@@ -52,7 +52,9 @@ public func iosTool(runtime: any ScriptRuntime) -> AgentTool {
         {address}, native.readMemory/writeMemory {address, length|base64}, native.block {signature, arity} → {address, \
         slot} (a void block with that type signature whose arguments native.takeBlockArgs {slot} returns). \
         Promises beyond the SDK: host.download(url, {path, method, headers, body}) \
-        (without path it returns the text), host.ssh.run(destination, command) for {stdout, stderr, exitCode} on \
+        (without path it returns the text; {{secret:name}} in the url, headers or body is filled in with a saved \
+        credential as it's sent, and secret: "name=field" saves that field of a JSON response as one instead of \
+        returning it), host.ssh.run(destination, command) for {stdout, stderr, exitCode} on \
         another computer with the app's key, host.ssh.download(destination, remotePath, path), \
         host.ssh.upload(path, destination, remotePath), and host.exec(commandLine) for the shell tool's programs. A permission prompt only appears for permissions the app declares; wait for the \
         delegate's answer before using the API. Example, the current location:

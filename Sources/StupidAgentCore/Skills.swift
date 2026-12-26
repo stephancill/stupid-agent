@@ -140,7 +140,8 @@ public enum Skills {
 
             The body runs like the ios tool's code: the whole iOS SDK through NativeScript, plus \
             host.download(url, {path, method, headers, body}) (without path it returns the text)\(sshFunctions) and \
-            host.exec(commandLine) for the shell's built-in programs. A command can't run another saved command: the \
+            host.exec(commandLine) for the shell's built-in programs. Never write a credential into a command: use \
+            {{secret:name}} in host.download, host.ssh.run or host.exec, as the shell tool describes. A command can't run another saved command: the \
             runtime runs one script at a time.
 
             It is a shell program from your next step: run it with the shell tool as <name> <args>. Saving or \

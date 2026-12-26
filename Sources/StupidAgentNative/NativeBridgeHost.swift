@@ -3,6 +3,7 @@
 #if os(iOS)
 import Foundation
 import NativeBridge
+import PiAI
 import StupidAgentCore
 
 /// One `host.call("native.<method>", params)` entry per NativeBridge method.

@@ -40,6 +40,7 @@ struct SettingsView: View {
                     NavigationLink("Views") { ViewsListView() }
                     NavigationLink("Widgets") { WidgetsListView() }
                     NavigationLink("SSH") { SSHSettingsView() }
+                    NavigationLink("Secrets") { SecretsView() }
                 } header: {
                     Text("Workspace")
                 } footer: {

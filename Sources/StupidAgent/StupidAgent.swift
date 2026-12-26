@@ -127,7 +127,7 @@ final class AppModel {
         workspace = Workspace(root: documents)
         // Scripts reach SSH, downloads and the shell through host.call; the shell they get runs built-in programs only.
         let hostFunctions = scriptHostFunctions(shell: ShellHost(
-            workspace: Workspace(root: documents), remote: CitadelRemoteShell(), runtime: nil))
+            workspace: Workspace(root: documents), remote: CitadelRemoteShell(), runtime: nil, secrets: .standard))
         scriptRuntime = NativeScriptRuntime(
             workspace: documents,
             functions: hostFunctions.merging(nativeBridgeHostFunctions()) { _, new in new })
@@ -448,6 +448,7 @@ final class AppModel {
             conversation: conversation, settings: settings, workspace: workspace, store: store,
             scriptRuntime: scriptRuntime, viewPresenter: viewHost, widgetPreviewer: widgetHost, browser: webBrowser.driver(for: conversation.id),
             remoteShell: CitadelRemoteShell(),
+            secrets: .standard,
             // Reminders, the calendar and alarms, as the Action Button's assistant has them.
             deviceActions: DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) }),
             // Sessions on the computers connected in Settings → Connections.

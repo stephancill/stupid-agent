@@ -33,6 +33,7 @@ Sources/
     RemoteModelMenu.swift # The model menu and Choose Model… list in a computer's Claude Code and OpenCode chats
     ProjectsStore.swift   # Their connections and live state; tokens in the Keychain
     SSHSettingsView.swift # Settings → SSH: the app's public key, a new key, known computers
+    SecretsView.swift     # Settings → Secrets: credentials the agent uses without seeing them, and their hosts
     AccountsView.swift    # Account rows, Add Account (sign in or a server and key), an account's settings
     ModelPickerView.swift # Choose Model…: every account's models, with what each supports
     FilterPills.swift     # Filter pills under a search field (from stupid social), for Choose Model…
@@ -74,7 +75,8 @@ Sources/
     SQLiteTool.swift      # Read-only SQLite query tool
     ShellScript.swift     # The shell tool's command line: words, quoting, ;, &&, ||, redirections; SSHDestination
     ShellTool.swift       # The shell tool, ShellProgram, ShellHost (the programs), ShellRunner
-    ShellPrograms.swift   # Built-in programs: curl, ssh, scp, echo, true, false; RemoteShell
+    ShellPrograms.swift   # Built-in programs: curl, ssh, scp, secret, echo, true, false; RemoteShell
+    Secrets.swift         # Credentials saved in the Keychain, {{secret:name}} references, capturing and hiding values
     SavedCommands.swift   # Saved commands (commands/*.js) and the host functions scripts call (host.ssh, host.download, host.exec)
     ChatList.swift        # The chat list's rows: conversations here merged with sessions on connected computers; ChatWork, what a working one is doing
     ChatListOrder.swift   # Keeps a working chat's place in the list
