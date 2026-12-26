@@ -35,6 +35,8 @@ final class BackgroundRuns {
     /// The continued processing task while iOS runs it (`BGContinuedProcessingTask`, iOS 26).
     private var continued: BGTask?
     private var lastProgress = Date.distantPast
+    /// Moves the continued task's progress while a script, command or request runs without any events.
+    private var heartbeat: Task<Void, Never>?
     /// Told when no run is going any more.
     var onAllEnded: (@MainActor () -> Void)?
 
@@ -56,6 +58,8 @@ final class BackgroundRuns {
             isActive = true
             // In front again: the Live Activity has nothing left to show.
             finishContinued(success: true)
+            // The half minute may have been used up while away: ask again, for the next time the user leaves.
+            if !runs.isEmpty { beginBackgroundTask() }
             let pending = retries
             retries = [:]
             for (id, session) in pending {
@@ -76,6 +80,10 @@ final class BackgroundRuns {
     private func started(_ session: AgentSession, id: UUID) {
         runs[id] = Run(session: session, interrupted: !isActive)
         retries[id] = nil
+        beginBackgroundTask()
+    }
+
+    private func beginBackgroundTask() {
         guard backgroundTask == .invalid else { return }
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "agent-run") { [weak self] in
             MainActor.assumeIsolated {
@@ -109,14 +117,29 @@ final class BackgroundRuns {
 
     // MARK: Continued processing (iOS 26)
 
-    /// Streamed text and finished tools move the Live Activity's progress, at most twice a second. A run's length
-    /// isn't known, so it creeps toward the end without reaching it; iOS expires tasks whose progress stalls.
+    /// Streamed text, finished tools and the heartbeat move the Live Activity's progress, at most twice a second. A
+    /// run's length isn't known, so it creeps toward the end without reaching it.
     private func progressed() {
         guard #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask else { return }
         guard Date().timeIntervalSince(lastProgress) >= 0.5 else { return }
-        lastProgress = Date()
         let progress = task.progress
-        progress.completedUnitCount += max(1, (progress.totalUnitCount - progress.completedUnitCount) / 40)
+        let remaining = progress.totalUnitCount - progress.completedUnitCount
+        guard remaining > 1 else { return }
+        lastProgress = Date()
+        progress.completedUnitCount += max(1, remaining / 200)
+    }
+
+    /// A tool call sends no events until it ends, and iOS ends tasks with little progress first. Not while every run
+    /// waits for the user's approval: nothing is being done then.
+    private func startHeartbeat() {
+        heartbeat?.cancel()
+        heartbeat = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled else { return }
+                if runs.values.contains(where: { $0.session.map { $0.work != .waiting } ?? false }) { progressed() }
+            }
+        }
     }
 
     /// Registers a handler for this request's own identifier, then submits it. Info.plist permits `<prefix>.*`, but
@@ -161,9 +184,10 @@ final class BackgroundRuns {
             return
         }
         continued = task
-        task.progress.totalUnitCount = 1000
+        task.progress.totalUnitCount = 1_000_000
         task.progress.completedUnitCount = 1
         task.updateTitle("Agent is working", subtitle: subtitle)
+        startHeartbeat()
         task.expirationHandler = { [weak self] in
             // The user stopped it, or iOS needed the resources. The run is cut off when the app is suspended, and
             // retried when the app is back.
@@ -177,6 +201,8 @@ final class BackgroundRuns {
     private func finishContinued(success: Bool) {
         guard let task = continued else { return }
         continued = nil
+        heartbeat?.cancel()
+        heartbeat = nil
         if #available(iOS 26.0, *), let task = task as? BGContinuedProcessingTask {
             task.progress.completedUnitCount = task.progress.totalUnitCount
         }
