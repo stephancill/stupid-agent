@@ -22,6 +22,8 @@ extensions:
     bundleID: net.stupidtech.StupidAgent.widget
     infoPath: WidgetInfo.plist
     entitlementsPath: Widget.entitlements
+    # Checked in because stupid-app can't generate it on Linux, where TestFlight builds run (docs/IMPLEMENTATION.md, Widgets).
+    appIntentsMetadata: WidgetMetadata/Metadata.appintents
     capabilities:
       - entitlementKey: com.apple.security.application-groups
         type: APP_GROUPS

@@ -199,6 +199,8 @@ struct WidgetScriptQuery: EntityQuery {
     }
 }
 
+/// Described in WidgetMetadata/Metadata.appintents, as are the other intents, entities and queries here: update it with
+/// them, or the widget stays on its placeholder.
 struct SelectWidgetIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Choose Widget"
     static let description = IntentDescription("Choose which of your widgets this shows.")

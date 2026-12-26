@@ -208,8 +208,18 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   before every preview and when Settings → Widgets loads. An agent run that changes a widget while the app is in the
   background shows on the Home Screen at the next sync. The extension's `ScriptWidget` (small, medium, large) runs
   the widget picked in Edit Widget (`SelectWidgetIntent`, listing the App Group's scripts) with
-  `config.runsInWidget = true` and refreshes at `refreshAfterDate`, else after 30 minutes. stupid-app generates the
-  extension's App Intents metadata.
+  `config.runsInWidget = true` and refreshes at `refreshAfterDate`, else after 30 minutes.
+- **App Intents metadata:** the extension's is checked in, `WidgetMetadata/Metadata.appintents`
+  (`appIntentsMetadata` in `stupid-app.yml`). stupid-app 0.0.37 only generates it with Xcode; on Linux, where TestFlight
+  builds run, it leaves it out without an error. Without it a widget on the Home Screen stays on its gray placeholder and
+  has no Edit Widget. The file was written by hand from the metadata Apple's processor made for stupid widgets, and
+  replaces the generated one on a Mac too, so **update it whenever an intent, entity or query in
+  `StupidAgentWidget.swift` changes** (name, title, description, parameters). Its mangled names must be the compiler's:
+  print `_mangledTypeName(T.self)` from a module named `StupidAgentWidget`. Checked on an iOS 27.2 simulator
+  (2026-12-26): the system's App Intents index lists both intents, the entity and the query under the extension. That
+  simulator doesn't run widgets, so the Home Screen is still to check on an iPhone.
+- **Still missing in Linux builds:** the app's own metadata (`VoiceAskIntent` and the "Ask by Voice" App Shortcut in
+  `VoiceAsk.swift`); stupid-app has no setting to check in metadata for the app, so that needs a change there.
 - **Runtime:** `ScriptWidgetRunner.run` gives a script 20 seconds to call `Script.complete()`, and returns the
   snapshot, the log and why there's none (threw, timed out, never set a widget). `FileManager.local()` and `iCloud()`
   are both the App Group's `WidgetFiles/`, so caches are shared by previews and the Home Screen; `importModule` looks in

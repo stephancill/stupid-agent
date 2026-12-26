@@ -102,6 +102,7 @@ Sources/
     TitleGenerator.swift  # Short conversation titles from the first message
     OnDeviceModel.swift   # The on-device model, when it's used, LFM3's chat format and output parsing
 Tests/StupidAgentCoreTests/
+WidgetMetadata/           # The widget extension's App Intents metadata, checked in; update it when its intents change
 scripts/
   build-llama-xcframework.sh # Builds the llama.cpp XCFramework release the `llama` binary target downloads
 ```
