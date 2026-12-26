@@ -5,6 +5,7 @@ import OSLog
 import PiAI
 import PiTools
 import StupidAgentCore
+import StupidAgentLinux
 import StupidAgentLocalModel
 import StupidAgentNative
 import StupidAgentSSH
@@ -448,6 +449,7 @@ final class AppModel {
             conversation: conversation, settings: settings, workspace: workspace, store: store,
             scriptRuntime: scriptRuntime, viewPresenter: viewHost, widgetPreviewer: widgetHost, browser: webBrowser.driver(for: conversation.id),
             remoteShell: CitadelRemoteShell(),
+            linux: LinuxHost.machine(workspace: workspace.root),
             secrets: .standard,
             // Reminders, the calendar and alarms, as the Action Button's assistant has them.
             deviceActions: DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) }),

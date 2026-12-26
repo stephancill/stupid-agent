@@ -78,11 +78,13 @@ public func toolsSection(tools: [AgentTool], shellPrograms: [String]) -> String 
         lines.append("- \(present.joined(separator: ", ")): \(entry.snippet)")
     }
     let hasSSH = shellPrograms.contains("ssh")
+    let hasLinux = shellPrograms.contains("linux")
     if names.contains(shellToolName) {
         listed.insert(shellToolName)
         let saved = shellPrograms.filter { !ShellHost.builtInNames.contains($0) }
         var what = "curl to download files into the workspace"
         if hasSSH { what += ", ssh and scp to run commands on and copy files to and from the user's computers and servers" }
+        if hasLinux { what += ", linux to run anything in a Linux machine on this iPhone (git, Node, Python, compilers)" }
         if !saved.isEmpty { what += ", and the commands saved in commands/ (\(saved.joined(separator: ", ")))" }
         lines.append("- \(shellToolName): \(what)")
     }
@@ -96,7 +98,8 @@ public func toolsSection(tools: [AgentTool], shellPrograms: [String]) -> String 
     if names.contains(shellToolName) {
         notes.append(
             "The shell runs only the programs its description lists: there are no other programs on the iPhone"
-                + (hasSSH ? ", and anything else can run on a computer the user reaches with ssh." : ".")
+                + (hasLinux ? ", and anything else can run in Linux with linux '…'" + (hasSSH ? " or on a computer the user reaches with ssh." : ".")
+                    : hasSSH ? ", and anything else can run on a computer the user reaches with ssh." : ".")
                 + (names.contains(iosToolName) ? " It has no loops or variables: for those, write the steps as one ios run." : ""))
     }
     if !names.isDisjoint(with: untrustedToolNames) {

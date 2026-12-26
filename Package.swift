@@ -1,6 +1,11 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+// Linux on the iPhone (the shell's linux command), only in builds made with STUPID_AGENT_LINUX=1. SwiptermKit is
+// GPLv3 or later, so a build with it can only be distributed under the GPL: keep it out of TestFlight and release
+// builds. Building with it adds its pins to Package.resolved; don't commit them.
+let hasLinux = Context.environment["STUPID_AGENT_LINUX"] == "1"
+
 let package = Package(
     name: "StupidAgent",
     platforms: [
@@ -30,7 +35,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.5.0"),
         .package(url: "https://github.com/apple/swift-nio-transport-services.git", from: "1.28.0"),
-    ],
+    ] + (hasLinux ? [.package(url: "https://github.com/swipt-automation/SwiptermKit", exact: "0.2.2026122604")] : []),
     targets: [
         // SwiftUI screens.
         .target(name: "StupidAgent", dependencies: [
@@ -39,6 +44,7 @@ let package = Package(
             "StupidAgentLocalModel",
             "StupidAgentActivity",
             "StupidAgentSSH",
+            "StupidAgentLinux",
             "StupidAgentWidgetScripts",
             .product(name: "PiAI", package: "swift-pi"),
             .product(name: "PiTools", package: "swift-pi"),
@@ -90,6 +96,15 @@ let package = Package(
             .product(name: "Logging", package: "swift-log"),
             .product(name: "NIOTransportServices", package: "swift-nio-transport-services"),
         ]),
+        // The shell's linux command: Alpine Linux in SwiptermKit's emulator. App only. Without STUPID_AGENT_LINUX=1 it
+        // has no machine to offer and no dependency on SwiptermKit.
+        .target(
+            name: "StupidAgentLinux",
+            dependencies: ["StupidAgentCore"] + (hasLinux ? [
+                .product(name: "SwiptermKit", package: "SwiptermKit", condition: .when(platforms: [.iOS])),
+            ] : []),
+            swiftSettings: hasLinux ? [.define("LINUX_MACHINE", .when(platforms: [.iOS]))] : []
+        ),
         // NativeScript's Objective-C API for Swift: its framework ships no module map.
         .target(name: "NativeScriptShim", dependencies: [
             .product(name: "NativeScriptSDK", package: "ios-spm", condition: .when(platforms: [.iOS])),

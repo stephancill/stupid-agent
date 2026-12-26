@@ -73,25 +73,29 @@ public struct ShellOutput: Sendable {
 public struct ShellHost: Sendable {
     public let workspace: Workspace
     public let remote: (any RemoteShell)?
+    /// Linux on the iPhone, in builds that have it.
+    public let linux: (any LinuxMachine)?
     public let runtime: (any ScriptRuntime)?
     /// Where `{{secret:name}}` finds its value; without one, references fail.
     public let secrets: SecretStore?
     public let session: URLSession
 
-    public init(workspace: Workspace, remote: (any RemoteShell)?, runtime: (any ScriptRuntime)?, secrets: SecretStore? = nil, session: URLSession = .shared) {
+    public init(workspace: Workspace, remote: (any RemoteShell)?, linux: (any LinuxMachine)? = nil, runtime: (any ScriptRuntime)?, secrets: SecretStore? = nil, session: URLSession = .shared) {
         self.workspace = workspace
         self.remote = remote
+        self.linux = linux
         self.runtime = runtime
         self.secrets = secrets
         self.session = session
     }
 
     /// The programs every shell has, whatever was saved in `commands/`.
-    static let builtInNames: Set<String> = ["curl", "ssh", "scp", "secret", "echo", "true", "false", "help"]
+    static let builtInNames: Set<String> = ["curl", "ssh", "scp", "linux", "secret", "echo", "true", "false", "help"]
 
     /// The programs by name, with `help` listing them. `problems` says which saved commands couldn't be loaded.
     public func programs() -> (programs: [ShellProgram], problems: [String]) {
         var programs = BuiltinPrograms(workspace: workspace, remote: remote, secrets: secrets, session: session).programs
+        if let linux { programs.append(linuxProgram(machine: linux)) }
         var problems: [String] = []
         if let runtime {
             let saved = savedCommands(workspace: workspace, runtime: runtime, reservedNames: Set(programs.map(\.name) + ["help"]))
@@ -142,6 +146,7 @@ public func shellTool(workspace: Workspace, programs: [ShellProgram]) -> AgentTo
 
 func shellToolDescription(programs: [ShellProgram]) -> String {
     let remote = programs.contains { $0.name == "ssh" }
+    let linux = programs.contains { $0.name == "linux" }
     let listing = programs.map { "- \($0.usage): \($0.summary)" }.joined(separator: "\n")
     let secrets = programs.contains { $0.name == "secret" } ? "\n" + """
         Credentials stay out of this conversation. Write {{secret:name}} where a saved one belongs, in curl's URL, \
@@ -155,7 +160,7 @@ func shellToolDescription(programs: [ShellProgram]) -> String {
         Run a command line on the iPhone. Only these programs exist:
         \(listing)
         Commands can be joined with ;, && and ||, and output redirected with > file, >> file, 2>&1 and > /dev/null. \
-        There are no pipes, variables, globs or other programs here\(remote ? ", but anything inside quotes after ssh runs in the remote computer's shell" : ""). \
+        There are no pipes, variables, globs or other programs here\(remote ? ", but anything inside quotes after ssh runs in the remote computer's shell" : "")\(linux ? ", and anything inside quotes after linux runs in Linux's shell" : ""). \
         Paths are in the workspace. Output is limited to \(ShellRunner.outputLimit / 1024)KB.\(secrets)
         """
 }
@@ -279,11 +284,13 @@ public struct ShellRunner: Sendable {
         let available = programs.keys.sorted().joined(separator: ", ")
         let hint = switch name {
         case "sh", "bash", "zsh", "sudo", "cd", "export":
-            programs["ssh"] != nil ? " The iPhone has no shell: run it on a computer with ssh user@host '…'." : " The iPhone has no shell."
+            programs["linux"] != nil ? " Run it in Linux with linux '…'."
+                : programs["ssh"] != nil ? " The iPhone has no shell: run it on a computer with ssh user@host '…'." : " The iPhone has no shell."
         case "cat", "ls", "mkdir", "rm", "mv", "cp", "head", "tail", "grep", "find", "touch":
             " Use the file tools (read, write, edit, ls, find, grep) for workspace files."
         default:
-            " Use javascript for processing data, or save a command in commands/ for work you'll repeat."
+            programs["linux"] != nil ? " Run it in Linux with linux '…', installing it with apk add if it's missing."
+                : " Use javascript for processing data, or save a command in commands/ for work you'll repeat."
         }
         throw ShellError("\(name) isn't available. The programs here are: \(available).\(hint)")
     }

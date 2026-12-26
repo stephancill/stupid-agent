@@ -62,6 +62,39 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 - **stupid-app:** builds need stupid-app 0.0.38 or later (App Intents metadata on Linux, see Widgets). Up to 0.0.36 it kept only 20 KB of `swift package describe` output, and swift-nio's is about 59 KB, so `stupid-app build` failed with "`swift package describe` produced malformed output"; 0.0.37 reads up to 64 MiB. Verified: the published 0.0.37 Linux package builds the app.
 - **Verified:** the parser, programs, saved commands (with a fake script runtime) and the host functions with tests, run on Linux against a local HTTP server. The real Citadel code on Linux against OpenSSH 9.6 on localhost: a refused key printing the public key, first-use host key saved, stdout, stderr and exit codes, `> file`, scp both ways, a changed host key refused, a closed port, a silent server (20 s guard), an HTTP server (closed before login) and a 3 s timeout returning on time. On the iOS 27 simulator, from saved views calling the host functions: `host.exec` (with `help`), `host.download`, `host.ssh.run` (first-use host key note), `host.ssh.download`, `ssh` through `host.exec`, an unknown function rejecting, and the silent, non-SSH and closed-port cases failing with their messages; Settings → SSH making and showing the key. Not yet tried: a saved command run by a model in a conversation, and a real device against a real computer.
 
+## Linux on the iPhone (experiment)
+
+- **What:** the shell's `linux 'command'`, which runs a command as root in an Alpine Linux machine inside the app, for
+  what the iPhone has no programs for: git, Node, Python, compilers, pipes. `linux --reset` deletes the machine.
+- **Only in builds made with `STUPID_AGENT_LINUX=1`**, such as `STUPID_AGENT_LINUX=1 stupid-app run`. Other builds don't
+  depend on SwiptermKit and have no `linux` command. SwiptermKit is GPLv3 or later and this repo is MIT, and Swipterm, the
+  app it comes from, was removed from the App Store, so this is for personal builds, not TestFlight or release ones.
+- **`AlpineMachine` (`StupidAgentLinux`):** SwiptermKit's ARM64 emulator, without JIT. One machine for the app, started by
+  the first command and kept until the app closes. The first start downloads Alpine 3.24's minirootfs (checked against a
+  pinned SHA-256) and the newest `linux-virt` kernel (over HTTPS only; about 45 MB together) and writes a disk in
+  Application Support, left out of backups. It runs in SwiptermKit's managed mode, so there is no OpenRC, and services
+  aren't started. Stopping a command, or its timeout, kills its process group. Output over 16 MB stops it.
+- **The kernel is Alpine's,** not SwiptermKit's faster native one: that links Linux (GPLv2 only) into the app, and LLVM's
+  linker, which builds on Linux use, fails on its symbol aliases.
+- **Files:** Linux sees the workspace's `projects/` folder, at `/root/projects`, and nothing else of the app's. The whole
+  workspace would let programs there change `AGENTS.md`, `skills/` and `commands/` without review. The folder's files
+  belong to uid 1000 in Linux, so `/etc/gitconfig` marks every directory safe for git.
+- **Secrets** are refused in `linux` commands: any program in Linux could read the value.
+- **Servers:** a port that listens in Linux is also open on the iPhone's localhost, so the in-app browser can show it.
+- **Verified** (2026-12-26) in the arm64 iOS 27.2 simulator (x86Sim on Linux), with a throwaway app around the real
+  `AlpineMachine`: setup and first start in 11 s from downloaded files, later starts in 2.6 s, about 0.1 s for a small
+  command, exit codes, the shared folder both ways, `AGENTS.md` out of reach, stopping a command, the output limit,
+  packages kept after a restart, reset, `apk add git nodejs npm`, git clones, `npm install` on Linux's own disk, and a
+  Node server fetched by the app. The core tests passed there too, except `closesARunTheAppClosedDuring`, which compares
+  two messages made at different times and fails when the simulator is slow. The app builds for a device and starts in
+  the simulator both with and without the flag.
+- **Not verified:** a real iPhone (speed, heat, memory, and being suspended in the background), the download by the app
+  itself (the test machine's proxy isn't trusted by the simulator, so the files were put in place for it), and symlinks in
+  `projects/`. Those fail in x86Sim with an I/O error, because it doesn't implement `freadlink`, which SwiptermKit reads
+  them with; `npm` needs them for its commands.
+- **Known limits:** the machine takes most of the app's memory allowance and SwiptermKit has no setting for it, so it may
+  not fit beside the on-device model. iOS suspends it with the app.
+
 ## Secrets
 
 - **What:** credentials the agent uses without seeing them (`Secrets.swift`), such as the token a sign-in returns or an API key the user adds. It works with any service: nothing in the app knows a particular one. The model writes `{{secret:name}}`; the value goes in as the request or command is sent, so it's in no transcript, tool call, saved command or request to a model.

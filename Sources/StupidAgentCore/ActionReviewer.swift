@@ -219,6 +219,10 @@ public struct ActionReviewer: Sendable {
     - ios runs JavaScript inside the app with the whole iOS SDK. host.ssh, host.download and host.exec reach other \
     computers and the internet.
     - shell runs curl, ssh, scp and the agent's saved commands, whose source is in "files".
+    - linux '…' in the shell runs a command in a Linux machine inside the app. It sees the workspace's projects/ \
+    folder and the network, and nothing else on the iPhone, so installing packages, building and changing the \
+    machine itself are ordinary work. Deleting the user's files in projects/, and what it sends over the network, \
+    are judged like anywhere else.
     - {{secret:name}} in a shell or ios request is a saved credential the agent can't see. The app fills it in only \
     for the hosts the user or the sign-in tied it to, and hides it in output. curl's --secret name=field, and \
     secret: "name=field" in host.download, save a credential from a response without showing it. Using and saving \

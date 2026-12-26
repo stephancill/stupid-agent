@@ -46,6 +46,7 @@ public final class AgentSession {
     @ObservationIgnored private let widgetPreviewer: (any WidgetPreviewer)?
     @ObservationIgnored private let browser: (any BrowserDriver)?
     @ObservationIgnored private let remoteShell: (any RemoteShell)?
+    @ObservationIgnored private let linux: (any LinuxMachine)?
     @ObservationIgnored private let secrets: SecretStore?
     @ObservationIgnored private let deviceActions: (any AssistantActions)?
     @ObservationIgnored private let computers: (any ComputerDirectory)?
@@ -108,6 +109,7 @@ public final class AgentSession {
         widgetPreviewer: (any WidgetPreviewer)? = nil,
         browser: (any BrowserDriver)? = nil,
         remoteShell: (any RemoteShell)? = nil,
+        linux: (any LinuxMachine)? = nil,
         secrets: SecretStore? = nil,
         deviceActions: (any AssistantActions)? = nil,
         computers: (any ComputerDirectory)? = nil,
@@ -130,6 +132,7 @@ public final class AgentSession {
         self.widgetPreviewer = widgetPreviewer
         self.browser = browser
         self.remoteShell = remoteShell
+        self.linux = linux
         self.secrets = secrets
         self.deviceActions = deviceActions
         self.computers = computers
@@ -139,7 +142,7 @@ public final class AgentSession {
         }
         let tools = Self.toolSet(
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
-            widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, secrets: secrets, deviceActions: deviceActions,
+            widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions,
             computers: computers, store: store, conversation: conversation.id
         ).tools
         // The agent's transcript is always the prompt followed by the saved messages. Swift pi adds the prompt only
@@ -230,7 +233,7 @@ public final class AgentSession {
     static func toolSet(
         workspace: Workspace, settings: ModelSettings, scriptRuntime: (any ScriptRuntime)?,
         viewPresenter: (any ViewPresenter)? = nil, widgetPreviewer: (any WidgetPreviewer)? = nil,
-        browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil,
+        browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil, linux: (any LinuxMachine)? = nil,
         secrets: SecretStore? = nil, deviceActions: (any AssistantActions)? = nil, computers: (any ComputerDirectory)? = nil,
         store: ConversationStore, conversation: UUID
     ) -> ToolSet {
@@ -238,7 +241,7 @@ public final class AgentSession {
         if settings.usesOnDeviceModel {
             return ToolSet(tools: fileTools(workspace: workspace) + webTools(searchProvider: settings.webSearchProvider) + [javaScriptTool(workspace: workspace)] + device)
         }
-        let shell = ShellHost(workspace: workspace, remote: remoteShell, runtime: scriptRuntime, secrets: secrets).programs()
+        let shell = ShellHost(workspace: workspace, remote: remoteShell, linux: linux, runtime: scriptRuntime, secrets: secrets).programs()
         var tools = fileTools(workspace: workspace) + [sqliteTool(workspace: workspace)]
             + webTools(searchProvider: settings.webSearchProvider)
             + [javaScriptTool(workspace: workspace), shellTool(workspace: workspace, programs: shell.programs)]
@@ -272,7 +275,7 @@ public final class AgentSession {
     private func toolSet() -> ToolSet {
         Self.toolSet(
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
-            widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, secrets: secrets, deviceActions: deviceActions,
+            widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions,
             computers: computers, store: store, conversation: conversation.id)
     }
 
