@@ -246,7 +246,7 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 - **`BackgroundRuns` (app):** follows every session's runs through `AgentSession.onActivity` (`started`,
   `progressed` on each agent event while running, `ended(failed:)` with whether the response can be retried).
   - While any run is going it holds a UIKit background task (`beginBackgroundTask`), the usual half minute after the
-    app leaves.
+    app leaves. iOS can use it up while the run goes on, so it's asked for again each time the app is active.
   - On iOS 26 and later, when the scene turns inactive (still in front: iOS takes a continued processing request only
     from the foreground app) with a run going, it submits a `BGContinuedProcessingTaskRequest`
     (`net.stupidtech.StupidAgent.run.<uuid>`, permitted as `net.stupidtech.StupidAgent.run.*` in
@@ -255,12 +255,16 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
     the handler as `…run.*` at launch instead: the submitted identifier had no handler, and iOS answered with an
     assertion (`_handleSubmissionWithoutRegistrationForTaskRequest`) that aborted the app as it left mid-reply. iOS
     shows it as a Live Activity ("Agent is working", the chat's title) where the user can stop it. Progress is
-    required (stalled tasks are expired), and a run's length isn't known, so streamed text and tool results move it
-    toward the end without reaching it, at most twice a second. It completes when the runs end, and when the app is
+    required (iOS ends tasks with little progress first), and a run's length isn't known, so streamed text and tool
+    results move it toward the end without reaching it, at most twice a second. A script, command or slow request
+    sends no events until it ends, so a heartbeat moves it every second too, except while every run waits for the
+    user's approval. It completes when the runs end, and when the app is
     active again. Inactive also happens for Control Center or Notification Center, which briefly shows the activity.
   - A run that was going when the app left and then fails (the connection dropped while suspended, often reported as
     the app resumes) is retried once with `AgentSession.retry()`: right away if the app is active, else when it
     becomes active.
+  - Tool calls aren't retried, since a request may already have taken effect: a `host.download` cut off by suspension
+    fails with "The network connection was lost." and the agent decides what to do.
 - **Not verified:** x86Sim can't run background tasks or show the Live Activity, so the change was only built and
   launched there; how long iOS keeps a continued processing task, and the retry after a real suspension, still need
   checking on an iPhone.
