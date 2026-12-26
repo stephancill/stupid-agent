@@ -298,6 +298,9 @@ final class NativeScriptEngine {
             });
           },
           download(url, options) { return host.call("download", Object.assign({ url }, options || {})); },
+          // host.native(method, params) reaches the C and Objective-C runtime beyond the SDK metadata: native.symbol,
+          // native.call, native.msgSend, native.protocol and the rest of NativeBridge's methods.
+          native(method, params) { return host.call("native." + method, params === undefined ? {} : params); },
           exec(command, options) { return host.call("exec", Object.assign({ command }, options || {})); },
           ssh: {
             run(destination, command, options) { return host.call("ssh.run", Object.assign({ destination, command }, options || {})); },

@@ -43,7 +43,15 @@ public func iosTool(runtime: any ScriptRuntime) -> AgentTool {
         ios_api first instead of guessing. Create objects with Class.new(). For a delegate, \
         host.delegate(SomeDelegate, { methodName(...) {} }) returns a retained instance; keep managers alive with \
         host.retain(obj). Pass out-pointers as new interop.Reference(). host.log(...) prints a line; host.workspace is \
-        the workspace folder's path. Promises beyond the SDK: host.download(url, {path, method, headers, body}) \
+        the workspace folder's path. Beyond the SDK metadata, host.native(method, params) reaches the C and \
+        Objective-C runtime: native.symbol {name, framework?} → {address}, native.call {fn, ret, args} (a C function, \
+        pointer and integer arguments), native.msgSend {target, selector, ret, args} (any selector, including \
+        protocols the runtime doesn't know; args are {t: ptr|i64|u64|i32|u32|cstr|sel|cls|protocol|block|obj, \
+        v: 0x… hex or value}; obj takes {kind: nsdata, base64} or {kind: nsstring, v}), native.protocol {name, framework?} \
+        → {address}, native.protocolMethodTypes, native.object/string/data/kvc {address}, native.alloc {size} → \
+        {address}, native.readMemory/writeMemory {address, length|base64}, native.block {signature, arity} → {address, \
+        slot} (a void block with that type signature whose arguments native.takeBlockArgs {slot} returns). \
+        Promises beyond the SDK: host.download(url, {path, method, headers, body}) \
         (without path it returns the text), host.ssh.run(destination, command) for {stdout, stderr, exitCode} on \
         another computer with the app's key, host.ssh.download(destination, remotePath, path), \
         host.ssh.upload(path, destination, remotePath), and host.exec(commandLine) for the shell tool's programs. A permission prompt only appears for permissions the app declares; wait for the \

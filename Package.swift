@@ -61,9 +61,12 @@ let package = Package(
         // The NativeScript runtime behind the ios tool. iOS-only: on macOS (`swift test`) it compiles empty.
         .target(name: "StupidAgentNative", dependencies: [
             "StupidAgentCore",
+            "NativeBridge",
             "NativeScriptShim",
             .product(name: "PiAI", package: "swift-pi"),
         ]),
+        // The ios tool's host.native methods: a JSON bridge to the C and Objective-C runtime (NativeBridge.mm).
+        .target(name: "NativeBridge"),
         // The on-device model's runtime: llama.cpp through its C API. iOS-only: on macOS it compiles empty.
         .target(name: "StupidAgentLocalModel", dependencies: [
             "StupidAgentCore",
