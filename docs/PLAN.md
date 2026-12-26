@@ -19,6 +19,8 @@ device. The tool set grows over time.
 - Web search, web fetch and JavaScript (read-only workspace access) on the device.
 - A small command line: curl downloads into the workspace, ssh and scp reach the user's computers with the
   app's own key, and the agent adds its own programs (`commands/`), built on SSH, downloads and the iOS SDK.
+- Secrets: credentials the agent saves from a sign-in or the user adds, used by reference (`{{secret:name}}`) without
+  the model seeing them, and only sent to their hosts.
 - Skills: instructions for particular kinds of work, loaded when needed; the agent can save its own (`skills/`).
 - Long conversations: old tool output is trimmed and earlier messages summarized for the model; the chat keeps everything.
 - The agent can search earlier conversations, and has reminders, calendar, alarms and timers as tools.

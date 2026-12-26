@@ -120,7 +120,7 @@ public func scriptHostFunctions(shell: ShellHost) -> [String: ScriptHostFunction
         return remote
     }
     let workspace = shell.workspace
-    let builtins = BuiltinPrograms(workspace: workspace, remote: shell.remote, session: shell.session)
+    let builtins = BuiltinPrograms(workspace: workspace, remote: shell.remote, secrets: shell.secrets, session: shell.session)
 
     return [
         "exec": { params in
@@ -130,11 +130,20 @@ public func scriptHostFunctions(shell: ShellHost) -> [String: ScriptHostFunction
         },
         "ssh.run": { params in
             let notes = Notes()
-            let result = try await remote().run(try string(params, "command"), on: try destination(params), notes: notes.add)
+            let destination = try destination(params)
+            let command = try builtins.remoteCommand(try string(params, "command"), on: destination)
+            let result: RemoteCommandResult
+            do {
+                result = try await remote().run(command, on: destination, notes: notes.add)
+            } catch let error where !(error is CancellationError) {
+                throw ShellError(try shell.secrets?.redact(error.localizedDescription) ?? error.localizedDescription)
+            }
+            let output = try builtins.redacted(ShellOutput(
+                stdout: result.stdout, stderr: notes.text + String(decoding: result.stderr, as: UTF8.self), exitCode: result.exitCode))
             return [
-                "stdout": .string(String(decoding: result.stdout, as: UTF8.self)),
-                "stderr": .string(notes.text + String(decoding: result.stderr, as: UTF8.self)),
-                "exitCode": .number(Double(result.exitCode)),
+                "stdout": .string(String(decoding: output.stdout, as: UTF8.self)),
+                "stderr": .string(output.stderr),
+                "exitCode": .number(Double(output.exitCode)),
             ]
         },
         "ssh.download": { params in
@@ -154,18 +163,35 @@ public func scriptHostFunctions(shell: ShellHost) -> [String: ScriptHostFunction
         },
         "download": { params in
             let raw = try string(params, "url")
-            var request = URLRequest(url: try BuiltinPrograms.url(from: raw, program: "download"))
             let object = params.objectValue ?? [:]
+            let headerValues = object["headers"]?.objectValue ?? [:]
+            let use = try SecretUse(
+                headerValues.values.compactMap(\.stringValue) + [object["body"]?.stringValue ?? ""], url: raw, program: "download", store: shell.secrets)
+            let captures = try object["secret"]?.stringValue.map { [try SecretCapture(parsing: $0)] } ?? []
+            var request = URLRequest(url: try BuiltinPrograms.url(from: use.fill(raw, as: .url), program: "download"))
             if let method = object["method"]?.stringValue { request.httpMethod = method.uppercased() }
-            for (name, value) in object["headers"]?.objectValue ?? [:] {
-                if let value = value.stringValue { request.setValue(value, forHTTPHeaderField: name) }
+            for (name, value) in headerValues {
+                if let value = value.stringValue { request.setValue(try use.header(value), forHTTPHeaderField: name) }
             }
-            if let body = object["body"]?.stringValue { request.httpBody = Data(body.utf8) }
-            let (temporary, response) = try await shell.session.download(for: request)
+            if let body = object["body"]?.stringValue {
+                let json = request.value(forHTTPHeaderField: "Content-Type")?.lowercased().contains("json") == true
+                request.httpBody = Data(use.fill(body, as: json ? .json : .plain).utf8)
+            }
+            let (temporary, response): (URL, URLResponse)
+            do {
+                (temporary, response) = try await shell.session.download(for: request, delegate: SecretRedirectGuard(use))
+            } catch let error where !use.secrets.isEmpty && !(error is CancellationError) {
+                throw ShellError(try shell.secrets?.redact(error.localizedDescription) ?? error.localizedDescription)
+            }
             defer { try? FileManager.default.removeItem(at: temporary) }
             guard let http = response as? HTTPURLResponse else { throw ShellError("\(raw) didn't answer over HTTP.") }
             var headers: JSONObject = [:]
-            for (name, value) in http.allHeaderFields { headers["\(name)".lowercased()] = .string("\(value)") }
+            for (name, value) in http.allHeaderFields { headers["\(name)".lowercased()] = .string(try shell.secrets?.redact("\(value)") ?? "\(value)") }
+            if let stopped = BuiltinPrograms.stoppedRedirect(http, use: use) { throw ShellError(stopped) }
+            if !captures.isEmpty {
+                try SecretCapture.apply(captures, to: try Data(contentsOf: temporary), response: http, store: shell.secrets).body.write(to: temporary)
+            }
+            try shell.secrets?.redact(file: temporary)
             var result: JSONObject = ["status": .number(Double(http.statusCode)), "headers": .object(headers)]
             if let path = object["path"]?.stringValue {
                 let local = try builtins.writableURL(path)

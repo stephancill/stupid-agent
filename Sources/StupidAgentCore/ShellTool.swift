@@ -74,21 +74,24 @@ public struct ShellHost: Sendable {
     public let workspace: Workspace
     public let remote: (any RemoteShell)?
     public let runtime: (any ScriptRuntime)?
+    /// Where `{{secret:name}}` finds its value; without one, references fail.
+    public let secrets: SecretStore?
     public let session: URLSession
 
-    public init(workspace: Workspace, remote: (any RemoteShell)?, runtime: (any ScriptRuntime)?, session: URLSession = .shared) {
+    public init(workspace: Workspace, remote: (any RemoteShell)?, runtime: (any ScriptRuntime)?, secrets: SecretStore? = nil, session: URLSession = .shared) {
         self.workspace = workspace
         self.remote = remote
         self.runtime = runtime
+        self.secrets = secrets
         self.session = session
     }
 
     /// The programs every shell has, whatever was saved in `commands/`.
-    static let builtInNames: Set<String> = ["curl", "ssh", "scp", "echo", "true", "false", "help"]
+    static let builtInNames: Set<String> = ["curl", "ssh", "scp", "secret", "echo", "true", "false", "help"]
 
     /// The programs by name, with `help` listing them. `problems` says which saved commands couldn't be loaded.
     public func programs() -> (programs: [ShellProgram], problems: [String]) {
-        var programs = BuiltinPrograms(workspace: workspace, remote: remote, session: session).programs
+        var programs = BuiltinPrograms(workspace: workspace, remote: remote, secrets: secrets, session: session).programs
         var problems: [String] = []
         if let runtime {
             let saved = savedCommands(workspace: workspace, runtime: runtime, reservedNames: Set(programs.map(\.name) + ["help"]))
@@ -140,12 +143,20 @@ public func shellTool(workspace: Workspace, programs: [ShellProgram]) -> AgentTo
 func shellToolDescription(programs: [ShellProgram]) -> String {
     let remote = programs.contains { $0.name == "ssh" }
     let listing = programs.map { "- \($0.usage): \($0.summary)" }.joined(separator: "\n")
+    let secrets = programs.contains { $0.name == "secret" } ? "\n" + """
+        Credentials stay out of this conversation. Write {{secret:name}} where a saved one belongs, in curl's URL, \
+        headers, -d, --json or -u\(remote ? ", or in a command for ssh" : ""): the app fills it in as it's sent, only for \
+        the hosts the secret is for, and output shows the reference instead of the value. When a response will contain \
+        a credential (a sign-in's token, a new key), add --secret name=field to curl to save that field of the JSON \
+        instead of printing it. For a credential the user has, ask them to add it in Settings → Secrets, never to \
+        send it in the chat.
+        """ : ""
     return """
         Run a command line on the iPhone. Only these programs exist:
         \(listing)
         Commands can be joined with ;, && and ||, and output redirected with > file, >> file, 2>&1 and > /dev/null. \
         There are no pipes, variables, globs or other programs here\(remote ? ", but anything inside quotes after ssh runs in the remote computer's shell" : ""). \
-        Paths are in the workspace. Output is limited to \(ShellRunner.outputLimit / 1024)KB.
+        Paths are in the workspace. Output is limited to \(ShellRunner.outputLimit / 1024)KB.\(secrets)
         """
 }
 

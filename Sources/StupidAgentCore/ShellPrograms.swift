@@ -36,11 +36,12 @@ public protocol RemoteShell: Sendable {
 struct BuiltinPrograms: Sendable {
     let workspace: Workspace
     let remote: (any RemoteShell)?
+    var secrets: SecretStore? = nil
     let session: URLSession
 
     var programs: [ShellProgram] {
         var programs = [
-            ShellProgram(name: "curl", usage: "curl [-fsSL] [-o file | -O] [-X method] [-H header] [-d data | --json data] URL",
+            ShellProgram(name: "curl", usage: "curl [-fsSL] [-o file | -O] [-X method] [-H header] [-d data | --json data] [--secret name=field] URL",
                          summary: "download a URL into the workspace or print it") { try await curl($0) },
         ]
         if remote != nil {
@@ -50,6 +51,11 @@ struct BuiltinPrograms: Sendable {
                 ShellProgram(name: "scp", usage: "scp [-P port] user@host:path local | scp local user@host:path",
                              summary: "copy one file between the workspace and a computer") { try await scp($0.arguments) },
             ]
+        }
+        if let secrets {
+            programs.append(ShellProgram(
+                name: "secret", usage: "secret list | secret rm name",
+                summary: "list the saved credentials' names and hosts, or delete one") { try Self.secret($0.arguments, store: secrets) })
         }
         programs += [
             ShellProgram(name: "echo", usage: "echo text", summary: "print text") {
@@ -74,6 +80,30 @@ struct BuiltinPrograms: Sendable {
         }
     }
 
+    // MARK: secret
+
+    static func secret(_ arguments: [String], store: SecretStore) throws -> ShellOutput {
+        switch (arguments.first, arguments.count) {
+        case ("list", 1):
+            let lines = try store.all().map { "\($0.reference) for \($0.hosts.joined(separator: ", "))\n" }
+            return ShellOutput(stdout: Data((lines.isEmpty ? "No secrets saved.\n" : lines.joined()).utf8))
+        case ("rm", 2):
+            try store.delete(name: arguments[1])
+            return ShellOutput(stdout: Data("Deleted the secret \(arguments[1]).\n".utf8))
+        default:
+            throw ShellError("secret: use secret list or secret rm name. To save one, use curl --secret name=field, or ask the user to add it in Settings → Secrets.")
+        }
+    }
+
+    /// What a program prints, without the secrets' values.
+    func redacted(_ output: ShellOutput) throws -> ShellOutput {
+        guard let secrets else { return output }
+        var output = output
+        output.stdout = try secrets.redact(output.stdout)
+        output.stderr = try secrets.redact(output.stderr)
+        return output
+    }
+
     // MARK: curl
 
     struct CurlOptions {
@@ -89,10 +119,13 @@ struct BuiltinPrograms: Sendable {
         var includeHeaders = false
         var headOnly = false
         var maxTime: Double?
+        /// `--secret name=field`, this shell's own option.
+        var captures: [SecretCapture] = []
     }
 
-    /// curl's options this shell understands. Others are refused rather than ignored.
-    func parseCurl(_ arguments: [String]) throws -> CurlOptions {
+    /// curl's options this shell understands. Others are refused rather than ignored. `use` fills in references to
+    /// secrets, once it's known where the request goes.
+    func parseCurl(_ arguments: [String], use: SecretUse = .none) throws -> CurlOptions {
         var options = CurlOptions()
         var data: [String] = []
         var index = 0
@@ -123,15 +156,27 @@ struct BuiltinPrograms: Sendable {
             case "-H", "--header":
                 let header = try needed()
                 guard let colon = header.firstIndex(of: ":") else { throw ShellError("curl: header \"\(header)\" needs a colon: Name: value.") }
-                options.headers.append((header[..<colon].trimmingCharacters(in: .whitespaces), header[header.index(after: colon)...].trimmingCharacters(in: .whitespaces)))
+                options.headers.append((header[..<colon].trimmingCharacters(in: .whitespaces), try use.header(header[header.index(after: colon)...].trimmingCharacters(in: .whitespaces))))
             case "-d", "--data", "--data-raw", "--data-binary", "--data-ascii": data.append(try needed())
             case "--data-urlencode":
+                // The value is encoded as it's filled in below, so the reference itself is kept.
+                func encode(_ text: String) -> String {
+                    var encoded = ""
+                    var rest = text[...]
+                    for name in SecretReference.names(in: text) {
+                        let reference = SecretReference.text(name)
+                        guard let range = rest.range(of: reference) else { break }
+                        encoded += SecretEncoding.url.encode(String(rest[..<range.lowerBound])) + use.fill(reference, as: .url)
+                        rest = rest[range.upperBound...]
+                    }
+                    return encoded + SecretEncoding.url.encode(String(rest))
+                }
                 let raw = try needed()
                 if let equals = raw.firstIndex(of: "=") {
-                    let encoded = raw[raw.index(after: equals)...].addingPercentEncoding(withAllowedCharacters: .urlQueryValueAllowed) ?? ""
+                    let encoded = encode(String(raw[raw.index(after: equals)...]))
                     data.append("\(raw[..<equals])=\(encoded)")
                 } else {
-                    data.append(raw.addingPercentEncoding(withAllowedCharacters: .urlQueryValueAllowed) ?? raw)
+                    data.append(encode(raw))
                 }
             case "--json":
                 data.append(try needed())
@@ -141,19 +186,21 @@ struct BuiltinPrograms: Sendable {
             case "-e", "--referer": options.headers.append(("Referer", try needed()))
             case "-u", "--user":
                 let credentials = try needed()
-                options.headers.append(("Authorization", "Basic " + Data(credentials.utf8).base64EncodedString()))
+                options.headers.append(("Authorization", "Basic " + Data(use.fill(credentials).utf8).base64EncodedString()))
             case "-m", "--max-time":
                 let raw = try needed()
                 guard let seconds = Double(raw), seconds > 0 else { throw ShellError("curl: \(raw) isn't a number of seconds.") }
                 options.maxTime = seconds
             case "--url":
                 options.url = try needed()
+            case "--secret":
+                options.captures.append(try SecretCapture(parsing: try needed()))
             case "--retry", "--connect-timeout", "--retry-delay", "--retry-max-time":
                 _ = try needed()
             case "-k", "--insecure":
                 throw ShellError("curl: -k isn't supported: certificates are always checked.")
             default:
-                throw ShellError("curl: \(flag) isn't supported here. Supported: -o, -O, -L, -f, -s, -S, -i, -I, -X, -H, -d, --data-urlencode, --json, -u, -A, -e, -m.")
+                throw ShellError("curl: \(flag) isn't supported here. Supported: -o, -O, -L, -f, -s, -S, -i, -I, -X, -H, -d, --data-urlencode, --json, -u, -A, -e, -m, --secret.")
             }
         }
 
@@ -186,6 +233,7 @@ struct BuiltinPrograms: Sendable {
             }
         }
         if !data.isEmpty {
+            let json = options.headers.contains { $0.0.lowercased() == "content-type" && $0.1.lowercased().contains("json") }
             var body = Data()
             for (offset, item) in data.enumerated() {
                 if offset > 0 { body.append(Data("&".utf8)) }
@@ -195,7 +243,7 @@ struct BuiltinPrograms: Sendable {
                     guard let contents = FileManager.default.contents(atPath: url.path) else { throw ShellError("curl: can't read \(path).") }
                     body.append(contents)
                 } else {
-                    body.append(Data(item.utf8))
+                    body.append(Data(use.fill(item, as: json ? .json : .plain).utf8))
                 }
             }
             options.body = body
@@ -223,9 +271,17 @@ struct BuiltinPrograms: Sendable {
     }
 
     func curl(_ command: ShellInvocation) async throws -> ShellOutput {
-        let options = try parseCurl(command.arguments)
+        try redacted(try await request(command))
+    }
+
+    private func request(_ command: ShellInvocation) async throws -> ShellOutput {
+        var options = try parseCurl(command.arguments)
         guard let raw = options.url else { throw ShellError("curl: give a URL.") }
-        let url = try Self.url(from: raw, program: "curl")
+        // Where it goes decides which secrets it may carry, so the arguments are read again to fill them in.
+        let use = try SecretUse(command.arguments.filter { $0 != raw }, url: raw, program: "curl", store: secrets)
+        if !use.secrets.isEmpty { options = try parseCurl(command.arguments, use: use) }
+        if options.headOnly, !options.captures.isEmpty { throw ShellError("curl: -I gets no body to save a secret from.") }
+        let url = try Self.url(from: use.fill(raw, as: .url), program: "curl")
         var request = URLRequest(url: url)
         request.httpMethod = options.method ?? (options.headOnly ? "HEAD" : options.body != nil ? "POST" : "GET")
         for (name, value) in options.headers { request.addValue(value, forHTTPHeaderField: name) }
@@ -235,7 +291,7 @@ struct BuiltinPrograms: Sendable {
 
         var outputPath = options.output
         if options.remoteName, outputPath == nil {
-            guard let name = Self.remoteName(for: url, fallback: nil) else {
+            guard let name = Self.remoteName(for: try Self.url(from: raw, program: "curl"), fallback: nil) else {
                 throw ShellError("curl: -O needs a URL that ends in a file name. Use -o name instead.")
             }
             outputPath = name
@@ -246,7 +302,7 @@ struct BuiltinPrograms: Sendable {
 
         let (temporary, response): (URL, URLResponse)
         do {
-            (temporary, response) = try await session.download(for: request)
+            (temporary, response) = try await session.download(for: request, delegate: SecretRedirectGuard(use))
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             return .failure(options.silent && !options.showError ? "" : "curl: \(error.localizedDescription)", exitCode: Self.curlExitCode(for: error))
@@ -259,17 +315,27 @@ struct BuiltinPrograms: Sendable {
             let message = "curl: (22) The requested URL returned error: \(http.statusCode)"
             return .failure(options.silent && !options.showError ? "" : message, exitCode: 22)
         }
+        var notes = ""
+        if let location = Self.stoppedRedirect(http, use: use) { notes += "curl: \(location)\n" }
+        var exitCode = 0
+        if !options.captures.isEmpty {
+            let captured = try SecretCapture.apply(options.captures, to: try Data(contentsOf: temporary), response: http, store: secrets)
+            try captured.body.write(to: temporary)
+            notes += captured.notes.map { "curl: \($0)\n" }.joined()
+            if !captured.complete { exitCode = 1 }
+        }
         if options.headOnly {
             return ShellOutput(stdout: Data(headerText.utf8))
         }
         if let outputPath {
             let destination = try writableURL(outputPath)
+            try secrets?.redact(file: temporary)
             try place(temporary, at: destination)
             let size = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? Int64) ?? 0
             var note = "Saved \(Self.byteCount(size)) to \(workspace.relativePath(destination)) (HTTP \(http.statusCode)"
             if let type = http.mimeType { note += ", \(type)" }
             note += ")"
-            var output = ShellOutput(stderr: note + "\n")
+            var output = ShellOutput(stderr: notes + note + "\n", exitCode: exitCode)
             if options.includeHeaders { output.stdout = Data(headerText.utf8) }
             // The redirect was used as the output file, so there's nothing left to write to it.
             if case .file = command.stdout, options.output == nil, !options.remoteName {
@@ -280,7 +346,14 @@ struct BuiltinPrograms: Sendable {
         }
         var body = (try? Data(contentsOf: temporary)) ?? Data()
         if options.includeHeaders { body = Data(headerText.utf8) + body }
-        return ShellOutput(stdout: body)
+        return ShellOutput(stdout: body, stderr: notes, exitCode: exitCode)
+    }
+
+    /// Says that a redirect wasn't followed because of the request's secrets.
+    static func stoppedRedirect(_ response: HTTPURLResponse, use: SecretUse) -> String? {
+        guard (300 ..< 400).contains(response.statusCode), let location = response.value(forHTTPHeaderField: "Location"),
+              let target = URL(string: location, relativeTo: response.url), !use.mayGo(to: target) else { return nil }
+        return "The redirect to \(target.host ?? location) wasn't followed: the request's secrets aren't for that host."
     }
 
     static func headerText(_ response: HTTPURLResponse) -> String {
@@ -384,16 +457,27 @@ struct BuiltinPrograms: Sendable {
     func ssh(_ arguments: [String]) async throws -> ShellOutput {
         let parsed = try Self.parseSSH(arguments)
         let remote = try requireRemote("ssh")
+        let command = try remoteCommand(parsed.command, on: parsed.destination)
         let notes = Notes()
         do {
-            let result = try await remote.run(parsed.command, on: parsed.destination, notes: notes.add)
-            return ShellOutput(stdout: result.stdout, stderr: notes.text + String(decoding: result.stderr, as: UTF8.self), exitCode: result.exitCode)
+            let result = try await remote.run(command, on: parsed.destination, notes: notes.add)
+            return try redacted(ShellOutput(stdout: result.stdout, stderr: notes.text + String(decoding: result.stderr, as: UTF8.self), exitCode: result.exitCode))
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             // ssh exits 255 when it can't connect or log in.
-            return .failure(notes.text + "ssh: \(error.localizedDescription)", exitCode: 255)
+            return try redacted(.failure(notes.text + "ssh: \(error.localizedDescription)", exitCode: 255))
         }
+    }
+
+    /// A command for another computer with its secrets filled in. Its shell reads the value, inside quotes or not, so
+    /// only values that mean nothing to a shell are put in.
+    func remoteCommand(_ command: String, on destination: SSHDestination) throws -> String {
+        let use = try SecretUse(names: SecretReference.names(in: command), host: destination.host, store: secrets)
+        for secret in use.secrets where secret.value.range(of: "^[A-Za-z0-9_./+=:@%,-]+$", options: .regularExpression) == nil {
+            throw ShellError("The secret \(secret.name) has characters a shell would interpret, so it can't go in a remote command.")
+        }
+        return use.fill(command)
     }
 
     /// `[user@]host:path`, as scp writes a remote file.
