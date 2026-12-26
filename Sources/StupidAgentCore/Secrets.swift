@@ -298,7 +298,7 @@ struct SecretCapture: Equatable, Sendable {
     init(parsing text: String) throws {
         let parts = text.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else {
-            throw ShellError("Write what to save as name=field, such as vault=access_token for that field of the JSON response.")
+            throw ShellError("Write what to save as name=field, such as example=access_token for that field of the JSON response.")
         }
         name = parts[0]
         path = parts[1].split(separator: ".").map(String.init)
