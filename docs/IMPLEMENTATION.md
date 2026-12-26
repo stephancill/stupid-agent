@@ -59,7 +59,7 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 - **Review:** commands are reviewed before they run (see Action review).
 - **Cards:** "Run <command>" with a terminal symbol; groups say "ran a command".
 - **Dependencies:** Citadel brings swift-nio, swift-nio-ssh (Joannis's fork), swift-crypto (CryptoKit on Apple platforms), swift-log, BigInt and ColorizeSwift; the app adds swift-nio-transport-services. Citadel's SFTP logs every request at info level, so the app passes it a logger at warning.
-- **stupid-app:** builds need stupid-app 0.0.37 or later. Up to 0.0.36 it kept only 20 KB of `swift package describe` output, and swift-nio's is about 59 KB, so `stupid-app build` failed with "`swift package describe` produced malformed output"; 0.0.37 reads up to 64 MiB. Verified: the published 0.0.37 Linux package builds the app.
+- **stupid-app:** builds need stupid-app 0.0.38 or later (App Intents metadata on Linux, see Widgets). Up to 0.0.36 it kept only 20 KB of `swift package describe` output, and swift-nio's is about 59 KB, so `stupid-app build` failed with "`swift package describe` produced malformed output"; 0.0.37 reads up to 64 MiB. Verified: the published 0.0.37 Linux package builds the app.
 - **Verified:** the parser, programs, saved commands (with a fake script runtime) and the host functions with tests, run on Linux against a local HTTP server. The real Citadel code on Linux against OpenSSH 9.6 on localhost: a refused key printing the public key, first-use host key saved, stdout, stderr and exit codes, `> file`, scp both ways, a changed host key refused, a closed port, a silent server (20 s guard), an HTTP server (closed before login) and a 3 s timeout returning on time. On the iOS 27 simulator, from saved views calling the host functions: `host.exec` (with `help`), `host.download`, `host.ssh.run` (first-use host key note), `host.ssh.download`, `ssh` through `host.exec`, an unknown function rejecting, and the silent, non-SSH and closed-port cases failing with their messages; Settings → SSH making and showing the key. Not yet tried: a saved command run by a model in a conversation, and a real device against a real computer.
 
 ## Secrets
@@ -209,17 +209,13 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   background shows on the Home Screen at the next sync. The extension's `ScriptWidget` (small, medium, large) runs
   the widget picked in Edit Widget (`SelectWidgetIntent`, listing the App Group's scripts) with
   `config.runsInWidget = true` and refreshes at `refreshAfterDate`, else after 30 minutes.
-- **App Intents metadata:** the extension's is checked in, `WidgetMetadata/Metadata.appintents`
-  (`appIntentsMetadata` in `stupid-app.yml`). stupid-app 0.0.37 only generates it with Xcode; on Linux, where TestFlight
-  builds run, it leaves it out without an error. Without it a widget on the Home Screen stays on its gray placeholder and
-  has no Edit Widget. The file was written by hand from the metadata Apple's processor made for stupid widgets, and
-  replaces the generated one on a Mac too, so **update it whenever an intent, entity or query in
-  `StupidAgentWidget.swift` changes** (name, title, description, parameters). Its mangled names must be the compiler's:
-  print `_mangledTypeName(T.self)` from a module named `StupidAgentWidget`. Checked on an iOS 27.2 simulator
-  (2026-12-26): the system's App Intents index lists both intents, the entity and the query under the extension. That
-  simulator doesn't run widgets, so the Home Screen is still to check on an iPhone.
-- **Still missing in Linux builds:** the app's own metadata (`VoiceAskIntent` and the "Ask by Voice" App Shortcut in
-  `VoiceAsk.swift`); stupid-app has no setting to check in metadata for the app, so that needs a change there.
+- **App Intents metadata:** stupid-app generates it for the extension and the app (`VoiceAskIntent` and the "Ask by
+  Voice" App Shortcut). Without it a widget on the Home Screen stays on its gray placeholder and has no Edit Widget,
+  which is what TestFlight builds shipped until stupid-app 0.0.38: they run on Linux, where earlier versions left it
+  out without an error. On Linux it covers a limited set of declarations (literal titles, entity parameters, plain
+  entity queries, App Shortcuts without parameters) and fails the build, naming the declaration, on anything else.
+  Checked on an iOS 27.2 simulator (2026-12-26): the system's App Intents index lists the intents, the entity, the
+  query and the App Shortcut. That simulator doesn't run widgets, so the Home Screen is still to check on an iPhone.
 - **Runtime:** `ScriptWidgetRunner.run` gives a script 20 seconds to call `Script.complete()`, and returns the
   snapshot, the log and why there's none (threw, timed out, never set a widget). `FileManager.local()` and `iCloud()`
   are both the App Group's `WidgetFiles/`, so caches are shared by previews and the Home Screen; `importModule` looks in

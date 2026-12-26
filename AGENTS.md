@@ -102,7 +102,6 @@ Sources/
     TitleGenerator.swift  # Short conversation titles from the first message
     OnDeviceModel.swift   # The on-device model, when it's used, LFM3's chat format and output parsing
 Tests/StupidAgentCoreTests/
-WidgetMetadata/           # The widget extension's App Intents metadata, checked in; update it when its intents change
 scripts/
   build-llama-xcframework.sh # Builds the llama.cpp XCFramework release the `llama` binary target downloads
 ```
@@ -111,8 +110,8 @@ Keep this section in sync when files are added, moved or renamed.
 
 ## Stack and style
 
-- Swift 6, SwiftUI, Observation, iOS 18. Built and run with the `stupid-app` CLI (0.0.37 or later: it resolves
-  package dependencies and reads swift-nio's large package description).
+- Swift 6, SwiftUI, Observation, iOS 18. Built and run with the `stupid-app` CLI (0.0.38 or later: it resolves
+  package dependencies, reads swift-nio's large package description and writes App Intents metadata on Linux).
 - Dependencies are package dependencies pinned in `Package.resolved`:
   - swift pi (`https://github.com/stephancill/swift-pi`)
   - stupid chatkit (`https://github.com/stephancill/stupid-chatkit`), iOS-only through a platform condition so
@@ -121,7 +120,7 @@ Keep this section in sync when files are added, moved or renamed.
     linked by the app only. stupid-app 0.0.34 or later embeds them; extensions can't embed dynamic frameworks yet, so
     the keyboard must never depend on `StupidAgentNative`
   - Citadel (`https://github.com/orlandos-nl/Citadel`, held at 0.9) with swift-nio, swift-nio-ssh (Citadel's fork),
-    swift-nio-transport-services and swift-log: SSH for the shell tool, app only through `StupidAgentSSH`. Building needs stupid-app 0.0.37 or
+    swift-nio-transport-services and swift-log: SSH for the shell tool, app only through `StupidAgentSSH`. Building needs stupid-app 0.0.38 or
     later (see `docs/IMPLEMENTATION.md`)
   - llama.cpp (the `llama` binary target): a dynamic XCFramework with iOS device (dot product, A13 and later) and
     simulator slices, built by `scripts/build-llama-xcframework.sh` and attached to a `llama-<tag>-dotprod` release of
