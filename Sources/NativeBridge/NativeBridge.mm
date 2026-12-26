@@ -31,6 +31,7 @@ pthread_mutex_t gLock = PTHREAD_MUTEX_INITIALIZER;
 std::unordered_map<uintptr_t, int> gSlotByBlock;
 std::unordered_map<int, uintptr_t> gBlockBySlot;
 std::unordered_map<int, std::vector<uint64_t>> gBlockArgs;
+std::unordered_map<int, bool> gBlockRetainsArgs;
 std::unordered_map<uintptr_t, void *> gAllocations;
 int gNextSlot = 0;
 
@@ -110,12 +111,25 @@ struct BlockLayout {
 };
 
 void RecordBlockArgs(void *block, int count, const uint64_t *args) {
+  int slot = -1;
+  bool retain = false;
   pthread_mutex_lock(&gLock);
   auto it = gSlotByBlock.find((uintptr_t)block);
   if (it != gSlotByBlock.end()) {
-    gBlockArgs[it->second].assign(args, args + count);
+    slot = it->second;
+    gBlockArgs[slot].assign(args, args + count);
+    retain = gBlockRetainsArgs[slot];
   }
   pthread_mutex_unlock(&gLock);
+  // NSXPC passes autoreleased objects (an FPSandboxingURLWrapper, its scope) that die with the callback's pool.
+  if (retain) {
+    for (int index = 0; index < count; index++) {
+      uint64_t value = args[index];
+      if (value > 0x100000000ULL && value < 0x0000800000000000ULL && (value & 7) == 0) {
+        [KeepAlive() addObject:(__bridge id)(void *)(uintptr_t)value];
+      }
+    }
+  }
 }
 
 void Invoke0(void *block) { RecordBlockArgs(block, 0, nullptr); }
@@ -141,7 +155,7 @@ void Invoke6(void *block, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, ui
 /// A void block whose arguments are recorded rather than run: the script collects them with native.takeBlockArgs.
 /// Its type signature is whatever the script says, so the caller (NSXPC, for one) sees the signature its protocol
 /// declares instead of a guess.
-uintptr_t CreateBlock(const char *signature, int arity, NSString **error) {
+uintptr_t CreateBlock(const char *signature, int arity, bool retainArgs, NSString **error) {
   if (arity < 0 || arity > 6) {
     Fail(error, @"A block takes 0 to 6 arguments.");
     return 0;
@@ -172,6 +186,7 @@ uintptr_t CreateBlock(const char *signature, int arity, NSString **error) {
   int slot = gNextSlot++;
   gSlotByBlock[(uintptr_t)block] = slot;
   gBlockBySlot[slot] = (uintptr_t)block;
+  gBlockRetainsArgs[slot] = retainArgs;
   pthread_mutex_unlock(&gLock);
   // The block's memory is never freed: its address is the script's handle to it for the life of the app.
   return (uintptr_t)block;
@@ -509,7 +524,8 @@ NSDictionary *BlockMethod(NSDictionary *params, NSString **error) {
   NSString *signature = [params[@"signature"] isKindOfClass:NSString.class] ? params[@"signature"] : nil;
   if (signature.length == 0) return Fail(error, @"signature is missing, like v@?@@@.");
   int arity = [params[@"arity"] intValue];
-  uintptr_t address = CreateBlock(signature.UTF8String, arity, error);
+  BOOL retainArgs = [params[@"retainArgs"] boolValue];
+  uintptr_t address = CreateBlock(signature.UTF8String, arity, retainArgs, error);
   if (address == 0) return nil;
   pthread_mutex_lock(&gLock);
   int slot = gSlotByBlock[address];
