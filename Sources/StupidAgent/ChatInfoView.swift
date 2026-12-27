@@ -22,19 +22,24 @@ struct ChatInfoView: View {
                     section("Views") {
                         VStack(spacing: 0) {
                             ForEach(views) { view in
-                                if view != views.first { Divider().padding(.leading, 52) }
-                                Button {
-                                    app.viewHost.open(name: view.name)
+                                if view != views.first { Divider().padding(.horizontal, 16) }
+                                NavigationLink {
+                                    SavedViewScreen(view: view)
                                 } label: {
-                                    Label(view.title, systemImage: "rectangle.portrait.on.rectangle.portrait")
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal, 16)
-                                        .padding(.vertical, 14)
-                                        .contentShape(.rect)
+                                    HStack {
+                                        Text(view.title)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Image(systemName: "chevron.forward")
+                                            .font(.footnote.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                            .accessibilityHidden(true)
+                                    }
                                 }
+                                .buttonStyle(RowButtonStyle())
                             }
                         }
-                        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 26))
+                        .background(Color(.secondarySystemGroupedBackground))
+                        .clipShape(.rect(cornerRadius: 26))
                     }
                 }
                 if !images.isEmpty {
@@ -95,6 +100,17 @@ struct ChatInfoView: View {
         case let .tool(image):
             return AgentChatAdapter.url(for: image, conversation: session.conversation.id)
         }
+    }
+}
+
+/// A row as a grouped list draws one, for outside a `List`: plain text that turns gray while pressed.
+private struct RowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .contentShape(.rect)
+            .background(configuration.isPressed ? Color(.systemGray4) : .clear)
     }
 }
 

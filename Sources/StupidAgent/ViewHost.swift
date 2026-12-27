@@ -8,8 +8,9 @@ import SwiftUI
 import UIKit
 
 /// Shows saved views (`views/<name>.js`): runs the script in the NativeScript runtime and presents the controller it
-/// returns. The user's views open in a sheet over whatever is on screen, the chat or Settings, presented with UIKit
-/// rather than a SwiftUI sheet, because a SwiftUI sheet can't appear over another one. The agent's open out of the
+/// returns. From a chat card or a link they open in a sheet over whatever is on screen, presented with UIKit rather than
+/// a SwiftUI sheet, because a SwiftUI sheet can't appear over another one; lists of views push a `SavedViewScreen`
+/// instead. The agent's open out of the
 /// user's sight, in a window behind the app's, where `use_view` tries them. When a view goes away the script is told,
 /// so its timers stop.
 @MainActor
@@ -158,15 +159,36 @@ final class ViewHost: NSObject, ViewPresenter, UIAdaptivePresentationControllerD
     }
     #endif
 
-    /// From a chat card or the Views list: a failure shows in an alert.
+    /// Runs a saved view's script for the user: the controller it returned and the id to close it with.
+    private func build(name: String) async throws -> (controller: UIViewController, id: String) {
+        let source = try SavedView.source(name: name, workspace: workspace)
+        _ = runtime.takeLogs()
+        let view = try await runtime.makeView(source: source, name: name, timeout: .seconds(30))
+        guard let controller = view.controller else {
+            runtime.closeView(id: view.id)
+            throw AssistantError(Self.message(from: view.run))
+        }
+        return (controller, view.id)
+    }
+
+    /// For a `SavedViewScreen`: the view in a navigation controller of its own, so the title and buttons the script
+    /// sets and the screens it pushes work, with a button that goes back in the app.
+    fileprivate func makePushed(name: String, back: @escaping () -> Void) async throws -> PushedView {
+        let (controller, id) = try await build(name: name)
+        let navigation = UINavigationController(rootViewController: controller)
+        navigation.navigationBar.prefersLargeTitles = false
+        let button = UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), primaryAction: UIAction { _ in back() })
+        button.accessibilityLabel = "Back"
+        controller.navigationItem.leftBarButtonItems = [button] + (controller.navigationItem.leftBarButtonItems ?? [])
+        return PushedView(navigation: navigation) { [runtime] in runtime.closeView(id: id) }
+    }
+
+    /// From a chat card or a link: a failure shows in an alert.
     func open(name: String) {
         Task {
             do {
-                let source = try SavedView.source(name: name, workspace: workspace)
-                _ = runtime.takeLogs()
-                let view = try await runtime.makeView(source: source, name: name, timeout: .seconds(30))
-                guard let controller = view.controller else { return showError(Self.message(from: view.run)) }
-                present(controller, id: view.id, name: name)
+                let (controller, id) = try await build(name: name)
+                present(controller, id: id, name: name)
             } catch {
                 showError(error.localizedDescription)
             }
@@ -241,6 +263,133 @@ final class TrialWindow: UIWindow {
     override var canBecomeKey: Bool { false }
 }
 
+/// A saved view running in a pushed screen.
+@MainActor
+private final class PushedView {
+    let navigation: UINavigationController
+    private let onClose: () -> Void
+
+    init(navigation: UINavigationController, onClose: @escaping () -> Void) {
+        self.navigation = navigation
+        self.onClose = onClose
+    }
+
+    /// Stops the script's timers and runs its close handlers.
+    func close() { onClose() }
+}
+
+/// A saved view as a screen in the app's navigation, for lists of views. The view runs until the screen is popped.
+struct SavedViewScreen: View {
+    let view: SavedView
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var pushed: PushedView?
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let pushed {
+                PushedViewController(pushed: pushed).ignoresSafeArea()
+            } else if let error {
+                ContentUnavailableView("Couldn't Open the View", systemImage: "exclamationmark.triangle", description: Text(error))
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .navigationTitle(view.title)
+        .navigationBarTitleDisplayMode(.inline)
+        // The view's own bar takes its place.
+        .toolbar(pushed == nil ? .automatic : .hidden, for: .navigationBar)
+        .task {
+            guard pushed == nil, error == nil else { return }
+            do {
+                let built = try await app.viewHost.makePushed(name: view.name) { dismiss() }
+                // Popped while the script ran.
+                if Task.isCancelled { built.close() } else { pushed = built }
+            } catch is CancellationError {
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct PushedViewController: UIViewControllerRepresentable {
+    let pushed: PushedView
+
+    // `Context` alone is swift pi's.
+    typealias ViewContext = UIViewControllerRepresentableContext<Self>
+
+    func makeCoordinator() -> PushedView { pushed }
+    func makeUIViewController(context _: ViewContext) -> PushedViewContainer { PushedViewContainer(content: pushed.navigation) }
+    func updateUIViewController(_: PushedViewContainer, context _: ViewContext) {}
+
+    /// The screen was popped. Not `onDisappear`, which also runs when the view presents something over itself.
+    static func dismantleUIViewController(_: PushedViewContainer, coordinator: PushedView) { coordinator.close() }
+}
+
+/// Holds a pushed view's navigation controller, and keeps the app's swipe back working: UIKit's delegate for those
+/// gestures refuses them while the app's navigation bar is hidden, so a `BackSwipeDelegate` answers while this is on
+/// screen.
+private final class PushedViewContainer: UIViewController {
+    private let content: UINavigationController
+    private var swipes: [(gesture: UIGestureRecognizer, delegate: BackSwipeDelegate)] = []
+
+    init(content: UINavigationController) {
+        self.content = content
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        addChild(content)
+        content.view.frame = view.bounds
+        content.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(content.view)
+        content.didMove(toParent: self)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard swipes.isEmpty, let navigation = navigationController else { return }
+        var gestures = [navigation.interactivePopGestureRecognizer]
+        if #available(iOS 26.0, *) { gestures.append(navigation.interactiveContentPopGestureRecognizer) }
+        swipes = gestures.compactMap(\.self).map { gesture in
+            let delegate = BackSwipeDelegate(system: gesture.delegate, content: content)
+            gesture.delegate = delegate
+            return (gesture, delegate)
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        for swipe in swipes where swipe.gesture.delegate === swipe.delegate {
+            swipe.gesture.delegate = swipe.delegate.system
+        }
+        swipes = []
+    }
+}
+
+/// Lets a swipe back begin whether or not the navigation bar is hidden. Nothing goes on to UIKit's delegate, which turns
+/// the touches themselves away.
+private final class BackSwipeDelegate: NSObject, UIGestureRecognizerDelegate {
+    private(set) weak var system: (any UIGestureRecognizerDelegate)?
+    private weak var content: UINavigationController?
+
+    init(system: (any UIGestureRecognizerDelegate)?, content: UINavigationController) {
+        self.system = system
+        self.content = content
+    }
+
+    /// On a screen the view pushed itself, the swipe goes back within the view.
+    func gestureRecognizerShouldBegin(_: UIGestureRecognizer) -> Bool {
+        content?.viewControllers.count == 1
+    }
+}
+
 /// The saved views, for Settings: tap to open one, swipe to delete it with its data.
 struct ViewsListView: View {
     @Environment(AppModel.self) private var app
@@ -251,11 +400,11 @@ struct ViewsListView: View {
     var body: some View {
         List {
             ForEach(views) { view in
-                Button {
-                    app.viewHost.open(name: view.name)
+                NavigationLink {
+                    SavedViewScreen(view: view)
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(view.title).foregroundStyle(.primary)
+                        Text(view.title)
                         Text(SavedView.path(for: view.name)).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }

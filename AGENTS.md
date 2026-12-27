@@ -43,7 +43,7 @@ Sources/
     AlarmScheduler.swift  # Runs the keyboard's alarm requests with AlarmKit (stupidagent://alarms)
     VoiceTranscriber.swift # Voice messages recorded in a chat → the text that's sent
     VoiceAsk.swift        # Action Button voice request: the AudioRecordingIntent, recorder, Live Activity and its log
-    ViewHost.swift        # Presents saved views (views/*.js) over the app, and runs use_view on them; Settings → Views
+    ViewHost.swift        # Presents saved views (views/*.js) over the app or pushed from a list, and runs use_view on them; Settings → Views
     SkillsView.swift      # Settings → Skills: the saved skills, to read and delete
     ViewInspector.swift   # The shown view as text with numbered controls, and taps, typing and settings on them
     WidgetHost.swift      # Runs widgets for preview_widget, copies widgets/ to the App Group; Settings → Widgets
