@@ -96,10 +96,12 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   two messages made at different times and fails when the simulator is slow. The app builds for a device and starts in
   the simulator both with and without the flag.
   With secrets added, all 217 core tests passed, and a program in Linux got a secret whose value the output hid.
-- **Not verified:** a real iPhone (speed, heat, memory, and being suspended in the background), the download by the app
-  itself (the test machine's proxy isn't trusted by the simulator, so the files were put in place for it), and symlinks in
-  `projects/`. Those fail in x86Sim with an I/O error, because it doesn't implement `freadlink`, which SwiptermKit reads
-  them with; `npm` needs them for its commands.
+- **On an iPhone** (2026-12-27, build 38 from TestFlight): the app downloaded and set up Alpine and ran `uname -a` (about
+  7 s to start), cloned a repository into `projects/`, installed Node 24 and npm, ran a command from an npm package in
+  `projects/` (`npx cowsay`), and showed a Node server on port 3000 in the in-app browser.
+- **Not verified:** heat, memory beside the on-device model, being suspended in the background, long builds, and secrets
+  in Linux on an iPhone. In x86Sim, symlinks in `projects/` fail with an I/O error, because it doesn't implement
+  `freadlink`, which SwiptermKit reads them with.
 - **Known limits:** the machine takes most of the app's memory allowance and SwiptermKit has no setting for it, so it may
   not fit beside the on-device model. iOS suspends it with the app.
 
@@ -777,3 +779,6 @@ API key.
 - Build 32 (1.0.0, 2026-12-25) shows what a browser script did and returned, and lets the agent use frames, keys, uploads
   and the clipboard in the browser, whose pages load again after a crash. Shipped by the TestFlight workflow; `VALID` and
   in internal TestFlight (`IN_BETA_TESTING`).
+- Build 38 (1.0.0, 2026-12-27) is the first with Linux in the shell (the workflow's `linux` input). A secret works there
+  only with `linux` among its hosts, which later builds don't need. Shipped by the TestFlight workflow; `VALID` and in
+  internal TestFlight (`IN_BETA_TESTING`).
