@@ -9,16 +9,33 @@ import SwiftUI
 /// menu.
 struct AgentChatView: View {
     @Bindable var session: AgentSession
+    /// A subagent's chat, which can only be read.
+    var isSubagent = false
+    /// Opens the chat of an agent this one started.
+    var openSubagent: (UUID) -> Void = { _ in }
     @Environment(AppModel.self) private var app
     @State private var choosingModel = false
+    @State private var showsSubagents = false
     @State private var approvals = ActionApprovalPresenter()
 
     var body: some View {
-        AgentChatScreen(session: session, app: app)
+        AgentChatScreen(session: session, app: app, isReadOnly: isSubagent)
             .id(session.conversation.id)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    ModelMenu(session: session, chooseModel: { choosingModel = true }, onError: { session.notice = $0 })
+                if !isSubagent {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        ModelMenu(session: session, chooseModel: { choosingModel = true }, onError: { session.notice = $0 })
+                    }
+                }
+                if !session.subagents.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        SubagentsButton(working: session.subagents.count(where: session.isWorking)) { showsSubagents = true }
+                    }
+                }
+            }
+            .sheet(isPresented: $showsSubagents) {
+                SubagentsView(agents: session.subagents.map { SubagentItem($0, in: session) }) { agent in
+                    if let id = UUID(uuidString: agent.id) { openSubagent(id) }
                 }
             }
             .sheet(isPresented: $choosingModel) {
@@ -45,9 +62,9 @@ private struct AgentChatScreen: View {
     /// The message an image in the info sheet goes to, once the sheet has closed.
     @State private var messageToShow: String?
 
-    init(session: AgentSession, app: AppModel) {
+    init(session: AgentSession, app: AppModel, isReadOnly: Bool) {
         self.session = session
-        _viewModel = StateObject(wrappedValue: AdapterChatViewModel(adapter: AgentChatAdapter(session: session, app: app), accountId: "local"))
+        _viewModel = StateObject(wrappedValue: AdapterChatViewModel(adapter: AgentChatAdapter(session: session, app: app, isReadOnly: isReadOnly), accountId: "local"))
     }
 
     var body: some View {

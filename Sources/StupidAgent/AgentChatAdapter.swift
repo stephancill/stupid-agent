@@ -20,13 +20,15 @@ extension ChatNetwork {
 /// message's id, and `render` looks it up. Messages that no longer exist (a streaming placeholder, a queued message
 /// the agent took in) leave the catalog and so aren't drawn, though their records stay stored.
 @MainActor
-final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatVoiceSending {
+final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatVoiceSending, ChatReadOnlyAccess {
     let session: AgentSession
     let app: AppModel
     let network = ChatNetwork.agent
     let canReply = false
     /// Photos, videos and files: saved in the workspace for the agent, images sent to the model too when it takes them.
-    let acceptsAttachments = true
+    var acceptsAttachments: Bool { !isReadOnly }
+    /// A subagent's chat: only the agent that started it talks to it.
+    let isReadOnly: Bool
     let pollInterval: Duration? = nil
     var onChange: (() -> Void)?
     var onConnectionLost: ((Error?) -> Void)?
@@ -49,8 +51,9 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     static let system = ChatUser(id: "system", name: nil, avatarURL: nil, isSystem: true)
     static let retryButton = ChatMessageButton(id: "retry", title: "Retry", action: .press)
 
-    init(session: AgentSession, app: AppModel) {
+    init(session: AgentSession, app: AppModel, isReadOnly: Bool = false) {
         self.session = session
+        self.isReadOnly = isReadOnly
         self.app = app
         refresh()
     }
@@ -79,7 +82,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     /// While the agent is working, the composer's send button becomes a stop button. `observe()` already tracks
     /// `session.isRunning`, so a change here reaches the composer through `onChange`.
     var isBusy: Bool {
-        session.isRunning
+        session.isRunning && !isReadOnly
     }
 
     func stop() {
@@ -161,6 +164,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         withObservationTracking {
             _ = session.entries
             _ = session.isRunning
+            _ = session.subagents.map(session.isWorking)
             _ = session.conversation.title
             _ = app.settings
         } onChange: { [weak self] in
@@ -174,7 +178,8 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     /// Rebuilds the messages from the session and, with `writing`, stores the records of those that changed.
     private func refresh(writing: Bool = true) {
         let entries = session.entries
-        let lastErrorId = session.canRetry ? entries.last(where: \.isError)?.id : nil
+        // A subagent goes on when the agent that started it says so.
+        let lastErrorId = session.canRetry && !isReadOnly ? entries.last(where: \.isError)?.id : nil
         let messages = entries.flatMap { messages(for: $0, offersRetry: $0.id == lastErrorId) }
         var changed: [ChatRecord] = []
         var next: [String: (message: ChatMessage, position: Int)] = [:]
@@ -358,6 +363,18 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
                     .map { SavedView.title(name: call.summary, source: $0) } ?? call.summary
                 return ChatActivity(title: "Open \(title)", systemImage: Self.symbol(for: call), link: link)
             }
+            // An agent's step opens its chat, also while it works.
+            if call.name == subagentToolName, let agent = session.subagent(forCall: call.id) {
+                let state: ChatActivity.State = switch call.status {
+                // Results arrive once every call of the response is done; this agent may have finished before.
+                case .preparing, .running: session.isWorking(agent) ? .running : .done
+                case .succeeded: .done
+                case .failed, .interrupted: .failed
+                }
+                return ChatActivity(
+                    title: Self.title(for: call), systemImage: Self.symbol(for: call), state: state,
+                    link: RemoteChatRoute.subagentLink(id: agent.id.uuidString, title: agent.title))
+            }
             let state: ChatActivity.State = switch call.status {
             case .preparing, .running: .running
             case .succeeded: .done
@@ -386,6 +403,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         case showViewToolName: "rectangle.portrait.on.rectangle.portrait"
         case useViewToolName: "hand.tap"
         case browserToolName: "safari"
+        case subagentToolName: "person.2"
         default: "wrench.and.screwdriver"
         }
     }

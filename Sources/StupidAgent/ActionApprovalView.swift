@@ -12,6 +12,10 @@ private struct ActionApprovalView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let subagent = approval.subagent {
+                    Section("Asked by an Agent It Started") { Text(subagent) }
+                        .textCase(nil)
+                }
                 if approval.purpose != nil || approval.readUntrusted {
                     Section {
                         if let purpose = approval.purpose {

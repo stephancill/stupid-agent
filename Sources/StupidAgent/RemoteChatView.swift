@@ -47,6 +47,12 @@ struct RemoteChatRoute: Hashable {
         return subagent(id: id, title: title)
     }
 
+    /// The agent on this device that a link opens.
+    static func subagentId(in link: URL) -> UUID? {
+        guard isSubagentLink(link) else { return nil }
+        return URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value.flatMap(UUID.init(uuidString:))
+    }
+
     static func isSubagentLink(_ url: URL) -> Bool { url.scheme == "stupidagent" && url.host() == "subagent" }
 }
 
@@ -77,7 +83,7 @@ struct RemoteChatView: View {
                         }
                     }
                     .sheet(isPresented: $showsSubagents) {
-                        SubagentsView(agents: chat.subagents) { openChat(route.subagent(id: $0.id, title: $0.title)) }
+                        SubagentsView(agents: chat.subagents.map(SubagentItem.init)) { openChat(route.subagent(id: $0.id, title: $0.title)) }
                     }
                     .alert(
                         chat.request?.title ?? "",
@@ -126,74 +132,6 @@ struct RemoteChatView: View {
         case "always": "Always Allow"
         case "deny": isPermission ? "Don\u{2019}t Allow" : "Skip"
         default: choice
-        }
-    }
-}
-
-/// Opens the agents a chat's agent started, saying how many are working.
-private struct SubagentsButton: View {
-    let working: Int
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            if working > 0 {
-                HStack(spacing: 6) {
-                    ProgressView().accessibilityHidden(true)
-                    Text(working, format: .number)
-                }
-            } else {
-                Image(systemName: "person.2")
-            }
-        }
-        .accessibilityLabel("Agents")
-        .accessibilityValue(working > 0 ? "\(working) working" : "")
-    }
-}
-
-/// The agents a chat's agent started.
-private struct SubagentsView: View {
-    let agents: [RemoteSubagent]
-    let open: (RemoteSubagent) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                section("Working", agents.filter(\.working))
-                section("Finished", agents.filter { !$0.working })
-            }
-            .navigationTitle("Agents")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    @ViewBuilder private func section(_ title: String, _ agents: [RemoteSubagent]) -> some View {
-        if !agents.isEmpty {
-            Section(title) {
-                ForEach(agents) { agent in
-                    Button {
-                        dismiss()
-                        open(agent)
-                    } label: {
-                        if agent.working {
-                            HStack {
-                                Text(agent.title).lineLimit(1)
-                                Spacer()
-                                ProgressView().accessibilityHidden(true)
-                            }
-                            .contentShape(Rectangle())
-                        } else {
-                            ProjectRow(title: agent.title, detail: ProjectRow.ago(agent.updated))
-                        }
-                    }
-                    .tint(.primary)
-                }
-            }
         }
     }
 }

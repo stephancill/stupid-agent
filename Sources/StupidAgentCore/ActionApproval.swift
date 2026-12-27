@@ -33,10 +33,12 @@ public struct ActionApproval: Identifiable, Equatable, Sendable {
     /// What the agent says the action is for. Its own words, so shown as that.
     public var purpose: String?
     public var parts: [Part]
+    /// The title of the subagent that wants to take it; nil for the main agent.
+    public var subagent: String?
     /// Whether the conversation read text from the web or another computer, which can try to steer the agent.
     public var readUntrusted: Bool
 
-    public init(_ action: ReviewedAction, purpose: String? = nil, readUntrusted: Bool = false) {
+    public init(_ action: ReviewedAction, purpose: String? = nil, subagent: String? = nil, readUntrusted: Bool = false) {
         let arguments = action.arguments
         func text(_ key: String) -> String { arguments[key]?.stringValue ?? "" }
         var parts: [Part]
@@ -78,6 +80,7 @@ public struct ActionApproval: Identifiable, Equatable, Sendable {
         }
         self.parts = parts
         self.purpose = purpose?.isEmpty == false ? purpose : nil
+        self.subagent = subagent
         self.readUntrusted = readUntrusted
     }
 

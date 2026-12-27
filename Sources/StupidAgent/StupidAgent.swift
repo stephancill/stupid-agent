@@ -433,11 +433,15 @@ final class AppModel {
     }
 
     func delete(_ id: UUID) {
-        sessions[id]?.stop()
+        let subagents = session(for: id)?.subagents ?? []
+        sessions[id]?.discard()
         sessions[id] = nil
         webBrowser.close(conversation: id)
         try? store.delete(id)
         try? FileManager.default.removeItem(at: AgentChatAdapter.toolImagesFolder(conversation: id))
+        for subagent in subagents {
+            try? FileManager.default.removeItem(at: AgentChatAdapter.toolImagesFolder(conversation: subagent.id))
+        }
         archived.unarchive(id: id.uuidString)
         saveArchived()
         refresh()

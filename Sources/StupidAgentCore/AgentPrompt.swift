@@ -62,6 +62,7 @@ private let toolSnippets: [(names: [String], snippet: String)] = [
     (["set_alarm", "set_timer", "list_alarms", "cancel_alarm"], "alarms and timers"),
     ([conversationsToolName], "search and read the user's earlier conversations with you"),
     ([computersToolName], "start, read, message and stop Claude Code, OpenCode and Hermes sessions on the user's connected computers"),
+    ([subagentToolName], "hand a task to another agent and get its report: for searches that mean reading a lot, and separate work that can run at the same time"),
     ([skillToolName], "load a skill's instructions before doing the work it covers"),
 ]
 

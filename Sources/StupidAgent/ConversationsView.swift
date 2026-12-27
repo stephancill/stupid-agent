@@ -6,6 +6,8 @@ import SwiftUI
 /// A chat on this device, or with an agent on a computer.
 private enum ChatRoute: Hashable {
     case conversation(UUID)
+    /// An agent that a conversation's agent started.
+    case subagent(UUID, in: UUID)
     case remote(RemoteChatRoute)
     case archived
 }
@@ -158,7 +160,13 @@ struct ConversationsView: View {
                 switch route {
                 case let .conversation(id):
                     if let session = model.session(for: id) {
-                        AgentChatView(session: session)
+                        AgentChatView(session: session) { path.append(.subagent($0, in: id)) }
+                    } else {
+                        ContentUnavailableView("Chat Not Found", systemImage: "exclamationmark.bubble")
+                    }
+                case let .subagent(id, conversation):
+                    if let session = model.session(for: conversation)?.subagentSession(id) {
+                        AgentChatView(session: session, isSubagent: true)
                     } else {
                         ContentUnavailableView("Chat Not Found", systemImage: "exclamationmark.bubble")
                     }
@@ -222,8 +230,13 @@ struct ConversationsView: View {
             .onChange(of: model.openedSubagentLink) { _, link in
                 guard let link else { return }
                 model.openedSubagentLink = nil
-                guard case let .remote(chat) = path.last, let route = chat.subagent(link: link) else { return }
-                path.append(.remote(route))
+                switch path.last {
+                case let .conversation(conversation):
+                    if let id = RemoteChatRoute.subagentId(in: link) { path.append(.subagent(id, in: conversation)) }
+                case let .remote(chat):
+                    if let route = chat.subagent(link: link) { path.append(.remote(route)) }
+                default: break
+                }
             }
             // The browser's sheet and bar belong to a conversation and show only in its chat.
             .onChange(of: path.last, initial: true) { _, route in

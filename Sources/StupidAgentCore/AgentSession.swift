@@ -25,10 +25,19 @@ public final class AgentSession {
         didSet {
             guard isRunning != oldValue else { return }
             onActivity?(isRunning ? .started : .ended(failed: canRetry))
+            if !isRunning {
+                let waiting = idleWaiters
+                idleWaiters = []
+                for waiter in waiting { waiter.resume() }
+            }
         }
     }
-    /// An action waiting for `answerApproval`, in manual review.
-    public private(set) var pendingApproval: ActionApproval?
+    @ObservationIgnored private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+    /// An action waiting for `answerApproval`, in manual review: this agent's, or else one of its subagents'.
+    public var pendingApproval: ActionApproval? {
+        ownApproval ?? conversation.subagents?.lazy.compactMap { self.subagentSessions[$0.id]?.pendingApproval }.first
+    }
+    private var ownApproval: ActionApproval?
     @ObservationIgnored private var approvalAnswer: CheckedContinuation<Bool, Never>?
     /// Told when a run starts, makes progress and ends.
     @ObservationIgnored public var onActivity: (@MainActor (RunActivity) -> Void)?
@@ -50,6 +59,17 @@ public final class AgentSession {
     @ObservationIgnored private let secrets: SecretStore?
     @ObservationIgnored private let deviceActions: (any AssistantActions)?
     @ObservationIgnored private let computers: (any ComputerDirectory)?
+    @ObservationIgnored private let workspaceName: String
+    /// Set when this is a subagent's session.
+    @ObservationIgnored private let role: SubagentRole?
+    @ObservationIgnored private let launcher: SubagentLauncher?
+    /// The sessions of `conversation.subagents` opened since launch. Not observed: `conversation` changes with it.
+    @ObservationIgnored private var subagentSessions: [UUID: AgentSession] = [:]
+    /// The subagents at work, and the calls waiting for one of them to finish.
+    @ObservationIgnored private var workingSubagentIds: Set<UUID> = []
+    @ObservationIgnored private var slotWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The conversation was deleted: nothing more is saved.
+    @ObservationIgnored private var isDiscarded = false
     /// Whether the conversation has a result from the web, the browser or another computer. From then on memory saves
     /// and saved commands are reviewed too: such text can try to steer the model, also in a later request.
     @ObservationIgnored private var readUntrusted: Bool
@@ -98,7 +118,7 @@ public final class AgentSession {
         return ChatWork(entries: chatEntries(messages: Array(messages[start...]), streaming: streamingMessage, runningToolCalls: runningToolCalls, isRunning: true))
     }
 
-    public init(
+    public convenience init(
         conversation: Conversation,
         settings: ModelSettings,
         workspace: Workspace,
@@ -117,9 +137,24 @@ public final class AgentSession {
         accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)? = nil,
         onStop: (@Sendable () -> Void)? = nil
     ) {
+        self.init(
+            conversation: conversation, settings: settings, workspace: workspace, store: store, workspaceName: workspaceName,
+            scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, widgetPreviewer: widgetPreviewer, browser: browser,
+            remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, computers: computers,
+            role: nil, streamFunction: streamFunction, accountStreamFunction: accountStreamFunction, onStop: onStop)
+    }
+
+    init(
+        conversation: Conversation, settings: ModelSettings, workspace: Workspace, store: ConversationStore, workspaceName: String,
+        scriptRuntime: (any ScriptRuntime)?, viewPresenter: (any ViewPresenter)?, widgetPreviewer: (any WidgetPreviewer)?,
+        browser: (any BrowserDriver)?, remoteShell: (any RemoteShell)?, linux: (any LinuxMachine)?, secrets: SecretStore?,
+        deviceActions: (any AssistantActions)?, computers: (any ComputerDirectory)?, role: SubagentRole?,
+        streamFunction: @escaping StreamFunction, accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)?,
+        onStop: (@Sendable () -> Void)?
+    ) {
         // A run the app was closed in the middle of ends where it stopped, with Retry.
         var conversation = conversation
-        conversation.messages = closingInterruptedRun(conversation.messages)
+        conversation.messages = closingInterruptedRun(conversation.messages, subagents: conversation.subagents ?? [])
         self.conversation = conversation
         self.onStop = onStop
         self.settings = settings
@@ -136,6 +171,11 @@ public final class AgentSession {
         self.secrets = secrets
         self.deviceActions = deviceActions
         self.computers = computers
+        self.workspaceName = workspaceName
+        self.role = role
+        // A subagent doesn't start agents of its own.
+        let launcher = role == nil ? SubagentLauncher() : nil
+        self.launcher = launcher
         messages = conversation.messages
         readUntrusted = conversation.messages.contains { message in
             if case let .llm(.toolResult(result)) = message { untrustedToolNames.contains(result.toolName) } else { false }
@@ -143,12 +183,15 @@ public final class AgentSession {
         let tools = Self.toolSet(
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions,
-            computers: computers, store: store, conversation: conversation.id
+            computers: computers, store: role?.parentStore ?? store, conversation: role?.parent ?? conversation.id,
+            launcher: launcher, type: role?.type
         ).tools
         // The agent's transcript is always the prompt followed by the saved messages. Swift pi adds the prompt only
         // when the transcript doesn't already start with a system message, and a saved one does (the first section
         // update): left to it, a reopened conversation had no prompt, and a compaction's indexes moved by one.
-        let prompt = createInitialSystemMessage(systemPrompt: systemPrompt(workspaceName: workspaceName), tools: tools.map(\.declaration))
+        let prompt = createInitialSystemMessage(
+            systemPrompt: role.map { subagentPrompt(type: $0.type, workspaceName: workspaceName) } ?? systemPrompt(workspaceName: workspaceName),
+            tools: tools.map(\.declaration))
         agent = Agent(
             model: settings.model,
             tools: tools,
@@ -157,6 +200,7 @@ public final class AgentSession {
             streamOptions: StreamOptions(headers: settings.requestHeaders(conversation: conversation.id)),
             streamFunction: streamFunction
         )
+        launcher?.session = self
         let agent = agent
         let beforeToolCall: @Sendable (BeforeToolCallContext) async -> BeforeToolCallResult? = { [weak self] context in
             await self?.review(context)
@@ -203,6 +247,7 @@ public final class AgentSession {
     /// Applies changed settings to later requests. Keys and tokens come from the stream function, per request.
     public func update(settings: ModelSettings) {
         self.settings = settings
+        for session in subagentSessions.values { session.update(settings: settings) }
         let tools = toolSet().tools
         let headers = headers
         Task {
@@ -235,11 +280,12 @@ public final class AgentSession {
         viewPresenter: (any ViewPresenter)? = nil, widgetPreviewer: (any WidgetPreviewer)? = nil,
         browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil, linux: (any LinuxMachine)? = nil,
         secrets: SecretStore? = nil, deviceActions: (any AssistantActions)? = nil, computers: (any ComputerDirectory)? = nil,
-        store: ConversationStore, conversation: UUID
+        store: ConversationStore, conversation: UUID, launcher: SubagentLauncher? = nil, type: SubagentType? = nil
     ) -> ToolSet {
         let device = deviceActions.map { KeyboardAssistant.tools(actions: $0, surface: .actionButton) } ?? []
         if settings.usesOnDeviceModel {
-            return ToolSet(tools: fileTools(workspace: workspace) + webTools(searchProvider: settings.webSearchProvider) + [javaScriptTool(workspace: workspace)] + device)
+            let small = fileTools(workspace: workspace) + webTools(searchProvider: settings.webSearchProvider) + [javaScriptTool(workspace: workspace)] + device
+            return ToolSet(tools: small.filter { type?.allows($0.name) ?? true })
         }
         let shell = ShellHost(workspace: workspace, remote: remoteShell, linux: linux, runtime: scriptRuntime, secrets: secrets).programs()
         var tools = fileTools(workspace: workspace) + [sqliteTool(workspace: workspace)]
@@ -259,6 +305,10 @@ public final class AgentSession {
         // Only with a computer connected, so the prompt doesn't offer what the user can't use.
         if let computers, !computers.computers.isEmpty { tools.append(computersTool(directory: computers)) }
         tools.append(conversationsTool(store: store, current: conversation))
+        if let launcher { tools.append(subagentTool(launcher: launcher)) }
+        if type == .explore {
+            return ToolSet(tools: tools.filter { SubagentType.explore.allows($0.name) })
+        }
         let builtInSkills = Skills.builtIn(
             scripts: scriptRuntime != nil, views: scriptRuntime != nil && viewPresenter != nil, widgets: widgetPreviewer != nil,
             ssh: remoteShell != nil)
@@ -276,7 +326,8 @@ public final class AgentSession {
         Self.toolSet(
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions,
-            computers: computers, store: store, conversation: conversation.id)
+            computers: computers, store: role?.parentStore ?? store, conversation: role?.parent ?? conversation.id,
+            launcher: launcher, type: role?.type)
     }
 
     /// The prompt sections the tools, the workspace files, the settings and the clock give now: the tool list, the
@@ -286,7 +337,9 @@ public final class AgentSession {
         let problemsText = set.problems.isEmpty
             ? nil
             : "# Saved commands and skills that didn't load\n\n" + set.problems.map { "- \($0)" }.joined(separator: "\n")
-        let files = settings.saveMemories
+        // Memory is the main agent's: a subagent is told what it needs, and reports what's worth keeping.
+        let usesMemory = settings.saveMemories && role == nil
+        let files = usesMemory
             ? AgentFiles.contextFiles
             : AgentFiles.contextFiles.filter { $0.path != AgentFiles.memoryIndex }
         var sections = [
@@ -294,11 +347,11 @@ public final class AgentSession {
             SystemSection(name: Self.skillsSectionName, text: set.hasSkills ? Skills.section(set.skills, canSave: true) : nil),
         ]
         sections += contextSections(workspace: workspace, files: files)
-        if !settings.saveMemories {
+        if !usesMemory {
             sections.append(SystemSection(name: "memory", text: nil))
         }
         return sections + [
-            SystemSection(name: Self.memoryGuidanceSection, text: settings.saveMemories ? memoryGuidance : memoryOffGuidance),
+            SystemSection(name: Self.memoryGuidanceSection, text: role != nil ? nil : usesMemory ? memoryGuidance : memoryOffGuidance),
             SystemSection(name: Self.toolProblemsSection, text: problemsText),
             // Last, so the part of the prompt that changes with every message comes after everything that doesn't.
             SystemSection(name: Self.runtimeSectionName, text: runtimeSection(now: runDate, upcomingDays: settings.usesOnDeviceModel)),
@@ -449,11 +502,7 @@ public final class AgentSession {
             guard let self, conversation.title == fallback else { return }
             conversation.title = title
             conversation.messages = messages
-            do {
-                try store.save(conversation)
-            } catch {
-                notice = "Couldn't save the conversation: \(error.localizedDescription)"
-            }
+            save()
         }
     }
 
@@ -501,6 +550,149 @@ public final class AgentSession {
         Task { await agent.abort() }
     }
 
+    /// Stops for good, with its subagents, and saves nothing more: a run that's still ending would bring the deleted
+    /// conversation back.
+    public func discard() {
+        isDiscarded = true
+        for session in subagentSessions.values { session.discard() }
+        stop()
+    }
+
+    // MARK: Subagents
+
+    /// The agents this conversation's agent started, newest first.
+    public var subagents: [Subagent] {
+        (conversation.subagents ?? []).sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    public func isWorking(_ subagent: Subagent) -> Bool {
+        subagentSessions[subagent.id]?.isRunning == true
+    }
+
+    /// The agent a `subagent` call gave work to.
+    public func subagent(forCall id: String) -> Subagent? {
+        conversation.subagents?.first { $0.callIds.contains(id) }
+    }
+
+    /// A subagent's session, to follow its work or read it afterwards.
+    public func subagentSession(_ id: UUID) -> AgentSession? {
+        if let session = subagentSessions[id] { return session }
+        guard let subagent = conversation.subagents?.first(where: { $0.id == id }),
+              let saved = try? store.subagents(of: conversation.id).load(id) else { return nil }
+        let session = makeSubagentSession(saved, type: subagent.type)
+        subagentSessions[id] = session
+        return session
+    }
+
+    /// A session with what this one has, except what uses the screen: agents working together would take the browser
+    /// and views from each other and from the user.
+    private func makeSubagentSession(_ conversation: Conversation, type: SubagentType) -> AgentSession {
+        let session = AgentSession(
+            conversation: conversation, settings: settings, workspace: workspace, store: store.subagents(of: self.conversation.id),
+            workspaceName: workspaceName, scriptRuntime: scriptRuntime, viewPresenter: nil, widgetPreviewer: nil, browser: nil,
+            remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, computers: computers,
+            role: SubagentRole(type: type, parent: self.conversation.id, parentStore: store) { [weak self] in
+                guard let self else { return [] }
+                // What the user has said since counts too: it may be a limit.
+                return messages + queued.map { .llm(.user(UserMessage(content: $0.sent.content(images: [])))) }
+            },
+            streamFunction: streamFunction, accountStreamFunction: accountStreamFunction, onStop: nil)
+        session.onActivity = { [weak self] activity in
+            if activity == .progressed { self?.onActivity?(.progressed) }
+        }
+        return session
+    }
+
+    /// Runs a `subagent` call: starts an agent, or continues one, and returns its report when it's done.
+    func runSubagent(_ request: SubagentRequest) async throws -> AgentToolResult {
+        while workingSubagentIds.count >= maxWorkingSubagents {
+            await withCheckedContinuation { slotWaiters.append($0) }
+        }
+        try Task.checkCancellation()
+
+        let session: AgentSession
+        let id: UUID
+        if let existing = request.id {
+            guard let found = subagentSession(existing) else { throw SubagentError.unknown(existing.uuidString) }
+            guard !workingSubagentIds.contains(existing), !found.isRunning else {
+                throw SubagentError("That agent is still working. Wait for its report.")
+            }
+            (session, id) = (found, existing)
+        } else {
+            let new = Conversation(title: request.title)
+            session = makeSubagentSession(new, type: request.type)
+            id = new.id
+            subagentSessions[id] = session
+        }
+        workingSubagentIds.insert(id)
+        defer {
+            workingSubagentIds.remove(id)
+            let waiting = slotWaiters
+            slotWaiters = []
+            for waiter in waiting { waiter.resume() }
+        }
+        // What steered this agent may be in the task it gives.
+        if readUntrusted { session.noteUntrustedResult() }
+        session.send(request.prompt)
+        // After it started, so whoever sees the record sees it working.
+        var records = conversation.subagents ?? []
+        if let index = records.firstIndex(where: { $0.id == id }) {
+            records[index].callIds.append(request.callId)
+            records[index].updatedAt = Date()
+        } else {
+            records.append(Subagent(id: id, type: request.type, title: request.title, callIds: [request.callId]))
+        }
+        conversation.subagents = records
+        save()
+
+        await withTaskCancellationHandler {
+            await session.waitUntilIdle()
+        } onCancel: {
+            Task { @MainActor in
+                // Again until it ends: a stop before its first request has nothing to stop yet.
+                while session.isRunning {
+                    session.stop()
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
+        }
+        if let index = conversation.subagents?.firstIndex(where: { $0.id == id }) {
+            conversation.subagents?[index].updatedAt = Date()
+            save()
+        }
+        try Task.checkCancellation()
+        return session.report(id: id)
+    }
+
+    private func waitUntilIdle() async {
+        while isRunning {
+            await withCheckedContinuation { idleWaiters.append($0) }
+        }
+    }
+
+    /// What a finished subagent's call returns: its last message, or why there is none.
+    private func report(id: UUID) -> AgentToolResult {
+        let last = messages.last?.assistant
+        let text = (last?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var failure: String?
+        if let notice {
+            failure = notice
+        } else if let last, last.stopReason == .error {
+            failure = last.errorMessage ?? "The response failed."
+        } else if last?.stopReason == .aborted {
+            failure = "It was stopped."
+        }
+        var parts: [String] = []
+        if let failure { parts.append("The agent didn't finish: \(failure)") }
+        if !text.isEmpty {
+            parts.append(truncateForModel(text).text)
+        } else if failure == nil {
+            parts.append("The agent ended without a report.")
+        }
+        parts.append(subagentNote(id))
+        return AgentToolResult(text: parts.joined(separator: "\n\n"), isError: failure != nil)
+    }
+
     /// Decides whether a call runs. Ordinary file changes and lookups do; code, commands and changes to what steers
     /// the agent go to the reviewer (`ActionReviewer`), or to the user in manual review, and the agent hears why when
     /// one is blocked.
@@ -512,6 +704,10 @@ public final class AgentSession {
         } else if name == computersToolName {
             // What an agent on a computer is asked or allowed to do; reading and listing change nothing.
             guard computerActionsReviewed.contains(context.arguments["action"]?.stringValue ?? "") else { return nil }
+        } else if name == subagentToolName {
+            // Each of the agent's actions is reviewed when it takes it. But a run whose actions no longer go through
+            // can't have another agent try them.
+            guard blocksInARow >= ActionReview.blocksInARow else { return nil }
         } else if name == browserToolName {
             // The user watches the rest. These hand over their files, or what they copied in another app.
             guard browserActionsReviewed.contains(context.arguments["action"]?.stringValue ?? "") else { return nil }
@@ -529,6 +725,9 @@ public final class AgentSession {
             switch WritePolicy(path: (try? workspace.resolve(path)).map(workspace.relativePath) ?? path) {
             case .ordinary: return nil
             case .memory:
+                guard role == nil else {
+                    return BeforeToolCallResult(block: true, reason: "Only the main agent saves memories. Put what's worth remembering in your report.")
+                }
                 guard settings.saveMemories else {
                     return BeforeToolCallResult(block: true, reason: "Memory is off in Settings, so don't save memories.")
                 }
@@ -550,7 +749,8 @@ public final class AgentSession {
         let action = ReviewedAction(tool: name, arguments: context.arguments, files: files)
         if settings.actionReview == .manual {
             let allowed = await askUser(ActionApproval(
-                action, purpose: context.arguments["purpose"]?.stringValue, readUntrusted: readUntrusted))
+                action, purpose: context.arguments["purpose"]?.stringValue, subagent: role == nil ? nil : conversation.title,
+                readUntrusted: readUntrusted))
             blocksInARow = allowed ? 0 : blocksInARow + 1
             return allowed ? nil : BeforeToolCallResult(block: true, reason: ActionReview.declined)
         }
@@ -560,7 +760,7 @@ public final class AgentSession {
             await reviewer.review(
                 action,
                 // Without the call itself, which the reviewer gets in full.
-                transcript: context.context.messages.map { $0.removingToolCall(context.toolCall.id) },
+                transcript: reviewedTranscript(context.context.messages).map { $0.removingToolCall(context.toolCall.id) },
                 instructions: (try? String(contentsOf: workspace.root.appendingPathComponent(AgentFiles.instructions), encoding: .utf8)) ?? "",
                 readUntrusted: readUntrusted)
         }
@@ -577,6 +777,13 @@ public final class AgentSession {
         }
     }
 
+    /// What the reviewer reads. A subagent's is the user's conversation followed by its own actions: the messages it was
+    /// sent are the main agent's, which mustn't pass for the user's.
+    private func reviewedTranscript(_ messages: [AgentMessage]) -> [AgentMessage] {
+        guard let role else { return messages }
+        return role.parentTranscript() + messages.filter { if case .llm(.user) = $0 { false } else { true } }
+    }
+
     /// Shows an action to the user and waits for the answer, however long it takes. Stop counts as no. Swift pi
     /// prepares calls one at a time, so there is never more than one.
     private func askUser(_ approval: ActionApproval) async -> Bool {
@@ -584,7 +791,7 @@ public final class AgentSession {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else { return continuation.resume(returning: false) }
                 approvalAnswer = continuation
-                pendingApproval = approval
+                ownApproval = approval
             }
         } onCancel: {
             Task { @MainActor [weak self] in self?.answerApproval(approval.id, allowed: false) }
@@ -593,8 +800,11 @@ public final class AgentSession {
 
     /// Answers the pending approval; one that was already answered is left alone.
     public func answerApproval(_ id: ActionApproval.ID, allowed: Bool) {
-        guard pendingApproval?.id == id else { return }
-        pendingApproval = nil
+        guard ownApproval?.id == id else {
+            for session in subagentSessions.values { session.answerApproval(id, allowed: allowed) }
+            return
+        }
+        ownApproval = nil
         approvalAnswer?.resume(returning: allowed)
         approvalAnswer = nil
     }
@@ -663,6 +873,7 @@ public final class AgentSession {
     }
 
     private func save() {
+        guard !isDiscarded else { return }
         do {
             try store.save(conversation)
         } catch {
@@ -723,7 +934,7 @@ let interruptedRunMessage = "The app closed before the reply finished."
 /// The transcript of a run the app was closed in the middle of, closed where it stopped: each tool call without a
 /// result gets a failed one, then a failed response that `retryTranscript` drops so Retry continues from there. A
 /// transcript ending in a finished response is returned as it is.
-func closingInterruptedRun(_ messages: [AgentMessage]) -> [AgentMessage] {
+func closingInterruptedRun(_ messages: [AgentMessage], subagents: [Subagent] = []) -> [AgentMessage] {
     guard let lastIndex = messages.lastIndex(where: { if case .llm(.system) = $0 { false } else if case .llm = $0 { true } else { false } }) else { return messages }
     if let last = messages[lastIndex].assistant, last.stopReason != .toolUse { return messages }
     // The calls of the last response that asked for tools, without a result.
@@ -731,8 +942,10 @@ func closingInterruptedRun(_ messages: [AgentMessage]) -> [AgentMessage] {
     if let callIndex = messages.lastIndex(where: { $0.assistant != nil }), let response = messages[callIndex].assistant, response.stopReason == .toolUse {
         let answered = Set(messages[callIndex...].compactMap { if case let .llm(.toolResult(result)) = $0 { result.toolCallId } else { nil } })
         for call in response.toolCalls where !answered.contains(call.id) {
+            // Its agent's work is saved, so it can go on rather than start over.
+            let agent = subagents.first { $0.callIds.contains(call.id) }.map { " " + subagentNote($0.id) } ?? ""
             closed.append(.llm(.toolResult(ToolResultMessage(
-                toolCallId: call.id, toolName: call.name, content: [.text(TextContent(text: interruptedRunMessage))], isError: true))))
+                toolCallId: call.id, toolName: call.name, content: [.text(TextContent(text: interruptedRunMessage + agent))], isError: true))))
         }
     }
     let model = messages.last { $0.assistant != nil }?.assistant

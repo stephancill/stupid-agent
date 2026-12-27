@@ -113,6 +113,7 @@ public struct ToolCallItem: Hashable, Sendable {
         case previewWidgetToolName: "Preview widget"
         case browserToolName: "Browser:"
         case skillToolName: "Load skill"
+        case subagentToolName: "Agent:"
         case conversationsToolName: "Search conversations"
         case "create_reminder": "Add reminder"
         case "list_reminders": "List reminders"
@@ -298,6 +299,7 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
         } ?? ""
     // The code is the call's content, not its name; the result shows below.
     case "javascript": ""
+    case subagentToolName: arguments["description"]?.stringValue ?? ""
     case skillToolName: arguments["name"]?.stringValue ?? ""
     case conversationsToolName: arguments["query"]?.stringValue ?? ""
     case "create_reminder", "create_event": arguments["title"]?.stringValue ?? ""
@@ -354,7 +356,7 @@ public func stepsSummary(_ steps: [ChatStep]) -> String {
 }
 
 private enum StepKind: Hashable {
-    case thought, read, change, memory, explore, webSearch, webPage, code, command, apiLookup, browser, query, view, viewUse, widget, other
+    case thought, read, change, memory, explore, webSearch, webPage, code, command, apiLookup, browser, query, view, viewUse, widget, subagent, other
 
     init(_ step: ChatStep) {
         guard case let .tool(call) = step else {
@@ -375,6 +377,7 @@ private enum StepKind: Hashable {
         case showViewToolName: .view
         case useViewToolName: .viewUse
         case previewWidgetToolName: .widget
+        case subagentToolName: .subagent
         default: .other
         }
     }
@@ -397,6 +400,7 @@ private enum StepKind: Hashable {
         case .view: one ? "showed a view" : "showed \(count) views"
         case .viewUse: "tried the view"
         case .widget: one ? "previewed a widget" : "previewed \(count) widgets"
+        case .subagent: one ? "used an agent" : "used \(count) agents"
         case .other: one ? "used a tool" : "used \(count) tools"
         }
     }

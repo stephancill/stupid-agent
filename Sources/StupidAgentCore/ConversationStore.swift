@@ -9,6 +9,8 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
     public var createdAt: Date
     public var updatedAt: Date
     public var messages: [AgentMessage]
+    /// The agents its agent started, oldest first; nil in conversations without any.
+    public var subagents: [Subagent]?
 
     public init(id: UUID = UUID(), title: String = "New chat", createdAt: Date = Date(), updatedAt: Date = Date(), messages: [AgentMessage] = []) {
         self.id = id
@@ -84,6 +86,11 @@ public struct ConversationStore: Sendable {
         return ConversationStore(directory: support.appendingPathComponent("Conversations", isDirectory: true))
     }
 
+    /// Where the conversations of a conversation's subagents are, out of the list and of searches.
+    public func subagents(of id: UUID) -> ConversationStore {
+        ConversationStore(directory: directory.appendingPathComponent("subagents/\(id.uuidString)", isDirectory: true))
+    }
+
     private func url(for id: UUID) -> URL {
         directory.appendingPathComponent("\(id.uuidString).json")
     }
@@ -127,6 +134,7 @@ public struct ConversationStore: Sendable {
 
     public func delete(_ id: UUID) throws {
         try? FileManager.default.removeItem(at: url(for: id))
+        try? FileManager.default.removeItem(at: subagents(of: id).directory)
         let summaries = list().filter { $0.id != id }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Self.encoder.encode(summaries).write(to: indexURL, options: .atomic)

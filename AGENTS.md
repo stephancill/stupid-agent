@@ -22,6 +22,7 @@ Sources/
     Glimmer.swift         # The sweep of light over what a working chat is doing
     AgentChatView.swift   # Chat screen: stupid chatkit's chat, the model menu (top right), Stop
     ActionApprovalView.swift # Manual review: the sheet that asks about an action, over whatever is on screen
+    SubagentsView.swift   # The Agents button and list: agents a chat's agent started, here or on a computer
     ChatInfoView.swift    # Chat info from the title: the chat's views and images
     AgentChatAdapter.swift # ChatAdapter: session entries → chat kit messages, sends through the session
     SettingsView.swift    # Accounts, on-device model, workspace, tools and the other settings
@@ -93,6 +94,7 @@ Sources/
     Skills.swift          # Skill, the built-in skills (views, commands), saved skills (skills/<name>/SKILL.md), the skill tool
     UntrustedContent.swift # Which tools return other people's text, and the markers the model sees around it
     ConversationTools.swift # The conversations tool: list, search and read earlier conversations
+    Subagents.swift       # The subagent tool, the kinds of subagent, their prompt and records; AgentSession runs them
     ComputerTools.swift   # The computers tool: start, read, message and stop sessions on connected computers; ComputerDirectory
     AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, skills/, commands/) and WritePolicy
     ScriptTools.swift     # ScriptRuntime and the ios tool
