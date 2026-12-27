@@ -30,7 +30,7 @@ struct SecretsView: View {
                         }
                     }
                 } footer: {
-                    Text("The agent uses these by name and doesn't see their values. Each is only sent to its hosts. They're stored in this iPhone's Keychain.")
+                    Text("The agent uses these by name and doesn't see their values. Each is only sent to its hosts\(LinuxHost.isIncluded ? ", except by programs in Linux, which can send it anywhere" : ""). They're stored in this iPhone's Keychain.")
                 }
             }
         }
@@ -117,8 +117,7 @@ private struct SecretEditor: View {
                 } header: {
                     Text("Hosts")
                 } footer: {
-                    Text("The only hosts it may be sent to, separated by commas."
-                        + (LinuxHost.isIncluded ? " Add \(LinuxSecrets.host) to let commands in Linux use it. Programs there can read it and send it anywhere." : ""))
+                    Text("The only hosts it may be sent to, separated by commas.\(LinuxHost.isIncluded ? " Programs in Linux aren't limited to these." : "")")
                 }
             }
             .textInputAutocapitalization(.never)

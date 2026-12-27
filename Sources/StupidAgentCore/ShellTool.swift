@@ -150,8 +150,8 @@ func shellToolDescription(programs: [ShellProgram]) -> String {
     let listing = programs.map { "- \($0.usage): \($0.summary)" }.joined(separator: "\n")
     let secrets = programs.contains { $0.name == "secret" } ? "\n" + """
         Credentials stay out of this conversation. Write {{secret:name}} where a saved one belongs, in curl's URL, \
-        headers, -d, --json or -u\(remote ? ", or in a command for ssh" : "")\(linux ? ", or as a variable in linux 'TOKEN={{secret:name}} …' when the user added linux to its hosts" : ""): the app fills it in as it's sent, only for \
-        the hosts the secret is for, and output shows the reference instead of the value. When a response will contain \
+        headers, -d, --json or -u\(remote ? ", or in a command for ssh" : "")\(linux ? ", or as a variable in linux 'TOKEN={{secret:name}} …'" : ""): the app fills it in as it's sent, only for \
+        the hosts the secret is for\(linux ? " (in Linux any secret works, so give it only to a program that needs it)" : ""), and output shows the reference instead of the value. When a response will contain \
         a credential (a sign-in's token, a new key), add --secret name=field to curl to save that field of the JSON \
         instead of printing it. For a credential the user has, ask them to add it in Settings → Secrets, never to \
         send it in the chat.

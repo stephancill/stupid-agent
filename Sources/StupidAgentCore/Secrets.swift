@@ -149,15 +149,15 @@ public struct SecretStore: Sendable {
         }
     }
 
-    /// The secrets named, if all of them may go to `host`.
-    func secrets(named names: [String], for host: String) throws -> [StoredSecret] {
+    /// The secrets named, if all of them may go to `host`; nil for Linux on the iPhone, where any may be used.
+    func secrets(named names: [String], for host: String?) throws -> [StoredSecret] {
         guard !names.isEmpty else { return [] }
         let all = try all()
         return try Set(names).sorted().map { name in
             guard let secret = all.first(where: { $0.name == name }) else {
                 throw ShellError("There's no secret named \(name). `secret list` shows the ones there are; the user can add one in Settings → Secrets.")
             }
-            guard secret.hosts.contains(host.lowercased()) else {
+            if let host, !secret.hosts.contains(host.lowercased()) {
                 throw ShellError("The secret \(name) is for \(secret.hosts.joined(separator: ", ")), not \(host). Only the user can add a host to it, in Settings → Secrets.")
             }
             return secret
@@ -239,7 +239,7 @@ struct SecretUse: Sendable {
         self = try SecretUse(names: names, host: url.host ?? "", store: store)
     }
 
-    init(names: [String], host: String, store: SecretStore?) throws {
+    init(names: [String], host: String?, store: SecretStore?) throws {
         guard !names.isEmpty else { self = .none; return }
         guard let store else { throw ShellError("Secrets aren't available here.") }
         secrets = try store.secrets(named: names, for: host)

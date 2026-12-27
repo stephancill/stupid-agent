@@ -19,10 +19,8 @@ public enum LinuxFolder {
 }
 
 /// Secrets in a `linux` command, as `NAME={{secret:name}}`. Programs in Linux can read the value and send it anywhere,
-/// so the per-host rule can't hold there: the user allows each secret by adding `linux` to its hosts.
-public enum LinuxSecrets {
-    public static let host = "linux"
-
+/// so a secret's hosts aren't checked: every saved one works there.
+enum LinuxSecrets {
     static func fill(_ command: String, store: SecretStore?) throws -> String {
         let names = SecretReference.names(in: command)
         guard !names.isEmpty else { return command }
@@ -36,7 +34,7 @@ public enum LinuxSecrets {
         guard assigned == names.count else {
             throw ShellError("linux: a secret can only be a variable's value, such as linux 'TOKEN={{secret:name}} npm publish'.")
         }
-        let use = try SecretUse(names: names, host: host, store: store)
+        let use = try SecretUse(names: names, host: nil, store: store)
         try use.requireShellSafe(for: "a linux command")
         return use.fill(command)
     }

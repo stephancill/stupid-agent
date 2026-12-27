@@ -83,8 +83,8 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   workspace would let programs there change `AGENTS.md`, `skills/` and `commands/` without review. The folder's files
   belong to uid 1000 in Linux, so `/etc/gitconfig` marks every directory safe for git.
 - **Secrets** go in as a variable, `linux 'TOKEN={{secret:name}} npm publish'`, and nowhere else in the command. Programs
-  in Linux can read the value, keep it and send it anywhere, so the per-host rule can't hold there. The user allows
-  each secret by adding `linux` to its hosts in Settings → Secrets; without that the command is refused. Like ssh, only
+  in Linux can read the value, keep it and send it anywhere, so the per-host rule isn't
+  applied: every saved secret works there, and the action review is the only check on its use. Like ssh, only
   values without characters a shell interprets work. Output shows the reference instead of the value, but a file a
   program writes the value to isn't checked.
 - **Servers:** a port that listens in Linux is also open on the iPhone's localhost, so the in-app browser can show it.
