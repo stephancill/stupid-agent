@@ -16,10 +16,11 @@ struct AgentChatView: View {
     @Environment(AppModel.self) private var app
     @State private var choosingModel = false
     @State private var showsSubagents = false
+    @State private var showsInfo = false
     @State private var approvals = ActionApprovalPresenter()
 
     var body: some View {
-        AgentChatScreen(session: session, app: app, isReadOnly: isSubagent)
+        AgentChatScreen(session: session, app: app, isReadOnly: isSubagent, showsInfo: $showsInfo)
             .id(session.conversation.id)
             .toolbar {
                 if !isSubagent {
@@ -44,7 +45,8 @@ struct AgentChatView: View {
             // Manual review: the action the agent waits to run.
             .onChange(of: session.pendingApproval?.id) { approvals.update(for: session) }
             .onAppear { approvals.update(for: session) }
-            .onDisappear { approvals.hide() }
+            // The chat's info is pushed over it, and the agent can still ask there.
+            .onDisappear { if !showsInfo { approvals.hide() } }
             .alert("Couldn't Send", isPresented: Binding(get: { session.notice != nil }, set: { if !$0 { session.notice = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -57,23 +59,25 @@ struct AgentChatView: View {
 /// sets lives as long as this view does.
 private struct AgentChatScreen: View {
     let session: AgentSession
+    @Binding var showsInfo: Bool
     @StateObject private var viewModel: AdapterChatViewModel<AgentChatAdapter>
-    @State private var showingInfo = false
-    /// The message an image in the info sheet goes to, once the sheet has closed.
+    /// The message an image on the info screen goes to, once the chat is back on screen.
     @State private var messageToShow: String?
 
-    init(session: AgentSession, app: AppModel, isReadOnly: Bool) {
+    init(session: AgentSession, app: AppModel, isReadOnly: Bool, showsInfo: Binding<Bool>) {
         self.session = session
+        _showsInfo = showsInfo
         _viewModel = StateObject(wrappedValue: AdapterChatViewModel(adapter: AgentChatAdapter(session: session, app: app, isReadOnly: isReadOnly), accountId: "local"))
     }
 
     var body: some View {
-        ChatView(viewModel: viewModel, onTitleTap: { showingInfo = true })
-            .sheet(isPresented: $showingInfo, onDismiss: showMessage) {
+        ChatView(viewModel: viewModel, onTitleTap: { showsInfo = true }, keepsConnection: showsInfo)
+            .navigationDestination(isPresented: $showsInfo) {
                 ChatInfoView(session: session) { id in
                     messageToShow = id
-                    showingInfo = false
+                    showsInfo = false
                 }
+                .onDisappear(perform: showMessage)
             }
     }
 

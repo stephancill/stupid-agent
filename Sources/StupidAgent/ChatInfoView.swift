@@ -3,76 +3,70 @@ import StupidAgentCore
 import StupidChatKit
 import SwiftUI
 
-/// A chat's details, opened from its title: the views it made and the images sent, read and returned in it.
+/// A chat's details, pushed from its title: the views it made and the images sent, read and returned in it.
 /// Tapping an image goes to its message in the chat.
 struct ChatInfoView: View {
     let session: AgentSession
-    /// Closes the sheet and shows the message (`ChatEntry.id`).
+    /// Goes back to the chat and shows the message (`ChatEntry.id`).
     let showMessage: (String) -> Void
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let gallery = ChatGallery(entries: session.entries)
         let views = savedViews(gallery.views)
         let images = gallery.images.compactMap { image in url(for: image.source).map { (url: $0, messageId: image.messageId) } }
-        NavigationStack {
-            // Not a List: a row's rounded corners cut into the grid's outer images.
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    if !views.isEmpty {
-                        section("Views") {
-                            VStack(spacing: 0) {
-                                ForEach(views) { view in
-                                    if view != views.first { Divider().padding(.leading, 52) }
-                                    Button {
-                                        app.viewHost.open(name: view.name)
-                                    } label: {
-                                        Label(view.title, systemImage: "rectangle.portrait.on.rectangle.portrait")
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .padding(.horizontal, 16)
-                                            .padding(.vertical, 14)
-                                            .contentShape(.rect)
-                                    }
+        // Not a List: a row's rounded corners cut into the grid's outer images.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                if !views.isEmpty {
+                    section("Views") {
+                        VStack(spacing: 0) {
+                            ForEach(views) { view in
+                                if view != views.first { Divider().padding(.leading, 52) }
+                                Button {
+                                    app.viewHost.open(name: view.name)
+                                } label: {
+                                    Label(view.title, systemImage: "rectangle.portrait.on.rectangle.portrait")
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 14)
+                                        .contentShape(.rect)
                                 }
                             }
-                            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 26))
                         }
+                        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 26))
                     }
-                    if !images.isEmpty {
-                        section("Images") {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 4)], spacing: 4) {
-                                ForEach(images, id: \.url) { image in
-                                    Button {
-                                        showMessage(image.messageId)
-                                    } label: {
-                                        Thumbnail(url: image.url)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Image")
-                                    .accessibilityHint("Shows its message")
+                }
+                if !images.isEmpty {
+                    section("Images") {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 4)], spacing: 4) {
+                            ForEach(images, id: \.url) { image in
+                                Button {
+                                    showMessage(image.messageId)
+                                } label: {
+                                    Thumbnail(url: image.url)
                                 }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Image")
+                                .accessibilityHint("Shows its message")
                             }
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
             }
-            .background(Color(.systemGroupedBackground))
-            .overlay {
-                if views.isEmpty, images.isEmpty {
-                    ContentUnavailableView("No Images or Views", systemImage: "photo.on.rectangle", description: Text("Images and views from this chat show up here."))
-                }
-            }
-            .navigationTitle(session.conversation.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
+            // Without content the scroll view would shrink to the padding's width, and the empty message with it.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .background(Color(.systemGroupedBackground))
+        .overlay {
+            if views.isEmpty, images.isEmpty {
+                ContentUnavailableView("No Images or Views", systemImage: "photo.on.rectangle", description: Text("Images and views from this chat show up here."))
             }
         }
+        .navigationTitle(session.conversation.title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// A section's header over its content, as a grouped list sets it.
