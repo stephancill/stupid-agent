@@ -68,7 +68,10 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   what the iPhone has no programs for: git, Node, Python, compilers, pipes. `linux --reset` deletes the machine.
 - **Only in builds made with `STUPID_AGENT_LINUX=1`**, such as `STUPID_AGENT_LINUX=1 stupid-app run`. Other builds don't
   depend on SwiptermKit and have no `linux` command. SwiptermKit is GPLv3 or later and this repo is MIT, and Swipterm, the
-  app it comes from, was removed from the App Store, so this is for personal builds, not TestFlight or release ones.
+  app it comes from, was removed from the App Store, so this is for personal builds, never external TestFlight or App Store ones.
+- **On internal TestFlight:** run the TestFlight workflow with its `linux` input on. It keeps the pins the build adds to
+  `Package.resolved` out of the build number's commit. Every internal tester gets that build, and the next run without
+  the input ships one without Linux again.
 - **`AlpineMachine` (`StupidAgentLinux`):** SwiptermKit's ARM64 emulator, without JIT. One machine for the app, started by
   the first command and kept until the app closes. The first start downloads Alpine 3.24's minirootfs (checked against a
   pinned SHA-256) and the newest `linux-virt` kernel (over HTTPS only; about 45 MB together) and writes a disk in

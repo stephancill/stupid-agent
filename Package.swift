@@ -2,8 +2,8 @@
 import PackageDescription
 
 // Linux on the iPhone (the shell's linux command), only in builds made with STUPID_AGENT_LINUX=1. SwiptermKit is
-// GPLv3 or later, so a build with it can only be distributed under the GPL: keep it out of TestFlight and release
-// builds. Building with it adds its pins to Package.resolved; don't commit them.
+// GPLv3 or later, so a build with it can only be distributed under the GPL: keep it to personal builds and internal
+// TestFlight ones the user asks for. Building with it adds its pins to Package.resolved; don't commit them.
 let hasLinux = Context.environment["STUPID_AGENT_LINUX"] == "1"
 
 let package = Package(

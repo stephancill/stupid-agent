@@ -3,7 +3,13 @@
 # this workflow file, the branch it runs on (main) and the bundle ids stupid-app.yml ships: the app's and the widget
 # extension's (see docs/IMPLEMENTATION.md, Releases).
 name: TestFlight
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      linux:
+        description: Include Linux (SwiptermKit, GPLv3). Personal testing only.
+        type: boolean
+        default: false
 permissions:
   contents: write
   id-token: write
@@ -15,8 +21,14 @@ jobs:
     # GitHub-hosted jobs run at most 6 hours. The approval wait takes 5.5 of them, leaving the rest for setup, the
     # build, signing and upload (about 8 minutes).
     timeout-minutes: 360
+    env:
+      # Package.swift adds SwiptermKit when this is 1.
+      STUPID_AGENT_LINUX: ${{ inputs.linux && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
+      # The build adds SwiptermKit's pins to Package.resolved, and the build number's commit takes every changed file.
+      - if: inputs.linux
+        run: git update-index --skip-worktree Package.resolved
       - uses: stephancill/stupid-app-cli/.github/actions/testflight@e793a86b0d1319ce1c3a8944fe9cca846c9737e0
         with:
           # The vault keeps a release session's approval open for 6 hours, so the run can wait unattended.
