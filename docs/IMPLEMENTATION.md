@@ -79,7 +79,11 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 - **Files:** Linux sees the workspace's `projects/` folder, at `/root/projects`, and nothing else of the app's. The whole
   workspace would let programs there change `AGENTS.md`, `skills/` and `commands/` without review. The folder's files
   belong to uid 1000 in Linux, so `/etc/gitconfig` marks every directory safe for git.
-- **Secrets** are refused in `linux` commands: any program in Linux could read the value.
+- **Secrets** go in as a variable, `linux 'TOKEN={{secret:name}} npm publish'`, and nowhere else in the command. Programs
+  in Linux can read the value, keep it and send it anywhere, so the per-host rule can't hold there. The user allows
+  each secret by adding `linux` to its hosts in Settings → Secrets; without that the command is refused. Like ssh, only
+  values without characters a shell interprets work. Output shows the reference instead of the value, but a file a
+  program writes the value to isn't checked.
 - **Servers:** a port that listens in Linux is also open on the iPhone's localhost, so the in-app browser can show it.
 - **Verified** (2026-12-26) in the arm64 iOS 27.2 simulator (x86Sim on Linux), with a throwaway app around the real
   `AlpineMachine`: setup and first start in 11 s from downloaded files, later starts in 2.6 s, about 0.1 s for a small
@@ -88,6 +92,7 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   Node server fetched by the app. The core tests passed there too, except `closesARunTheAppClosedDuring`, which compares
   two messages made at different times and fails when the simulator is slow. The app builds for a device and starts in
   the simulator both with and without the flag.
+  With secrets added, all 217 core tests passed, and a program in Linux got a secret whose value the output hid.
 - **Not verified:** a real iPhone (speed, heat, memory, and being suspended in the background), the download by the app
   itself (the test machine's proxy isn't trusted by the simulator, so the files were put in place for it), and symlinks in
   `projects/`. Those fail in x86Sim with an I/O error, because it doesn't implement `freadlink`, which SwiptermKit reads

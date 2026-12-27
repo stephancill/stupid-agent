@@ -18,7 +18,31 @@ public enum LinuxFolder {
     public static let guestPath = "/root/projects"
 }
 
-func linuxProgram(machine: any LinuxMachine) -> ShellProgram {
+/// Secrets in a `linux` command, as `NAME={{secret:name}}`. Programs in Linux can read the value and send it anywhere,
+/// so the per-host rule can't hold there: the user allows each secret by adding `linux` to its hosts.
+public enum LinuxSecrets {
+    public static let host = "linux"
+
+    static func fill(_ command: String, store: SecretStore?) throws -> String {
+        let names = SecretReference.names(in: command)
+        guard !names.isEmpty else { return command }
+        // Only as a variable's value, which keeps it out of a program's arguments and off by-the-way uses.
+        var assigned = 0
+        var rest = command[...]
+        while let match = rest.range(of: #"(^|[\s;&|(])[A-Za-z_][A-Za-z0-9_]*=["']?\{\{secret:[^{}]*\}\}"#, options: .regularExpression) {
+            assigned += 1
+            rest = rest[match.upperBound...]
+        }
+        guard assigned == names.count else {
+            throw ShellError("linux: a secret can only be a variable's value, such as linux 'TOKEN={{secret:name}} npm publish'.")
+        }
+        let use = try SecretUse(names: names, host: host, store: store)
+        try use.requireShellSafe(for: "a linux command")
+        return use.fill(command)
+    }
+}
+
+func linuxProgram(machine: any LinuxMachine, secrets: SecretStore? = nil) -> ShellProgram {
     ShellProgram(
         name: "linux", usage: "linux 'command' | linux --reset",
         summary: "run a command as root in an Alpine Linux machine on this iPhone, with pipes, variables and real "
@@ -37,14 +61,13 @@ func linuxProgram(machine: any LinuxMachine) -> ShellProgram {
         guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ShellError("linux: give a command in quotes, such as linux 'uname -a'.")
         }
-        guard !command.contains("{{secret:") else {
-            throw ShellError("linux: secrets can't be used here, since any program in Linux could read them. Use curl for the request that needs one.")
-        }
+        let filled = try LinuxSecrets.fill(command, store: secrets)
         let notes = LinuxNotes()
-        let result = try await machine.run(command) { notes.add($0) }
+        let result = try await machine.run(filled) { notes.add($0) }
+        let stderr = notes.text + String(decoding: result.stderr, as: UTF8.self)
         return ShellOutput(
-            stdout: result.stdout,
-            stderr: notes.text + String(decoding: result.stderr, as: UTF8.self),
+            stdout: try secrets?.redact(result.stdout) ?? result.stdout,
+            stderr: try secrets?.redact(stderr) ?? stderr,
             exitCode: result.exitCode)
     }
 }

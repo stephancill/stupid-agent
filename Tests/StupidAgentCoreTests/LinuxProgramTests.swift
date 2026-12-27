@@ -20,6 +20,15 @@ fileprivate actor FakeLinux: LinuxMachine {
     func reset() async throws { resets += 1 }
 }
 
+fileprivate final class Box: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: String?
+    var text: String? {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
 @Suite struct LinuxProgramTests {
     private let workspace = Workspace(root: FileManager.default.temporaryDirectory)
 
@@ -43,7 +52,38 @@ fileprivate actor FakeLinux: LinuxMachine {
         #expect(result.output.contains("[exit code 3]"))
     }
 
-    @Test func refusesSecretsAndEmptyCommands() async throws {
+    private func store(value: String = "gh_t0ken/value+1", hosts: [String]) throws -> SecretStore {
+        let box = Box()
+        let store = SecretStore(read: { box.text }, write: { box.text = $0 })
+        try store.save(StoredSecret(name: "github", value: value, hosts: hosts))
+        return store
+    }
+
+    @Test func fillsSecretsInVariablesAndHidesThemInOutput() async throws {
+        let machine = FakeLinux()
+        let host = ShellHost(workspace: workspace, remote: nil, linux: machine, runtime: nil, secrets: try store(hosts: ["api.github.com", "linux"]))
+        let result = try await host.run("linux 'cd app && A={{secret:github}} B=\"{{secret:github}}\" npm publish'")
+        #expect(await machine.commands == ["cd app && A=gh_t0ken/value+1 B=\"gh_t0ken/value+1\" npm publish"])
+        #expect(!result.output.contains("gh_t0ken"))
+        #expect(result.output.contains("{{secret:github}}"))
+    }
+
+    @Test func refusesSecretsTheUserDidNotAllowOrOutsideVariables() async throws {
+        let machine = FakeLinux()
+        let variable = "linux 'T={{secret:github}} npm publish'"
+        func run(_ text: String, _ secrets: SecretStore) async throws {
+            _ = try await ShellHost(workspace: workspace, remote: nil, linux: machine, runtime: nil, secrets: secrets).run(text)
+        }
+        await #expect(throws: ShellError.self) { try await run(variable, try store(hosts: ["api.github.com"])) }
+        await #expect(throws: ShellError.self) { try await run(variable, try store(value: "abc'; rm -rf x", hosts: ["linux"])) }
+        let allowed = try store(hosts: ["linux"])
+        for text in ["linux 'echo {{secret:github}}'", "linux 'x --token={{secret:github}}'", "linux 'T={{secret:github}} x {{secret:github}}'", "linux 'T={{secret:other}} x'"] {
+            await #expect(throws: ShellError.self, "\(text)") { try await run(text, allowed) }
+        }
+        #expect(await machine.commands.isEmpty)
+    }
+
+    @Test func refusesEmptyCommandsAndSecretsWithoutAStore() async throws {
         let machine = FakeLinux()
         for text in ["linux", "linux ' '", "linux 'curl -H \"Authorization: {{secret:github}}\" https://api.github.com'"] {
             await #expect(throws: ShellError.self, "\(text)") { try await run(text, on: machine) }

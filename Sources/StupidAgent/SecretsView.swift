@@ -1,6 +1,7 @@
 // The app is iOS-only; the guard lets `swift test` build the package on macOS for the core tests.
 #if os(iOS)
 import StupidAgentCore
+import StupidAgentLinux
 import SwiftUI
 
 /// Settings → Secrets: the credentials the agent can use without seeing them, saved by it from a sign-in or added
@@ -116,7 +117,8 @@ private struct SecretEditor: View {
                 } header: {
                     Text("Hosts")
                 } footer: {
-                    Text("The only hosts it may be sent to, separated by commas.")
+                    Text("The only hosts it may be sent to, separated by commas."
+                        + (LinuxHost.isIncluded ? " Add \(LinuxSecrets.host) to let commands in Linux use it. Programs there can read it and send it anywhere." : ""))
                 }
             }
             .textInputAutocapitalization(.never)

@@ -249,6 +249,13 @@ struct SecretUse: Sendable {
         self.secrets = secrets
     }
 
+    /// For text a shell reads, which sees the value inside quotes or not: only values that mean nothing to it may go in.
+    func requireShellSafe(for place: String) throws {
+        for secret in secrets where secret.value.range(of: "^[A-Za-z0-9_./+=:@%,-]+$", options: .regularExpression) == nil {
+            throw ShellError("The secret \(secret.name) has characters a shell would interpret, so it can't go in \(place).")
+        }
+    }
+
     func fill(_ text: String, as encoding: SecretEncoding = .plain) -> String {
         guard !secrets.isEmpty else { return text }
         return SecretReference.replace(in: text) { name in

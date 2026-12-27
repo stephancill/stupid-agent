@@ -474,9 +474,7 @@ struct BuiltinPrograms: Sendable {
     /// only values that mean nothing to a shell are put in.
     func remoteCommand(_ command: String, on destination: SSHDestination) throws -> String {
         let use = try SecretUse(names: SecretReference.names(in: command), host: destination.host, store: secrets)
-        for secret in use.secrets where secret.value.range(of: "^[A-Za-z0-9_./+=:@%,-]+$", options: .regularExpression) == nil {
-            throw ShellError("The secret \(secret.name) has characters a shell would interpret, so it can't go in a remote command.")
-        }
+        try use.requireShellSafe(for: "a remote command")
         return use.fill(command)
     }
 

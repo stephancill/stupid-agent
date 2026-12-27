@@ -95,7 +95,7 @@ public struct ShellHost: Sendable {
     /// The programs by name, with `help` listing them. `problems` says which saved commands couldn't be loaded.
     public func programs() -> (programs: [ShellProgram], problems: [String]) {
         var programs = BuiltinPrograms(workspace: workspace, remote: remote, secrets: secrets, session: session).programs
-        if let linux { programs.append(linuxProgram(machine: linux)) }
+        if let linux { programs.append(linuxProgram(machine: linux, secrets: secrets)) }
         var problems: [String] = []
         if let runtime {
             let saved = savedCommands(workspace: workspace, runtime: runtime, reservedNames: Set(programs.map(\.name) + ["help"]))
@@ -150,7 +150,7 @@ func shellToolDescription(programs: [ShellProgram]) -> String {
     let listing = programs.map { "- \($0.usage): \($0.summary)" }.joined(separator: "\n")
     let secrets = programs.contains { $0.name == "secret" } ? "\n" + """
         Credentials stay out of this conversation. Write {{secret:name}} where a saved one belongs, in curl's URL, \
-        headers, -d, --json or -u\(remote ? ", or in a command for ssh" : ""): the app fills it in as it's sent, only for \
+        headers, -d, --json or -u\(remote ? ", or in a command for ssh" : "")\(linux ? ", or as a variable in linux 'TOKEN={{secret:name}} …' when the user added linux to its hosts" : ""): the app fills it in as it's sent, only for \
         the hosts the secret is for, and output shows the reference instead of the value. When a response will contain \
         a credential (a sign-in's token, a new key), add --secret name=field to curl to save that field of the JSON \
         instead of printing it. For a credential the user has, ask them to add it in Settings → Secrets, never to \
