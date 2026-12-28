@@ -289,7 +289,9 @@ import Testing
         #expect(closingInterruptedRun([.user("a")]).map(\.role) == ["user", "assistant"])
         // Finished runs are left as they are.
         let done = AgentMessage.llm(.assistant(AssistantMessage(content: [.text(TextContent(text: "hi"))], api: "x", provider: "x", model: "x", stopReason: .stop)))
-        #expect(closingInterruptedRun([.user("a"), done]) == [.user("a"), done])
+        // One value for both sides: messages carry the time they were made.
+        let finished: [AgentMessage] = [.user("a"), done]
+        #expect(closingInterruptedRun(finished) == finished)
         #expect(closingInterruptedRun([]) == [])
     }
 }

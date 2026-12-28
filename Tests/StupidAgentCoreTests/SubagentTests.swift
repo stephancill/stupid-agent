@@ -224,13 +224,13 @@ fileprivate actor Runtime: ScriptRuntime {
         try await waitUntil { session.subagents.count == 2 && session.subagents.allSatisfy { session.subagentSession($0.id)?.pendingApproval != nil } }
         #expect(session.work == .waiting)
         let first = try #require(session.pendingApproval)
-        #expect(first.subagent == "Title of one")
         session.answerApproval(first.id, allowed: false)
         let second = try #require(session.pendingApproval)
-        #expect(second.subagent == "Title of two")
+        // The agents start at the same time, so either may ask first.
+        #expect(Set([first.subagent, second.subagent]) == ["Title of one", "Title of two"])
         session.answerApproval(second.id, allowed: true)
         try await finished(session)
-        #expect(await runtime.sources == ["2"])
+        #expect(await runtime.sources == [second.subagent == "Title of one" ? "1" : "2"])
         #expect(session.pendingApproval == nil)
     }
 
