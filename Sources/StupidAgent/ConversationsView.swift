@@ -52,21 +52,10 @@ struct ConversationsView: View {
         let items = items
         NavigationStack(path: $path) {
             List {
-                // With no chats yet, the overlay below asks for the account or model instead.
-                if !model.isConfigured, !items.isEmpty {
-                    if model.accounts.contains(where: model.isUsable) {
-                        Section {
-                            Button("Choose a Model") { choosingModel = true }
-                        } footer: {
-                            Text("Pick the model the agent answers with from your accounts.")
-                        }
-                    } else {
-                        Section {
-                            Button("Add an Account") { showSettings = true }
-                        } footer: {
-                            Text("Bring your own model: sign in with ChatGPT or OpenRouter, or add an API key from OpenAI, Anthropic or another OpenAI-compatible server, or a model running on your computer.")
-                        }
-                    }
+                // With no chats yet, the overlay below asks instead. A missing account is marked on the Settings button.
+                if !model.isConfigured, !model.needsAccount, !items.isEmpty {
+                    Button("Choose a Model") { choosingModel = true }
+                        .listRowSeparator(.hidden, edges: .top)
                 }
                 ForEach(items) { item in
                     row(item)
@@ -155,7 +144,14 @@ struct ConversationsView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Settings", systemImage: "gear") { showSettings = true }
+                    Button { showSettings = true } label: {
+                        Image(systemName: "gear")
+                            .overlay(alignment: .topTrailing) {
+                                if model.needsAccount { AlertDot().offset(x: 3, y: -3) }
+                            }
+                    }
+                    .accessibilityLabel("Settings")
+                    .accessibilityValue(model.needsAccount ? "Account needed" : "")
                 }
                 // As in Messages on iOS 26: the search field and the compose button share the bottom bar.
                 if #available(iOS 26.0, *) {
@@ -261,6 +257,16 @@ struct ConversationsView: View {
 
     private func startChat() {
         path = [.conversation(model.newConversation())]
+    }
+}
+
+/// Marks what leads to something the user has to do.
+struct AlertDot: View {
+    var body: some View {
+        Circle()
+            .fill(.red)
+            .frame(width: 9, height: 9)
+            .accessibilityHidden(true)
     }
 }
 

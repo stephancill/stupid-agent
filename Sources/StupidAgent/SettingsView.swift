@@ -260,7 +260,14 @@ struct SettingsView: View {
                     AccountRow(account: account)
                 }
             }
-            Button("Add Account") { addingAccount = true }
+            Button { addingAccount = true } label: {
+                HStack {
+                    Text("Add Account")
+                    Spacer()
+                    if model.needsAccount { AlertDot() }
+                }
+            }
+            .accessibilityValue(model.needsAccount ? "Account needed" : "")
         } header: {
             Text("Accounts")
         } footer: {

@@ -204,6 +204,9 @@ final class AppModel {
         settings.canSend(hasCredential: hasCredential(for: settings.account), onDeviceModelDownloaded: onDeviceModel.state == .ready)
     }
 
+    /// Whether nothing can answer until the user adds an account.
+    var needsAccount: Bool { !isConfigured && !accounts.contains(where: isUsable) }
+
     func hasCredential(for account: ModelAccount) -> Bool {
         switch account {
         case .chatGPT: chatGPTSignedIn
