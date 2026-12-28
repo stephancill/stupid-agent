@@ -250,8 +250,7 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
         switch message {
         case let .llm(.user(user)):
             let sent = SentMessage(user.content)
-            // A message sent in this session keeps the id it was queued under.
-            let id = queuedIds[index].map(QueuedMessage.entryId(for:)) ?? "u\(index)-\(user.timestamp)"
+            let id = userEntryId(user, at: index, queuedIds: queuedIds)
             entries.append(ChatEntry(id: id, kind: .user, text: sent.text, files: sent.files, timestamp: date(user.timestamp), sender: sent.sender))
         case let .llm(.assistant(assistant)):
             appendAssistant(assistant, id: "a\(index)-\(assistant.timestamp)", streaming: false)
@@ -271,6 +270,12 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
     return entries
 }
 
+/// The entry id of the user message at an index of the transcript. One sent in this session keeps the id it was queued
+/// under.
+func userEntryId(_ message: UserMessage, at index: Int, queuedIds: [Int: UUID]) -> String {
+    queuedIds[index].map(QueuedMessage.entryId(for:)) ?? "u\(index)-\(message.timestamp)"
+}
+
 /// A message the user, or another chat's agent, sent that the agent hasn't taken in yet: a new prompt about to start, or one steering a run
 /// that waits for the current tool calls.
 public struct QueuedMessage: Identifiable, Hashable, Sendable {
@@ -281,17 +286,25 @@ public struct QueuedMessage: Identifiable, Hashable, Sendable {
     public let date: Date
     /// The chat whose agent sent it; nil when the user did.
     public let sender: ChatSender?
+    /// Its images, for a model that takes them.
+    let images: [ImageContent]
 
-    public init(id: UUID = UUID(), text: String, files: [String] = [], date: Date = Date(), sender: ChatSender? = nil) {
+    public init(id: UUID = UUID(), text: String, files: [String] = [], images: [ImageContent] = [], date: Date = Date(), sender: ChatSender? = nil) {
         self.id = id
         self.text = text
         self.files = files
+        self.images = images
         self.date = date
         self.sender = sender
     }
 
     var sent: SentMessage {
         SentMessage(text: text, files: files, sender: sender)
+    }
+
+    /// What the agent takes in.
+    var prompt: AgentMessage {
+        .llm(.user(UserMessage(content: sent.content(images: images), timestamp: Timestamp((date.timeIntervalSince1970 * 1000).rounded()))))
     }
 
     /// The chat entry id it shows under, while queued and after the agent takes it in.

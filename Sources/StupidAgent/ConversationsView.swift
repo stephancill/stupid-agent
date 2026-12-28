@@ -127,7 +127,7 @@ struct ConversationsView: View {
                 switch route {
                 case let .conversation(id):
                     if let session = model.session(for: id) {
-                        AgentChatView(session: session) { path.append(.subagent($0, in: id)) }
+                        AgentChatView(session: session) { path.append(.subagent($0, in: id)) } openFork: { path.append(.conversation($0)) }
                     } else {
                         ContentUnavailableView("Chat Not Found", systemImage: "exclamationmark.bubble")
                     }

@@ -168,6 +168,10 @@ final class AppModel {
         settings = settingsStore.load()
         credentials = Credentials(store: settingsStore)
         conversations = store.list()
+        // Chats here never miss an update: each adapter writes the whole session as its chat opens. Without this, closing
+        // one chat (a fork, a subagent's) makes the kit take the open one's stored messages for outdated, and its next
+        // message shows alone.
+        ChatKit.store.setFollowed(true, accountId: AgentChatView.accountId)
         // A show_view card links to stupidagent://view/<name>, and a step that started an agent on a connection to the
         // agent's chat; the chat kit hands app links here.
         let viewHost = viewHost
@@ -454,6 +458,15 @@ final class AppModel {
     func newConversation() -> UUID {
         let conversation = Conversation(model: settings.chatModel)
         sessions[conversation.id] = makeSession(conversation)
+        return conversation.id
+    }
+
+    /// Starts a chat with another's history up to one of its messages, which it sends with the new text instead.
+    func fork(_ session: AgentSession, at entryId: String, text: String) throws -> UUID {
+        let (conversation, forkedId) = try session.fork(at: entryId)
+        let fork = makeSession(conversation)
+        try fork.edit(forkedId, text: text)
+        sessions[conversation.id] = fork
         return conversation.id
     }
 

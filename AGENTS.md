@@ -87,7 +87,7 @@ Sources/
     RemoteChats.swift     # stupid projects' chat API: messages, the turn in progress, requests
     ProjectsClient.swift  # stupid projects' API: addresses, sign-in link, live state, sessions
     SSHKeys.swift         # SSHIdentity (the app's Ed25519 key in the Keychain) and KnownHosts
-    AgentSession.swift    # One conversation: the swift pi Agent, tool sets, action review, prompt sections, compaction, saving
+    AgentSession.swift    # One conversation: the swift pi Agent, tool sets, action review, prompt sections, compaction, interrupting, editing and forking, saving
     ActionApproval.swift  # Automatic or manual review, and an action as the user is asked about it
     ActionReviewer.swift  # Decides whether code, commands and steering changes run: the policy, the two-step check, what it reads
     AgentPrompt.swift     # The fixed system prompt, the generated tools section, the date and time section, memory guidance

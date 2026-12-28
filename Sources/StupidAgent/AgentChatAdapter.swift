@@ -20,7 +20,7 @@ extension ChatNetwork {
 /// message's id, and `render` looks it up. Messages that no longer exist (a streaming placeholder, a queued message
 /// the agent took in) leave the catalog and so aren't drawn, though their records stay stored.
 @MainActor
-final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatVoiceSending, ChatReadOnlyAccess {
+final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatVoiceSending, ChatReadOnlyAccess, ChatEditing, ChatForking, ChatMessageActing {
     let session: AgentSession
     let app: AppModel
     let network = ChatNetwork.agent
@@ -39,22 +39,29 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     var history: ChatHistory? {
         didSet { storedAll = false }
     }
+    /// Shows a chat forked from this one.
+    var openFork: (UUID) -> Void
 
     private var storedAll = false
     /// The messages the session shows now, in order, by id with their position.
     private var catalog: [String: (message: ChatMessage, position: Int)] = [:]
     private var order: [String] = []
     private var following = false
+    /// The session's `rewinds` when the messages were last made.
+    private var rewinds = 0
 
     static let agentUser = ChatUser(id: "agent", name: "stupid agent", avatarURL: AgentAvatar.url())
     static let user = ChatUser(id: "you", name: "You", avatarURL: nil)
     static let system = ChatUser(id: "system", name: nil, avatarURL: nil, isSystem: true)
+    static let sendNowAction = ChatMessageAction(id: "send-now", title: "Send Now", systemImage: "arrow.up.circle")
     static let retryButton = ChatMessageButton(id: "retry", title: "Retry", action: .press)
 
-    init(session: AgentSession, app: AppModel, isReadOnly: Bool = false) {
+    init(session: AgentSession, app: AppModel, isReadOnly: Bool = false, openFork: @escaping (UUID) -> Void = { _ in }) {
         self.session = session
+        self.openFork = openFork
         self.isReadOnly = isReadOnly
         self.app = app
+        rewinds = session.rewinds
         refresh()
     }
 
@@ -99,7 +106,11 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     /// Every message, as one page: the conversation is all on the device.
     func fetch(_: ChatPageRequest) async throws -> ChatPage {
         refresh(writing: false)
-        return ChatPage(records: order.compactMap { id in catalog[id].map { record(id: id, position: $0.position) } }, earlier: nil)
+        return page
+    }
+
+    private var page: ChatPage {
+        ChatPage(records: order.compactMap { id in catalog[id].map { record(id: id, position: $0.position) } }, earlier: nil)
     }
 
     func render(_ records: [ChatRecord]) -> ChatRendering {
@@ -122,6 +133,40 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         // The session's row for the message, which keeps this id once the agent takes it in; the kit swaps its sending
         // copy for it in place.
         return id
+    }
+
+    // MARK: Editing, forking and sending now
+
+    func editableText(of message: ChatMessage) -> String? {
+        session.editableText(message.id)
+    }
+
+    /// Sending a message again as it was gets another answer.
+    let savesUnchangedEdits = true
+
+    /// The message and everything after it make way for the new text.
+    func edit(_ messageId: String, text: String) async throws {
+        try session.edit(messageId, text: text)
+        refresh()
+    }
+
+    func forkableText(of message: ChatMessage) -> String? {
+        session.editableText(message.id)
+    }
+
+    func fork(_ messageId: String, text: String) async throws {
+        openFork(try app.fork(session, at: messageId, text: text))
+    }
+
+    /// A message waiting for the agent can interrupt it.
+    func actions(on message: ChatMessage) -> [ChatMessageAction] {
+        session.canSendNow(message.id) ? [Self.sendNowAction] : []
+    }
+
+    func perform(_ action: ChatMessageAction, on messageId: String) async throws {
+        guard action == Self.sendNowAction else { return }
+        session.sendNow(messageId)
+        refresh()
     }
 
     func isAfterReadPosition(_: ChatMessage) -> Bool {
@@ -188,11 +233,19 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
             if storedAll, let old = catalog[message.id], old.message == message, old.position == position { continue }
             changed.append(record(id: message.id, position: position))
         }
+        // After an edit, records of the messages it dropped would count as history past the new end.
+        let dropped = session.rewinds == rewinds ? [] : catalog.keys.filter { next[$0] == nil }
         catalog = next
         order = messages.map(\.id)
-        if writing, let history, !changed.isEmpty {
+        if writing, let history, !changed.isEmpty || !dropped.isEmpty {
             do {
-                try history.write(changed)
+                if dropped.isEmpty {
+                    try history.write(changed)
+                } else {
+                    try history.delete(ids: dropped)
+                    try history.apply(newest: page)
+                }
+                rewinds = session.rewinds
                 storedAll = true
             } catch {
                 onError?(error)

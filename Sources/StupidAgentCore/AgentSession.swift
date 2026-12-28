@@ -129,6 +129,23 @@ public final class AgentSession {
     /// The queued message each user message of this session's run came from, by its place in `messages`, so its row
     /// keeps its id when the agent takes it in rather than being replaced by a new one.
     private var queuedIds: [Int: UUID] = [:]
+    /// The queued message the run that's starting begins with.
+    private var startingId: UUID?
+    /// The run is being cut short for a message that goes next.
+    private var interruption: Interruption?
+    /// How often the transcript was cut back to an earlier message, for the chat to forget the messages it dropped.
+    public private(set) var rewinds = 0
+    /// What the agent's transcript starts with, before `messages`.
+    @ObservationIgnored private let promptMessages: [AgentMessage]
+    /// The last change to the agent's own queue. Each waits for the one before, so they happen in order.
+    @ObservationIgnored private var queueChange: Task<Void, Never>?
+
+    private struct Interruption {
+        /// The queued message to run next.
+        var id: UUID
+        /// Where the transcript is cut first, for a message that replaces an earlier one.
+        var cut: Int?
+    }
 
     public var entries: [ChatEntry] {
         chatEntries(messages: messages, streaming: streamingMessage, runningToolCalls: runningToolCalls, isRunning: isRunning, queued: queued, queuedIds: queuedIds)
@@ -232,10 +249,11 @@ public final class AgentSession {
         let prompt = createInitialSystemMessage(
             systemPrompt: role.map { subagentPrompt(type: $0.type, workspaceName: workspaceName) } ?? systemPrompt(workspaceName: workspaceName),
             tools: tools.map(\.declaration))
+        promptMessages = prompt.map { [.llm(.system($0))] } ?? []
         agent = Agent(
             model: settings.model,
             tools: tools,
-            messages: (prompt.map { [.llm(.system($0))] } ?? []) + conversation.messages,
+            messages: promptMessages + conversation.messages,
             thinkingLevel: settings.reasoning ? settings.thinkingLevel : .off,
             streamOptions: StreamOptions(headers: settings.requestHeaders(conversation: conversation.id)),
             streamFunction: streamFunction
@@ -560,40 +578,174 @@ public final class AgentSession {
         notice = nil
         // A new run works for whoever starts it.
         if !isRunning { askers = [:] }
-        // The first message names the chat right away, not when the run ends.
-        if conversation.title == "New chat", let title = Conversation.title(for: [.user(sent.summary)]) {
-            conversation.title = title
-            if !sent.text.isEmpty { generateTitle(firstMessage: sent.text, fallback: title) }
-        }
-        let message = QueuedMessage(text: sent.text, files: sent.files, sender: sent.sender)
-        let prompt = AgentMessage.llm(.user(UserMessage(content: sent.content(images: images))))
+        nameChat(after: sent)
+        let message = QueuedMessage(text: sent.text, files: sent.files, images: images, sender: sent.sender)
         queued.append(message)
-        if isRunning {
-            // The user may be answering a block.
-            blocksInARow = 0
-            Task { await agent.steer(prompt) }
+        guard isRunning else {
+            runQueued()
             return message.entryId
         }
+        // The user may be answering a block.
+        blocksInARow = 0
+        // A run being interrupted takes nothing more in: the next one gets everything still queued.
+        if interruption == nil { changeQueue { $0.steer(message.prompt) } }
+        return message.entryId
+    }
+
+    /// The first message names the chat right away, not when the run ends.
+    private func nameChat(after sent: SentMessage) {
+        guard conversation.title == "New chat", let title = Conversation.title(for: [.user(sent.summary)]) else { return }
+        conversation.title = title
+        if !sent.text.isEmpty { generateTitle(firstMessage: sent.text, fallback: title) }
+    }
+
+    /// Changes the agent's own queue of messages, after the changes asked for before.
+    private func changeQueue(_ change: @escaping @Sendable (isolated Agent) -> Void) {
+        let previous = queueChange
+        queueChange = Task {
+            await previous?.value
+            await agent.configure(change)
+        }
+    }
+
+    /// Starts a run with the first queued message; the others steer it. With `cut`, the agent's transcript is first
+    /// replaced by the shorter `messages`.
+    private func runQueued(cut: Bool = false) {
+        guard let message = queued.first else { return }
         isRunning = true
+        startingId = message.id
         startRun()
+        // Everything not taken in is in `queued`, so the agent's queue is made from it again.
+        let others = queued.dropFirst().map(\.prompt)
+        changeQueue { agent in
+            agent.clearQueues()
+            for prompt in others { agent.steer(prompt) }
+        }
+        let queueChange = queueChange
+        let transcript = cut ? promptMessages + messages : nil
         runTask = Task {
             await setupTask?.value
+            await queueChange?.value
             // The previous run reports its end before the agent is idle.
             await agent.waitForIdle()
             do {
+                if let transcript { try await agent.setMessages(transcript) }
                 // The workspace files may have changed since the last run, in the Files app or another conversation.
                 let transcript = await agent.state.messages
                 let (tools, update) = workspaceState(transcript: transcript)
                 await agent.setTools(tools)
                 let marker = await compactionIfNeeded(transcript: transcript)
-                try await agent.prompt((update.map { [$0] } ?? []) + (marker.map { [$0] } ?? []) + [prompt])
+                try await agent.prompt((update.map { [$0] } ?? []) + (marker.map { [$0] } ?? []) + [message.prompt])
             } catch {
                 queued.removeAll { $0.id == message.id }
                 notice = error.localizedDescription
                 finishRun()
             }
         }
+    }
+
+    // MARK: Interrupting, editing and forking
+
+    /// Whether a queued message can go ahead of the run in progress: not the one the run is starting with, nor one
+    /// already going.
+    public func canSendNow(_ entryId: String) -> Bool {
+        guard isRunning, let message = queued.first(where: { $0.entryId == entryId }) else { return false }
+        return message.id != startingId && message.id != interruption?.id
+    }
+
+    /// Stops what the agent is doing and gives it a queued message at once, ahead of the others still queued.
+    public func sendNow(_ entryId: String) {
+        guard canSendNow(entryId), let index = queued.firstIndex(where: { $0.entryId == entryId }) else { return }
+        let message = queued.remove(at: index)
+        queued.insert(message, at: 0)
+        interrupt(Interruption(id: message.id, cut: interruption?.cut))
+    }
+
+    /// Stops the run in progress for a message; `finishRun` then starts the next one with it.
+    private func interrupt(_ interruption: Interruption) {
+        self.interruption = interruption
+        Task {
+            // Again until the run ends: a stop before its first request has nothing to stop yet.
+            while self.interruption?.id == interruption.id {
+                onStop?()
+                abortRun()
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
+    /// Ends the agent's run, leaving the messages it hasn't taken in to the next one: a run being stopped would take
+    /// one in and never answer it.
+    private func abortRun() {
+        changeQueue { agent in
+            guard agent.isRunning else { return }
+            agent.clearQueues()
+            agent.abort()
+        }
+    }
+
+    /// Where the user's own message with this entry id is in the transcript; nil for queued ones and other chats' agents'.
+    private func index(ofUserMessage entryId: String) -> Int? {
+        messages.indices.first { index in
+            guard case let .llm(.user(user)) = messages[index], userEntryId(user, at: index, queuedIds: queuedIds) == entryId else { return false }
+            return SentMessage(user.content).sender == nil
+        }
+    }
+
+    /// The text of a message the user can edit or fork the chat from; nil when it can't be.
+    public func editableText(_ entryId: String) -> String? {
+        guard let index = index(ofUserMessage: entryId), case let .llm(.user(user)) = messages[index] else { return nil }
+        return SentMessage(user.content).text
+    }
+
+    /// Sends an earlier message again with other text, in place of it and everything after it, queued messages
+    /// included. Its files stay with it. What the agent did in between isn't undone. A run in progress is stopped first.
+    /// Returns the chat entry id the message shows under from now on.
+    @discardableResult
+    public func edit(_ entryId: String, text: String) throws -> String {
+        guard let index = index(ofUserMessage: entryId), case let .llm(.user(user)) = messages[index] else { throw MessageNotFound() }
+        let sent = SentMessage(
+            text: text.trimmingCharacters(in: .whitespacesAndNewlines), files: SentMessage(user.content).files)
+        let images = user.content.compactMap { if case let .image(image) = $0 { image } else { nil } }
+        let message = QueuedMessage(text: sent.text, files: sent.files, images: images)
+        notice = nil
+        askers = [:]
+        nameChat(after: sent)
+        queued = [message]
+        if isRunning {
+            interrupt(Interruption(id: message.id, cut: index))
+        } else {
+            cutTranscript(at: index)
+            runQueued(cut: true)
+        }
         return message.entryId
+    }
+
+    private func cutTranscript(at index: Int) {
+        messages = Array(messages.prefix(index))
+        queuedIds = queuedIds.filter { $0.key < index }
+        rewinds += 1
+    }
+
+    /// A new conversation with this one's transcript up to a message, that message included, for `edit` to replace in
+    /// a session of its own; `entryId` is the message's there. This conversation goes on as it is.
+    public func fork(at entryId: String) throws -> (conversation: Conversation, entryId: String) {
+        guard let index = index(ofUserMessage: entryId), case let .llm(.user(user)) = messages[index] else { throw MessageNotFound() }
+        let kept = Array(messages[...index])
+        var fork = Conversation(messages: kept, model: conversation.model)
+        // One without anything before the message is named after what's sent.
+        if kept.contains(where: { $0.assistant != nil }) {
+            fork.title = conversation.title.hasPrefix("Fork of ") ? conversation.title : "Fork of \(conversation.title)"
+        }
+        // The agents its agent started before then, so it can go on with them.
+        let calls = Set(kept.flatMap { $0.assistant?.toolCalls.map(\.id) ?? [] })
+        for var subagent in conversation.subagents ?? [] {
+            subagent.callIds.removeAll { !calls.contains($0) }
+            guard !subagent.callIds.isEmpty else { continue }
+            try store.subagents(of: fork.id).save(store.subagents(of: conversation.id).load(subagent.id))
+            fork.subagents = (fork.subagents ?? []) + [subagent]
+        }
+        return (fork, userEntryId(user, at: index, queuedIds: [:]))
     }
 
     /// Asks the model for a short title, beside the run, and uses it unless the title changed meanwhile. A failure
@@ -619,8 +771,15 @@ public final class AgentSession {
         isRunning = true
         startRun()
         messages = retryTranscript(messages)
+        let waiting = queued.map(\.prompt)
+        changeQueue { agent in
+            agent.clearQueues()
+            for prompt in waiting { agent.steer(prompt) }
+        }
+        let queueChange = queueChange
         runTask = Task {
             await setupTask?.value
+            await queueChange?.value
             await agent.waitForIdle()
             do {
                 try await agent.setMessages(retryTranscript(await agent.state.messages))
@@ -653,7 +812,7 @@ public final class AgentSession {
     public func stop() {
         // Only while running: an idle conversation's Stop (or delete) mustn't cut off another's request.
         if isRunning { onStop?() }
-        Task { await agent.abort() }
+        abortRun()
     }
 
     /// Stops for good, with its subagents, and saves nothing more: a run that's still ending would bring the deleted
@@ -973,7 +1132,8 @@ public final class AgentSession {
         case let .messageEnd(message):
             streamingMessage = nil
             messages.append(message)
-            if case let .llm(.user(user)) = message, let index = queued.firstIndex(where: { $0.sent == SentMessage(user.content) }) {
+            // With a cut coming, what the run still takes in goes with it, and the queued message is the one to keep.
+            if interruption?.cut == nil, case let .llm(.user(user)) = message, let index = queued.firstIndex(where: { $0.sent == SentMessage(user.content) }) {
                 queuedIds[messages.count - 1] = queued[index].id
                 queued.remove(at: index)
             }
@@ -1003,14 +1163,17 @@ public final class AgentSession {
     /// Ends the run in the UI and saves. Runs as the `agentEnd` event is handled, so every message event of the run
     /// has been applied: the event stream is the only source of `messages`.
     private func finishRun() {
+        let interruption = interruption
         // A response that failed on the model's window is retried once over a compacted conversation.
-        if isRunning, !recoveredFromOverflow, let last = messages.last?.assistant, last.stopReason == .error, isOverflow(last) {
+        if isRunning, interruption == nil, !recoveredFromOverflow, let last = messages.last?.assistant, last.stopReason == .error, isOverflow(last) {
             recoveredFromOverflow = true
             runTask = Task {
                 if await !recoverFromOverflow() { finishRun() }
             }
             return
         }
+        self.interruption = nil
+        if let cut = interruption?.cut { cutTranscript(at: cut) }
         isRunning = false
         streamingMessage = nil
         runningToolCalls = []
@@ -1020,22 +1183,19 @@ public final class AgentSession {
             conversation.title = title
         }
         save()
-        // A message sent after the agent last checked for steering starts the next run.
-        if !queued.isEmpty {
-            isRunning = true
-            startRun()
-            runTask = Task {
-                await agent.waitForIdle()
-                do {
-                    try await agent.continueRun()
-                } catch {
-                    queued = []
-                    notice = error.localizedDescription
-                    finishRun()
-                }
-            }
+        guard !isDiscarded else { return }
+        // The run took the message in just as it was interrupted for it: it still gets its answer.
+        if let interruption, !queued.contains(where: { $0.id == interruption.id }), messages.last?.assistant?.stopReason == .aborted {
+            retry()
+            return
         }
+        // Messages the run didn't take in start the next one.
+        runQueued(cut: interruption?.cut != nil)
     }
+}
+
+struct MessageNotFound: LocalizedError {
+    var errorDescription: String? { "That message is no longer in the chat." }
 }
 
 extension AgentMessage {

@@ -8,11 +8,16 @@ import SwiftUI
 /// A conversation with the agent: stupid chatkit's chat screen, with Stop while the agent works and the model
 /// menu.
 struct AgentChatView: View {
+    /// The chatkit account of the chats on this device.
+    static let accountId = "local"
+
     @Bindable var session: AgentSession
     /// A subagent's chat, which can only be read.
     var isSubagent = false
     /// Opens the chat of an agent this one started.
     var openSubagent: (UUID) -> Void = { _ in }
+    /// Opens a chat forked from this one.
+    var openFork: (UUID) -> Void = { _ in }
     @Environment(AppModel.self) private var app
     @State private var choosingModel = false
     @State private var showsSubagents = false
@@ -20,7 +25,7 @@ struct AgentChatView: View {
     @State private var approvals = ActionApprovalPresenter()
 
     var body: some View {
-        AgentChatScreen(session: session, app: app, isReadOnly: isSubagent, showsInfo: $showsInfo)
+        AgentChatScreen(session: session, app: app, isReadOnly: isSubagent, showsInfo: $showsInfo, openFork: openFork)
             .id(session.conversation.id)
             .toolbar {
                 if !isSubagent {
@@ -64,10 +69,10 @@ private struct AgentChatScreen: View {
     /// The message an image on the info screen goes to, once the chat is back on screen.
     @State private var messageToShow: String?
 
-    init(session: AgentSession, app: AppModel, isReadOnly: Bool, showsInfo: Binding<Bool>) {
+    init(session: AgentSession, app: AppModel, isReadOnly: Bool, showsInfo: Binding<Bool>, openFork: @escaping (UUID) -> Void) {
         self.session = session
         _showsInfo = showsInfo
-        _viewModel = StateObject(wrappedValue: AdapterChatViewModel(adapter: AgentChatAdapter(session: session, app: app, isReadOnly: isReadOnly), accountId: "local"))
+        _viewModel = StateObject(wrappedValue: AdapterChatViewModel(adapter: AgentChatAdapter(session: session, app: app, isReadOnly: isReadOnly, openFork: openFork), accountId: AgentChatView.accountId))
     }
 
     var body: some View {
