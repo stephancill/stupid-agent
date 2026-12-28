@@ -11,6 +11,16 @@ import Testing
         #expect(state.entries?.first?.isWorking == true)
         let idle = try JSONDecoder().decode(RemoteChatState.self, from: Data(#"{"status":"idle","entries":null,"request":null,"turn":""}"#.utf8))
         #expect(idle.entries == nil)
+        #expect(idle.context == nil)
+    }
+
+    @Test func context() throws {
+        func context(_ json: String) throws -> RemoteChatContext? {
+            try JSONDecoder().decode(RemoteChatState.self, from: Data(#"{"status":"idle","turn":"t","context":\#(json)}"#.utf8)).context
+        }
+        #expect(try context(#"{"used":50000,"window":200000}"#)?.fraction == 0.25)
+        #expect(try context(#"{"used":50000}"#) == RemoteChatContext(used: 50000, window: nil))
+        #expect(try context(#"{"used":50000}"#)?.fraction == nil)
     }
 
     @Test func holdsBackTextBeingWritten() throws {

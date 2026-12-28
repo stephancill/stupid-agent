@@ -198,7 +198,7 @@ struct ModelMenu: View {
 }
 
 /// How full the model's context is, as an arc just inside the edge of a bar button: only the used part is drawn. Nothing shows for an empty chat.
-private struct ContextRing: View {
+struct ContextRing: View {
     let fraction: Double
 
     private static let size: CGFloat = 38

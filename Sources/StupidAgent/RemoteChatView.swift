@@ -147,6 +147,8 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     /// The agents it started.
     private(set) var subagents: [RemoteSubagent] = []
     var workingSubagents: Int { subagents.count { $0.working } }
+    /// How full its model's context is.
+    private(set) var context: RemoteChatContext?
     /// The models the agent can work with, once they've loaded.
     private(set) var models: RemoteModels?
     private(set) var modelsError: String?
@@ -458,6 +460,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         let asked = new.request?.id == answeredRequest ? nil : new.request
         if request != asked { request = asked }
         if subagents != new.agents ?? [] { subagents = new.agents ?? [] }
+        if context != new.context { context = new.context }
         do {
             let entries = new.entries ?? []
             // A turn on messages sent during the last one can start before the last one's end arrives.

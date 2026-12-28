@@ -5,6 +5,7 @@ import SwiftUI
 
 /// The brain at the top right of a chat on a connection: the agent's models, or the recent ones and "Choose Model…"
 /// when it has many. A choice applies to this chat from its next message on.
+/// The ring around it is how much of the model's context the chat takes, where the computer tells.
 struct RemoteModelMenu: View {
     let chat: RemoteChatAdapter
     @State private var choosing = false
@@ -46,15 +47,29 @@ struct RemoteModelMenu: View {
             } else {
                 Text("Loading Models…")
             }
+            if let contextText {
+                Section { Text(contextText) }
+            }
         } label: {
             Image(systemName: "brain")
         }
+        .overlay {
+            ContextRing(fraction: chat.context?.fraction ?? 0)
+        }
         .accessibilityLabel("Model")
+        .accessibilityValue(contextText ?? "")
         .sheet(isPresented: $choosing) {
             if let models = chat.models {
                 RemoteModelPicker(models: models, selected: chat.model) { chat.choose($0) }
             }
         }
+    }
+
+    /// "Context: 84K of 200K", or only what's used while the model's size isn't known.
+    private var contextText: String? {
+        guard let context = chat.context else { return nil }
+        func short(_ tokens: Int) -> String { tokens.formatted(.number.notation(.compactName)) }
+        return "Context: \(short(context.used))" + (context.window.map { " of \(short($0))" } ?? "")
     }
 
     /// Every model when there are few; else the recent ones and the chat's.

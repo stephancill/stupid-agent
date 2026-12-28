@@ -45,6 +45,24 @@ public struct RemoteSubagent: Decodable, Hashable, Identifiable, Sendable {
     public var updated: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
 }
 
+/// How full the context of a chat's model is, in tokens.
+public struct RemoteChatContext: Decodable, Hashable, Sendable {
+    public let used: Int
+    /// How much the model takes in, when the computer knows.
+    public let window: Int?
+
+    public init(used: Int, window: Int?) {
+        self.used = used
+        self.window = window
+    }
+
+    /// The used part, or nil without a window to compare it to.
+    public var fraction: Double? {
+        guard let window, window > 0 else { return nil }
+        return min(1, Double(used) / Double(window))
+    }
+}
+
 /// What the agent is doing in a chat now.
 public struct RemoteChatState: Decodable, Equatable, Sendable {
     public enum Status: String, Decodable, Sendable { case idle, running, waiting }
@@ -66,6 +84,8 @@ public struct RemoteChatState: Decodable, Equatable, Sendable {
     public let turn: String
     /// The agents it started, the working ones first.
     public let agents: [RemoteSubagent]?
+    /// Nil before the first answer, and from agents and older computers that don't tell.
+    public let context: RemoteChatContext?
 
     /// The turn's rows without the text the agent is still writing, which shows whole once the agent moves past it or
     /// the turn ends. A message sent meanwhile comes after the text but doesn't end it.
