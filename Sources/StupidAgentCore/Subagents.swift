@@ -7,7 +7,7 @@ public let subagentToolName = "subagent"
 
 /// What a subagent is for, which decides its tools.
 public enum SubagentType: String, Codable, CaseIterable, Sendable {
-    /// Does whole pieces of work, with the main agent's tools except those that use the screen.
+    /// Does whole pieces of work, with the main agent's tools except those that use the screen and `chats`.
     case general
     /// Finds things out and changes nothing.
     case explore
@@ -62,7 +62,7 @@ struct SubagentRole {
     /// The conversation it works for, left out of its `conversations` tool, and where the user's conversations are.
     var parent: UUID
     var parentStore: ConversationStore
-    /// The parent's transcript: what the user asked for, which its reviewer judges its actions by.
+    /// The parent's transcript, after that of a chat it works for: what the user asked for, which its reviewer judges its actions by.
     var parentTranscript: @MainActor () -> [AgentMessage]
 }
 
@@ -94,7 +94,7 @@ func subagentTool(launcher: SubagentLauncher) -> AgentTool {
         means reading a lot to find a little, or when separate pieces of work can be done at the same time: call it \
         several times in one response and the agents work together. Don't use it for what you can do in a few calls yourself.
         Agents:
-        - general: does whole pieces of work. It has your tools except the browser, views, widget previews and subagent.
+        - general: does whole pieces of work. It has your tools except the browser, views, widget previews, chats and subagent.
         - explore: finds things out in files, the web and earlier conversations. It can't change anything.
         Say in prompt everything it needs: the goal, what you know already, paths, and what to report back. Tell it \
         whether to change things or only look. Give agents that work together different files. The user doesn't see \

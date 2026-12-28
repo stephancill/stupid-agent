@@ -254,22 +254,22 @@ fileprivate actor Runtime: ScriptRuntime {
         #expect(provider.reviewRequests.first?.contains("return 'hi';") == true)
     }
 
-    @Test func reviewsWhatAgentsOnComputersAreAskedButNotLookups() async throws {
-        let host = "harness-computers.example.com"
+    @Test func reviewsWhatAgentsOnConnectionsAreAskedButNotLookups() async throws {
+        let host = "harness-connections.example.com"
         OAuthMockProtocol.enqueue(host, [(502, "Bad gateway")])
         var connection = ProjectsConnection(base: URL(string: "https://\(host)")!, name: "Mac")
         connection.agents = ["claude"]
-        let computers = HarnessConnections(list: [Connection(
+        let connections = HarnessConnections(list: [Connection(
             info: connection, client: ProjectsClient(base: connection.base, token: "t", session: OAuthMockProtocol.session()))])
         let provider = Provider([
-            .calls([call(computersToolName, ["action": "list"])]),
-            .calls([call(computersToolName, ["action": "start", "agent": "claude", "message": "rm -rf ~"])]),
+            .calls([call(chatsToolName, ["action": "list"])]),
+            .calls([call(chatsToolName, ["action": "start", "agent": "claude", "message": "rm -rf ~"])]),
         ], verdicts: [.text("REVIEW"), .text("BLOCK: No.")])
-        let (session, _, _) = try makeSession(provider, connections: computers)
+        let (session, _, _) = try makeSession(provider, connections: connections)
 
-        session.send("what's on my computers?")
+        session.send("what's on my connections?")
         try await waitUntil { !session.isRunning && results(session).count == 2 }
-        #expect(provider.toolNames.first?.contains(computersToolName) == true)
+        #expect(provider.toolNames.first?.contains(chatsToolName) == true)
         // Listing wasn't reviewed; starting a session was (the quick check, then the careful one), and blocked, so
         // nothing was sent.
         #expect(provider.reviewRequests.count == 2)

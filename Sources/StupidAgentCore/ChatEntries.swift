@@ -31,8 +31,10 @@ public struct ChatEntry: Identifiable, Hashable, Sendable {
     public var isStreaming: Bool
     /// A notice for a failed response, which can be retried.
     public var isError: Bool
+    /// The chat whose agent sent a user message; nil when the user wrote it.
+    public var sender: ChatSender?
 
-    public init(id: String, kind: Kind, text: String? = nil, files: [String] = [], toolImages: [ToolImage] = [], steps: [ChatStep] = [], timestamp: Date, isSending: Bool = false, isStreaming: Bool = false, isError: Bool = false) {
+    public init(id: String, kind: Kind, text: String? = nil, files: [String] = [], toolImages: [ToolImage] = [], steps: [ChatStep] = [], timestamp: Date, isSending: Bool = false, isStreaming: Bool = false, isError: Bool = false, sender: ChatSender? = nil) {
         self.id = id
         self.kind = kind
         self.text = text
@@ -43,6 +45,7 @@ public struct ChatEntry: Identifiable, Hashable, Sendable {
         self.isSending = isSending
         self.isStreaming = isStreaming
         self.isError = isError
+        self.sender = sender
     }
 }
 
@@ -115,6 +118,7 @@ public struct ToolCallItem: Hashable, Sendable {
         case skillToolName: "Load skill"
         case subagentToolName: "Agent:"
         case conversationsToolName: "Search conversations"
+        case chatsToolName: Self.chatsVerb(arguments["action"]?.stringValue ?? "")
         case "create_reminder": "Add reminder"
         case "list_reminders": "List reminders"
         case "create_event": "Add event"
@@ -126,6 +130,20 @@ public struct ToolCallItem: Hashable, Sendable {
         default: name
         }
         return summary.isEmpty ? verb : "\(verb) \(summary)"
+    }
+
+    private static func chatsVerb(_ action: String) -> String {
+        switch action {
+        case "list": "List chats"
+        case "read": "Read chat"
+        case "start": "Start chat:"
+        case "send": "Message chat:"
+        case "wait": "Wait for chat"
+        case "answer": "Answer chat:"
+        case "stop": "Stop chat"
+        case "models": "List models"
+        default: "Chats"
+        }
     }
 }
 
@@ -234,7 +252,7 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
             let sent = SentMessage(user.content)
             // A message sent in this session keeps the id it was queued under.
             let id = queuedIds[index].map(QueuedMessage.entryId(for:)) ?? "u\(index)-\(user.timestamp)"
-            entries.append(ChatEntry(id: id, kind: .user, text: sent.text, files: sent.files, timestamp: date(user.timestamp)))
+            entries.append(ChatEntry(id: id, kind: .user, text: sent.text, files: sent.files, timestamp: date(user.timestamp), sender: sent.sender))
         case let .llm(.assistant(assistant)):
             appendAssistant(assistant, id: "a\(index)-\(assistant.timestamp)", streaming: false)
         // The model now sees a summary of what's above; the chat still shows all of it.
@@ -248,12 +266,12 @@ public func chatEntries(messages: [AgentMessage], streaming: AssistantMessage?, 
         appendAssistant(streaming, id: "a\(messages.count)-\(streaming.timestamp)", streaming: true)
     }
     for message in queued {
-        entries.append(ChatEntry(id: message.entryId, kind: .user, text: message.text, files: message.files, timestamp: message.date, isSending: true))
+        entries.append(ChatEntry(id: message.entryId, kind: .user, text: message.text, files: message.files, timestamp: message.date, isSending: true, sender: message.sender))
     }
     return entries
 }
 
-/// A message the user sent that the agent hasn't taken in yet: a new prompt about to start, or one steering a run
+/// A message the user, or another chat's agent, sent that the agent hasn't taken in yet: a new prompt about to start, or one steering a run
 /// that waits for the current tool calls.
 public struct QueuedMessage: Identifiable, Hashable, Sendable {
     public let id: UUID
@@ -261,16 +279,19 @@ public struct QueuedMessage: Identifiable, Hashable, Sendable {
     /// The workspace paths of the files sent with it.
     public let files: [String]
     public let date: Date
+    /// The chat whose agent sent it; nil when the user did.
+    public let sender: ChatSender?
 
-    public init(id: UUID = UUID(), text: String, files: [String] = [], date: Date = Date()) {
+    public init(id: UUID = UUID(), text: String, files: [String] = [], date: Date = Date(), sender: ChatSender? = nil) {
         self.id = id
         self.text = text
         self.files = files
         self.date = date
+        self.sender = sender
     }
 
     var sent: SentMessage {
-        SentMessage(text: text, files: files)
+        SentMessage(text: text, files: files, sender: sender)
     }
 
     /// The chat entry id it shows under, while queued and after the agent takes it in.
@@ -302,6 +323,14 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
     case subagentToolName: arguments["description"]?.stringValue ?? ""
     case skillToolName: arguments["name"]?.stringValue ?? ""
     case conversationsToolName: arguments["query"]?.stringValue ?? ""
+    // What the chat is told; the id says nothing to the user.
+    case chatsToolName:
+        switch arguments["action"]?.stringValue {
+        case "start", "send":
+            (arguments["message"]?.stringValue ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        case "answer": arguments["choice"]?.stringValue ?? ""
+        default: ""
+        }
     case "create_reminder", "create_event": arguments["title"]?.stringValue ?? ""
     case "set_alarm", "set_timer": arguments["label"]?.stringValue ?? ""
     // The command itself, on one line.
@@ -356,7 +385,7 @@ public func stepsSummary(_ steps: [ChatStep]) -> String {
 }
 
 private enum StepKind: Hashable {
-    case thought, read, change, memory, explore, webSearch, webPage, code, command, apiLookup, browser, query, view, viewUse, widget, subagent, other
+    case thought, read, change, memory, explore, webSearch, webPage, code, command, apiLookup, browser, query, view, viewUse, widget, subagent, chat, other
 
     init(_ step: ChatStep) {
         guard case let .tool(call) = step else {
@@ -378,6 +407,7 @@ private enum StepKind: Hashable {
         case useViewToolName: .viewUse
         case previewWidgetToolName: .widget
         case subagentToolName: .subagent
+        case chatsToolName: .chat
         default: .other
         }
     }
@@ -401,6 +431,7 @@ private enum StepKind: Hashable {
         case .viewUse: "tried the view"
         case .widget: one ? "previewed a widget" : "previewed \(count) widgets"
         case .subagent: one ? "used an agent" : "used \(count) agents"
+        case .chat: "worked with other chats"
         case .other: one ? "used a tool" : "used \(count) tools"
         }
     }

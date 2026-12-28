@@ -24,38 +24,48 @@ public struct MessageAttachment: Hashable, Sendable {
 /// The workspace folder sent files are saved in.
 public let attachmentsFolder = "attachments"
 
-/// A user message as the user wrote it: the text and the workspace paths of the files sent with it. The files are
+/// A user message as it was written: the text and the workspace paths of the files sent with it, and the chat it came
+/// from when another chat's agent sent it. The files are
 /// named in a text block of their own, so the model reads where they are and the chat shows them as files rather
 /// than as text.
 public struct SentMessage: Hashable, Sendable {
     public var text: String
     public var files: [String]
+    /// Nil when the user wrote it.
+    public var sender: ChatSender?
 
     static let opening = "<attached_files>"
     static let closing = "</attached_files>"
 
-    public init(text: String, files: [String] = []) {
+    public init(text: String, files: [String] = [], sender: ChatSender? = nil) {
         self.text = text
         self.files = files
+        self.sender = sender
     }
 
     /// Reads a user message's content back.
     public init(_ content: [UserContent]) {
         var texts: [String] = []
         var files: [String] = []
-        for case let .text(block) in content {
-            if let named = Self.files(in: block.text) {
+        var sender: ChatSender?
+        for (index, content) in content.enumerated() {
+            guard case let .text(block) = content else { continue }
+            // Only the first block says it: one further on is part of what was written.
+            if index == 0, let from = ChatSender(block: block.text) {
+                sender = from
+            } else if let named = Self.files(in: block.text) {
                 files += named
             } else {
                 texts.append(block.text)
             }
         }
-        self.init(text: texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), files: files)
+        self.init(text: texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), files: files, sender: sender)
     }
 
-    /// The message's content for the model: the text, the block naming the files, then the images.
+    /// The message's content for the model: who sent it if not the user, the text, the block naming the files, then the
+    /// images.
     func content(images: [ImageContent]) -> [UserContent] {
-        var content: [UserContent] = []
+        var content: [UserContent] = sender.map { [.text(TextContent(text: $0.block))] } ?? []
         if !text.isEmpty { content.append(.text(TextContent(text: text))) }
         if !files.isEmpty {
             let lines = [Self.opening, "Files the user attached, saved in the workspace:"] + files + [Self.closing]

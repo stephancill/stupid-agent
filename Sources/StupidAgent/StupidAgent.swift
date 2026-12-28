@@ -503,6 +503,7 @@ final class AppModel {
             deviceActions: DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) }),
             // Sessions on the connections in Settings → Connections.
             connections: projects.directory,
+            chats: self,
             // The account and the on-device setting are read per request, so a session follows its model, Settings and
             // the connection as they change.
             requestSettings: requestSettings,
@@ -544,6 +545,26 @@ final class AppModel {
             .write(to: documents.appendingPathComponent(AgentFiles.instructions), options: .withoutOverwriting)
         UserDefaults.standard.set(true, forKey: marker)
     }
+}
+
+/// This iPhone's chats as the agent's `chats` tool sees them.
+extension AppModel: ChatDirectory {
+    var savedChats: [ConversationSummary] {
+        store.list().filter { !archived.contains(.conversation($0)) }
+    }
+
+    func openChat(_ id: UUID) -> AgentSession? { openSession(for: id) }
+
+    func chat(_ id: UUID) -> AgentSession? { session(for: id) }
+
+    func newChat() throws -> AgentSession {
+        guard isConfigured, let session = session(for: newConversation()) else {
+            throw AssistantError("No model is set up for new chats. The user can choose one in Settings.")
+        }
+        return session
+    }
+
+    func chatStarted() { refresh() }
 }
 
 #endif

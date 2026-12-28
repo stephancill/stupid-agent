@@ -331,7 +331,7 @@ final class ProjectsStore {
         return ProjectsClient(base: connection.info.base, token: token)
     }
 
-    /// The connections as the agent's `computers` tool sees them.
+    /// The connections as the agent's `chats` tool sees them.
     var directory: any ConnectionDirectory { Directory(store: self) }
 
     private struct Directory: ConnectionDirectory {

@@ -2,7 +2,7 @@ import Foundation
 import PiAI
 import PiTools
 
-/// Who decides about the actions that are reviewed: code, commands, messages to agents on computers, and changes to
+/// Who decides about the actions that are reviewed: code, commands, messages to other chats, and changes to
 /// what steers the agent.
 public enum ActionReviewMode: String, Codable, CaseIterable, Sendable {
     /// A model (`ActionReviewer`).
@@ -38,7 +38,8 @@ public struct ActionApproval: Identifiable, Equatable, Sendable {
     /// Whether the conversation read text from the web or another computer, which can try to steer the agent.
     public var readUntrusted: Bool
 
-    public init(_ action: ReviewedAction, purpose: String? = nil, subagent: String? = nil, readUntrusted: Bool = false) {
+    /// `chat` is the title of the chat an action is about, whose id says nothing to the user.
+    public init(_ action: ReviewedAction, purpose: String? = nil, subagent: String? = nil, readUntrusted: Bool = false, chat: String? = nil) {
         let arguments = action.arguments
         func text(_ key: String) -> String { arguments[key]?.stringValue ?? "" }
         var parts: [Part]
@@ -63,8 +64,17 @@ public struct ActionApproval: Identifiable, Equatable, Sendable {
         case browserToolName:
             title = text("action") == "upload" ? "Upload File?" : "Read Clipboard?"
             parts = action.files.map { Part(label: $0.key.capitalized, text: $0.value) }
+        case chatsToolName:
+            title = switch text("action") {
+            case "start": "Start Chat?"
+            case "send": "Send Message?"
+            case "answer": "Answer Request?"
+            case "stop": "Stop Chat?"
+            default: "Use Chats?"
+            }
+            parts = chat.map { [Part(label: "Chat", text: $0)] } ?? []
         default:
-            title = action.tool == computersToolName ? "Use Computer?" : "Allow \(action.tool)?"
+            title = "Allow \(action.tool)?"
             parts = []
         }
         // Whatever the cases above don't show, so nothing the call does is left out.

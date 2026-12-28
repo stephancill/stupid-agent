@@ -73,16 +73,18 @@ public func conversationsTool(store: ConversationStore, current: UUID) -> AgentT
     }
 }
 
-/// What the user and the agent said, in order, without tool calls, their results or thinking.
-func spokenTurns(_ messages: [AgentMessage]) -> [(speaker: String, text: String)] {
+/// What the user and the agent said, in order, without tool calls, their results or thinking. A message another chat's
+/// agent sent is that chat's.
+func spokenTurns(_ messages: [AgentMessage], agent: String = "You") -> [(speaker: String, text: String)] {
     messages.compactMap { message in
         switch message {
         case let .llm(.user(user)):
-            let text = SentMessage(user.content).summary.trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? nil : ("User", text)
+            let sent = SentMessage(user.content)
+            let text = sent.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : (sent.sender.map { "Chat \u{201C}\($0.title)\u{201D}" } ?? "User", text)
         case let .llm(.assistant(assistant)):
             let text = assistant.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? nil : ("You", text)
+            return text.isEmpty ? nil : (agent, text)
         default:
             return nil
         }

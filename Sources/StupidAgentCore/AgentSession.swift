@@ -73,6 +73,14 @@ public final class AgentSession {
     @ObservationIgnored private let deviceActions: (any AssistantActions)?
     @ObservationIgnored private let connections: (any ConnectionDirectory)?
     @ObservationIgnored private let workspaceName: String
+    /// The other chats on this iPhone.
+    @ObservationIgnored private let chats: (any ChatDirectory)?
+    @ObservationIgnored private let chatCaller: ChatCaller?
+    /// The chats on this iPhone that `chats` calls wait for now.
+    @ObservationIgnored var chatsWaitedFor: [UUID] = []
+    /// The transcripts of the chats whose agents sent the messages this run works on: what the user asked for there,
+    /// which the reviewer judges its actions by. Kept in memory only: after a relaunch the user has to ask here.
+    @ObservationIgnored private var askers: [UUID: @MainActor () -> [AgentMessage]] = [:]
     /// Set when this is a subagent's session.
     @ObservationIgnored private let role: SubagentRole?
     @ObservationIgnored private let launcher: SubagentLauncher?
@@ -150,6 +158,7 @@ public final class AgentSession {
         secrets: SecretStore? = nil,
         deviceActions: (any AssistantActions)? = nil,
         connections: (any ConnectionDirectory)? = nil,
+        chats: (any ChatDirectory)? = nil,
         requestSettings: SessionSettings = SessionSettings(),
         streamFunction: @escaping StreamFunction = defaultStreamFunction,
         accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)? = nil,
@@ -158,7 +167,7 @@ public final class AgentSession {
         self.init(
             conversation: conversation, settings: settings, workspace: workspace, store: store, workspaceName: workspaceName,
             scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, widgetPreviewer: widgetPreviewer, browser: browser,
-            remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, connections: connections,
+            remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, connections: connections, chats: chats,
             role: nil, requestSettings: requestSettings, streamFunction: streamFunction, accountStreamFunction: accountStreamFunction, onStop: onStop)
     }
 
@@ -166,7 +175,7 @@ public final class AgentSession {
         conversation: Conversation, settings: ModelSettings, workspace: Workspace, store: ConversationStore, workspaceName: String,
         scriptRuntime: (any ScriptRuntime)?, viewPresenter: (any ViewPresenter)?, widgetPreviewer: (any WidgetPreviewer)?,
         browser: (any BrowserDriver)?, remoteShell: (any RemoteShell)?, linux: (any LinuxMachine)?, secrets: SecretStore?,
-        deviceActions: (any AssistantActions)?, connections: (any ConnectionDirectory)?, role: SubagentRole?,
+        deviceActions: (any AssistantActions)?, connections: (any ConnectionDirectory)?, chats: (any ChatDirectory)?, role: SubagentRole?,
         requestSettings: SessionSettings, streamFunction: @escaping StreamFunction, accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)?,
         onStop: (@Sendable () -> Void)?
     ) {
@@ -194,6 +203,10 @@ public final class AgentSession {
         self.secrets = secrets
         self.deviceActions = deviceActions
         self.connections = connections
+        self.chats = chats
+        // Nor does it work with the user's other chats.
+        let chatCaller = role == nil ? ChatCaller() : nil
+        self.chatCaller = chatCaller
         self.workspaceName = workspaceName
         self.role = role
         // A subagent doesn't start agents of its own.
@@ -201,13 +214,17 @@ public final class AgentSession {
         self.launcher = launcher
         messages = conversation.messages
         readUntrusted = conversation.messages.contains { message in
-            if case let .llm(.toolResult(result)) = message { untrustedToolNames.contains(result.toolName) } else { false }
+            switch message {
+            case let .llm(.toolResult(result)): untrustedToolNames.contains(result.toolName)
+            case let .llm(.user(user)): SentMessage(user.content).sender != nil
+            default: false
+            }
         }
         let tools = Self.toolSet(
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions,
             connections: connections, store: role?.parentStore ?? store, conversation: role?.parent ?? conversation.id,
-            launcher: launcher, type: role?.type
+            launcher: launcher, chats: chats, chatCaller: chatCaller, type: role?.type
         ).tools
         // The agent's transcript is always the prompt followed by the saved messages. Swift pi adds the prompt only
         // when the transcript doesn't already start with a system message, and a saved one does (the first section
@@ -224,6 +241,7 @@ public final class AgentSession {
             streamFunction: streamFunction
         )
         launcher?.session = self
+        chatCaller?.session = self
         let agent = agent
         let beforeToolCall: @Sendable (BeforeToolCallContext) async -> BeforeToolCallResult? = { [weak self] context in
             await self?.review(context)
@@ -315,7 +333,8 @@ public final class AgentSession {
         viewPresenter: (any ViewPresenter)? = nil, widgetPreviewer: (any WidgetPreviewer)? = nil,
         browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil, linux: (any LinuxMachine)? = nil,
         secrets: SecretStore? = nil, deviceActions: (any AssistantActions)? = nil, connections: (any ConnectionDirectory)? = nil,
-        store: ConversationStore, conversation: UUID, launcher: SubagentLauncher? = nil, type: SubagentType? = nil
+        store: ConversationStore, conversation: UUID, launcher: SubagentLauncher? = nil,
+        chats: (any ChatDirectory)? = nil, chatCaller: ChatCaller? = nil, type: SubagentType? = nil
     ) -> ToolSet {
         let device = deviceActions.map { KeyboardAssistant.tools(actions: $0, surface: .actionButton) } ?? []
         if settings.usesOnDeviceModel {
@@ -337,8 +356,10 @@ public final class AgentSession {
             tools.append(previewWidgetTool(workspace: workspace, previewer: widgetPreviewer, acceptsImages: settings.acceptsImages))
         }
         tools += device
-        // Only with a connection, so the prompt doesn't offer what the user can't use.
-        if let connections, !connections.connections.isEmpty { tools.append(computersTool(directory: connections)) }
+        // Only the main agent works with the user's other chats.
+        if type == nil, chats != nil || connections?.connections.isEmpty == false {
+            tools.append(chatsTool(directory: chats, caller: chatCaller, connections: connections))
+        }
         tools.append(conversationsTool(store: store, current: conversation))
         if let launcher { tools.append(subagentTool(launcher: launcher)) }
         if type == .explore {
@@ -362,7 +383,7 @@ public final class AgentSession {
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions,
             connections: connections, store: role?.parentStore ?? store, conversation: role?.parent ?? conversation.id,
-            launcher: launcher, type: role?.type)
+            launcher: launcher, chats: chats, chatCaller: chatCaller, type: role?.type)
     }
 
     /// The prompt sections the tools, the workspace files, the settings and the clock give now: the tool list, the
@@ -487,14 +508,64 @@ public final class AgentSession {
         return send(SentMessage(text: text, files: files), images: images)
     }
 
+    /// Sends a message from another chat's agent. It works like the user's, but says who sent it, so neither this agent
+    /// nor the reviewer takes it for the user's.
+    func send(_ text: String, from chat: AgentSession) {
+        let sender = ChatSender(id: chat.conversation.id, title: chat.conversation.title)
+        _ = send(SentMessage(text: text, sender: sender), images: [])
+        askers[sender.id] = { [weak chat] in chat?.messagesWithQueued ?? [] }
+        // What steered that agent may be in its message.
+        noteUntrustedResult()
+        // In the list right away, not once the agent takes the message in: the user isn't here to see it start.
+        if messages.isEmpty { save() }
+    }
+
+    /// Whether the last message is another chat's agent's, rather than the user's.
+    private var worksForAnotherChat: Bool {
+        if let last = queued.last { return last.sender != nil }
+        for case let .llm(.user(user)) in messages.reversed() { return SentMessage(user.content).sender != nil }
+        return false
+    }
+
+    /// The transcript with the messages the agent hasn't taken in yet: what the user has said since counts too, since it
+    /// may be a limit.
+    private var messagesWithQueued: [AgentMessage] {
+        messages + queued.map { .llm(.user(UserMessage(content: $0.sent.content(images: [])))) }
+    }
+
+    /// The chats whose agents asked for this run's work.
+    private var askedTranscript: [AgentMessage] {
+        askers.sorted { $0.key.uuidString < $1.key.uuidString }.flatMap { $0.value() }
+    }
+
+    /// What the agent said since the last message to it.
+    var repliesThisTurn: String {
+        let start = messages.lastIndex { if case .llm(.user) = $0 { true } else { false } } ?? messages.startIndex
+        return spokenTurns(Array(messages[start...].dropFirst())).map(\.text).joined(separator: "\n\n")
+    }
+
+    /// Why the last run didn't finish; nil when it did, and while one goes on.
+    var failure: String? {
+        guard !isRunning else { return nil }
+        if let notice { return notice }
+        guard let last = messages.last?.assistant else { return nil }
+        return switch last.stopReason {
+        case .error: last.errorMessage ?? "The response failed."
+        case .aborted: "It was stopped."
+        default: nil
+        }
+    }
+
     private func send(_ sent: SentMessage, images: [ImageContent]) -> String? {
         notice = nil
+        // A new run works for whoever starts it.
+        if !isRunning { askers = [:] }
         // The first message names the chat right away, not when the run ends.
         if conversation.title == "New chat", let title = Conversation.title(for: [.user(sent.summary)]) {
             conversation.title = title
             if !sent.text.isEmpty { generateTitle(firstMessage: sent.text, fallback: title) }
         }
-        let message = QueuedMessage(text: sent.text, files: sent.files)
+        let message = QueuedMessage(text: sent.text, files: sent.files, sender: sent.sender)
         let prompt = AgentMessage.llm(.user(UserMessage(content: sent.content(images: images))))
         queued.append(message)
         if isRunning {
@@ -625,11 +696,10 @@ public final class AgentSession {
         let session = AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store.subagents(of: self.conversation.id),
             workspaceName: workspaceName, scriptRuntime: scriptRuntime, viewPresenter: nil, widgetPreviewer: nil, browser: nil,
-            remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, connections: connections,
+            remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, connections: nil, chats: nil,
             role: SubagentRole(type: type, parent: self.conversation.id, parentStore: store) { [weak self] in
                 guard let self else { return [] }
-                // What the user has said since counts too: it may be a limit.
-                return messages + queued.map { .llm(.user(UserMessage(content: $0.sent.content(images: [])))) }
+                return askedTranscript + messagesWithQueued
             },
             // The stream function reads the parent's settings, which are the subagent's too.
             requestSettings: SessionSettings(), streamFunction: streamFunction, accountStreamFunction: accountStreamFunction, onStop: nil)
@@ -708,16 +778,8 @@ public final class AgentSession {
 
     /// What a finished subagent's call returns: its last message, or why there is none.
     private func report(id: UUID) -> AgentToolResult {
-        let last = messages.last?.assistant
-        let text = (last?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        var failure: String?
-        if let notice {
-            failure = notice
-        } else if let last, last.stopReason == .error {
-            failure = last.errorMessage ?? "The response failed."
-        } else if last?.stopReason == .aborted {
-            failure = "It was stopped."
-        }
+        let text = (messages.last?.assistant?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let failure = failure
         var parts: [String] = []
         if let failure { parts.append("The agent didn't finish: \(failure)") }
         if !text.isEmpty {
@@ -737,9 +799,15 @@ public final class AgentSession {
         var files: [String: String] = [:]
         if name == iosToolName {
             // Always: the code can use anything the app can.
-        } else if name == computersToolName {
-            // What an agent on a connection is asked or allowed to do; reading and listing change nothing.
-            guard computerActionsReviewed.contains(context.arguments["action"]?.stringValue ?? "") else { return nil }
+        } else if name == chatsToolName {
+            // What another chat's agent is asked or allowed to do; reading, listing and waiting change nothing.
+            let action = (context.arguments["action"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard chatActionsReviewed.contains(action) else { return nil }
+            // Chats that set each other to work could go on without the user forever.
+            guard !worksForAnotherChat else {
+                return BeforeToolCallResult(block: true, reason: "Another chat's agent sent the last message here, so you can read "
+                    + "and wait for chats but not start, message, answer or stop them. Say in your reply what you'd have asked them.")
+            }
         } else if name == subagentToolName {
             // Each of the agent's actions is reviewed when it takes it. But a run whose actions no longer go through
             // can't have another agent try them.
@@ -786,7 +854,7 @@ public final class AgentSession {
         if settings.actionReview == .manual {
             let allowed = await askUser(ActionApproval(
                 action, purpose: context.arguments["purpose"]?.stringValue, subagent: role == nil ? nil : conversation.title,
-                readUntrusted: readUntrusted))
+                readUntrusted: readUntrusted, chat: name == chatsToolName ? titleOfChat(context.arguments) : nil))
             blocksInARow = allowed ? 0 : blocksInARow + 1
             return allowed ? nil : BeforeToolCallResult(block: true, reason: ActionReview.declined)
         }
@@ -813,10 +881,15 @@ public final class AgentSession {
         }
     }
 
-    /// What the reviewer reads. A subagent's is the user's conversation followed by its own actions: the messages it was
+    private func titleOfChat(_ arguments: JSONObject) -> String? {
+        guard let chats, let id = arguments["id"]?.stringValue else { return nil }
+        return LocalChatHost.title(id: id, in: chats)
+    }
+
+    /// What the reviewer reads: the chats this one works for, then this one. A subagent's is the user's conversation followed by its own actions: the messages it was
     /// sent are the main agent's, which mustn't pass for the user's.
     private func reviewedTranscript(_ messages: [AgentMessage]) -> [AgentMessage] {
-        guard let role else { return messages }
+        guard let role else { return askedTranscript + messages }
         return role.parentTranscript() + messages.filter { if case .llm(.user) = $0 { false } else { true } }
     }
 

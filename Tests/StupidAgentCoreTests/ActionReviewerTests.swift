@@ -99,8 +99,12 @@ import Testing
         #expect(write.title == "Replace File?")
         #expect(write.parts.map(\.text) == ["views/a.js", "new", "old"])
 
-        let computer = ActionApproval(ReviewedAction(tool: computersToolName, arguments: ["action": "start", "message": "tidy up"]))
-        #expect(computer.parts == [.init(label: "Action", text: "start"), .init(label: "Message", text: "tidy up")])
+        let start = ActionApproval(ReviewedAction(tool: chatsToolName, arguments: ["action": "start", "message": "tidy up"]))
+        #expect(start.title == "Start Chat?")
+        #expect(start.parts == [.init(label: "Action", text: "start"), .init(label: "Message", text: "tidy up")])
+        let stop = ActionApproval(ReviewedAction(tool: chatsToolName, arguments: ["action": "stop", "id": "iphone/1"]), chat: "Trip")
+        #expect(stop.title == "Stop Chat?")
+        #expect(stop.parts.first == .init(label: "Chat", text: "Trip"))
 
         let upload = ActionApproval(ReviewedAction(
             tool: browserToolName, arguments: ["action": "upload", "path": "id.pub"], files: ["website": "https://shop.test"]))

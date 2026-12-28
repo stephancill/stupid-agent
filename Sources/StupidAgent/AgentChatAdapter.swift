@@ -209,7 +209,13 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     }
 
     private func messages(for entry: ChatEntry, offersRetry: Bool) -> [ChatMessage] {
-        [message(for: entry, offersRetry: offersRetry)]
+        let message = message(for: entry, offersRetry: offersRetry)
+        // Another chat's agent wrote it, not the user.
+        guard let sender = entry.sender else { return [message] }
+        let caption = ChatMessage(
+            id: "\(entry.id)-from", sender: Self.system, timestamp: entry.timestamp, text: "From the chat \u{201C}\(sender.title)\u{201D}",
+            isOwn: false, isNotice: true)
+        return [caption, message]
     }
 
     private func message(for entry: ChatEntry, offersRetry: Bool) -> ChatMessage {
@@ -404,6 +410,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
         case useViewToolName: "hand.tap"
         case browserToolName: "safari"
         case subagentToolName: "person.2"
+        case chatsToolName: "bubble.left.and.bubble.right"
         default: "wrench.and.screwdriver"
         }
     }

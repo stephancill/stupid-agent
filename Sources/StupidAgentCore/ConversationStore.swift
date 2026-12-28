@@ -31,7 +31,7 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
             switch message {
             // Replies are Markdown: the preview shows what they read as, without the syntax.
             case let .llm(.assistant(assistant)): text = plainText(markdown: assistant.text)
-            case let .llm(.user(user)): text = contentText(user.content, separator: " ")
+            case let .llm(.user(user)): text = SentMessage(user.content).summary
             default: continue
             }
             let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")

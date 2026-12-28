@@ -24,6 +24,8 @@ device. The tool set grows over time.
 - Skills: instructions for particular kinds of work, loaded when needed; the agent can save its own (`skills/`).
 - Long conversations: old tool output is trimmed and earlier messages summarized for the model; the chat keeps everything.
 - Subagents: the agent hands tasks to other agents, several at once, and gets their reports; the user can open each one's chat.
+- Other chats: the agent starts, reads, messages and waits for the user's other chats, on the iPhone and with the agents
+  on their connections.
 - The agent can search earlier conversations, and has reminders, calendar, alarms and timers as tools.
 - Conversations: list, new, delete, persisted on the device. Messages sent while the agent works steer it. Stop and retry.
 - Instructions (`AGENTS.md`) and memory (`memory/`) the agent reads every request and keeps up to date.

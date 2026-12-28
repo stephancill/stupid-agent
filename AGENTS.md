@@ -27,7 +27,7 @@ Sources/
     AgentChatAdapter.swift # ChatAdapter: session entries → chat kit messages, sends through the session
     SettingsView.swift    # Accounts, on-device model, workspace, tools and the other settings
     ChatAvatar.swift      # A chat's avatar: gray for this device, a connection's color with a computer badge
-    ComputersView.swift   # Settings → Connections: connected stupid projects instances, their sessions and projects
+    ConnectionsView.swift # Settings → Connections: connected stupid projects instances, their sessions and projects
     NewSessionView.swift  # New Chat with computers connected: where to run it, the agent and the project
     ProjectSessionsView.swift # A project's sessions on a computer, paged; opening one opens its chat
     RemoteChatView.swift  # A chat with an agent on a computer (Claude Code, OpenCode, Hermes): the screen, the agents it started and its chatkit adapter
@@ -95,7 +95,9 @@ Sources/
     UntrustedContent.swift # Which tools return other people's text, and the markers the model sees around it
     ConversationTools.swift # The conversations tool: list, search and read earlier conversations
     Subagents.swift       # The subagent tool, the kinds of subagent, their prompt and records; AgentSession runs them
-    ComputerTools.swift   # The computers tool: start, read, message and stop sessions on connected computers; ComputerDirectory
+    ChatTools.swift       # The chats tool: list, read, start, message, wait for and stop the user's other chats; ChatHost
+    LocalChats.swift      # chats on this iPhone: ChatDirectory, LocalChatHost, ChatSender (who sent a message when not the user)
+    ConnectionChats.swift # chats on connections: ConnectionDirectory, ConnectionChatHost
     AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, skills/, commands/) and WritePolicy
     ScriptTools.swift     # ScriptRuntime and the ios tool
     ViewTools.swift       # ViewPresenter, SavedView (views/*.js), the show_view and use_view tools

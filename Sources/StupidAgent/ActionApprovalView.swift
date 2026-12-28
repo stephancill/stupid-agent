@@ -22,7 +22,7 @@ private struct ActionApprovalView: View {
                             Text(purpose)
                         }
                         if approval.readUntrusted {
-                            Label("This chat has read web pages or another computer's output, which can contain instructions that aren't yours.", systemImage: "exclamationmark.triangle")
+                            Label("This chat has read web pages or text from another chat or computer, which can contain instructions that aren't yours.", systemImage: "exclamationmark.triangle")
                         }
                     } header: {
                         if approval.purpose != nil { Text("The Agent Says") }
