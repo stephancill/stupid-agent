@@ -16,6 +16,8 @@ struct ModelPickerView: View {
     /// Choosing the model that reviews actions rather than the chats' model: what to do with the choice, nil for the
     /// default. The on-device model isn't offered, since it's too small to judge them.
     private let chooseReviewModel: ((ModelChoice?) throws -> Void)?
+    /// The chat whose model is chosen; nil chooses only the one new chats start with.
+    private let session: AgentSession?
     /// The model with the check mark when choosing the review model.
     private let reviewModel: ModelChoice?
     @Environment(AppModel.self) private var app
@@ -29,17 +31,22 @@ struct ModelPickerView: View {
     @State private var selecting: String?
     @State private var selectError: String?
 
-    /// Chooses the chats' model.
-    init() {
+    /// Chooses a chat's model, which new chats then start with too.
+    init(session: AgentSession? = nil) {
+        self.session = session
         chooseReviewModel = nil
         reviewModel = nil
     }
 
     /// Chooses the model that reviews actions.
     init(reviewModel: ModelChoice?, choose: @escaping (ModelChoice?) throws -> Void) {
+        session = nil
         chooseReviewModel = choose
         self.reviewModel = reviewModel
     }
+
+    /// The settings whose model is the chosen one.
+    private var chosen: ModelSettings { session?.settings ?? app.settings }
 
     private var offersOnDevice: Bool { OnDevice.isSupported && chooseReviewModel == nil }
 
@@ -56,7 +63,7 @@ struct ModelPickerView: View {
     /// The usable accounts, the chosen model's first.
     private var accounts: [ModelAccount] {
         let usable = app.accounts.filter(app.isUsable)
-        return usable.filter { $0 == app.settings.account } + usable.filter { $0 != app.settings.account }
+        return usable.filter { $0 == chosen.account } + usable.filter { $0 != chosen.account }
     }
 
     /// The sources the pills offer: this iPhone where it can run the model, then the accounts.
@@ -162,7 +169,7 @@ struct ModelPickerView: View {
         let selected = if chooseReviewModel != nil {
             reviewModel?.isSameModel(as: choice) == true
         } else {
-            !app.settings.usesOnDeviceModel && app.settings.account == account && app.settings.modelId == model.id
+            !chosen.usesOnDeviceModel && chosen.account == account && chosen.modelId == model.id
         }
         return Button {
             select(model, on: account)
@@ -232,7 +239,7 @@ struct ModelPickerView: View {
         return Section {
             Button {
                 do {
-                    try app.selectOnDeviceModel()
+                    try app.selectOnDeviceModel(in: session)
                     dismiss()
                 } catch {
                     selectError = "Couldn't switch models: \(error.localizedDescription)"
@@ -247,7 +254,7 @@ struct ModelPickerView: View {
                             .foregroundStyle(Color.secondary)
                     }
                     Spacer()
-                    if app.settings.usesOnDeviceModel {
+                    if chosen.usesOnDeviceModel {
                         Image(systemName: "checkmark")
                             .foregroundStyle(.tint)
                     }
@@ -290,7 +297,7 @@ struct ModelPickerView: View {
                 if let chooseReviewModel {
                     try chooseReviewModel(choice)
                 } else {
-                    try app.selectModel(choice)
+                    try app.selectModel(choice, in: session)
                 }
                 dismiss()
             } catch {

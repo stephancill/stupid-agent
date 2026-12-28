@@ -106,6 +106,17 @@ public struct ModelChoice: Codable, Hashable, Sendable {
     }
 }
 
+/// The model a chat uses and how hard it thinks. Kept with the chat, so switching models in one leaves the others alone.
+public struct ChatModel: Codable, Hashable, Sendable {
+    public var choice: ModelChoice
+    public var thinkingLevel: ThinkingLevel
+
+    public init(choice: ModelChoice, thinkingLevel: ThinkingLevel) {
+        self.choice = choice
+        self.thinkingLevel = thinkingLevel
+    }
+}
+
 /// A server people commonly bring their own key for. `custom` is any other OpenAI-compatible server.
 public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiable {
     case openAI
@@ -201,6 +212,9 @@ public enum ProviderPreset: String, CaseIterable, Codable, Sendable, Identifiabl
 
 /// The model the user brought: the accounts, the model chosen on one of them and how to talk to it. Keys and tokens
 /// are stored apart, in the Keychain.
+///
+/// The saved settings hold the model chosen last, which new chats and the Action Button use. A chat's own settings are
+/// these with its model in place (`applying(_:)`).
 public struct ModelSettings: Codable, Hashable, Sendable {
     /// The account of the chosen model.
     public var account: ModelAccount
@@ -229,6 +243,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     public var actionReview: ActionReviewMode
     /// The model that decides in automatic review, on any account; nil uses the fast model, then the chat's.
     public var reviewModel: ModelChoice?
+    /// The model of chats saved before each kept its own: the one chosen when the app was updated.
+    public var olderChatsModel: ChatModel?
 
     /// How many models the model menu keeps.
     public static let recentLimit = 6
@@ -247,7 +263,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         assistantModelId: String = "",
         onDeviceModelUse: OnDeviceModelUse = .whenOffline,
         actionReview: ActionReviewMode = .automatic,
-        reviewModel: ModelChoice? = nil
+        reviewModel: ModelChoice? = nil,
+        olderChatsModel: ChatModel? = nil
     ) {
         self.account = account
         self.servers = servers
@@ -263,10 +280,11 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         self.onDeviceModelUse = onDeviceModelUse
         self.actionReview = actionReview
         self.reviewModel = reviewModel
+        self.olderChatsModel = olderChatsModel
     }
 
     private enum CodingKeys: String, CodingKey {
-        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, contextWindow, saveMemories, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse, actionReview, reviewModel
+        case account, servers, modelId, reasoning, thinkingLevel, acceptsImages, contextWindow, saveMemories, recentModels, webSearchProvider, assistantModelId, onDeviceModelUse, actionReview, reviewModel, olderChatsModel
         // Before accounts were a list: one server, and recent model ids per account.
         case preset, baseURL, recentModelIds, otherAccountModels
     }
@@ -344,8 +362,11 @@ public struct ModelSettings: Codable, Hashable, Sendable {
             assistantModelId: try container.decodeIfPresent(String.self, forKey: .assistantModelId) ?? "",
             onDeviceModelUse: try container.decodeIfPresent(OnDeviceModelUse.self, forKey: .onDeviceModelUse) ?? .whenOffline,
             actionReview: try container.decodeIfPresent(ActionReviewMode.self, forKey: .actionReview) ?? .automatic,
-            reviewModel: try container.decodeIfPresent(ModelChoice.self, forKey: .reviewModel)
+            reviewModel: try container.decodeIfPresent(ModelChoice.self, forKey: .reviewModel),
+            olderChatsModel: try container.decodeIfPresent(ChatModel.self, forKey: .olderChatsModel)
         )
+        // Saved before chats kept their model: every chat used this one.
+        if !container.contains(.olderChatsModel) { olderChatsModel = chatModel }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -364,6 +385,8 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         try container.encode(onDeviceModelUse, forKey: .onDeviceModelUse)
         try container.encode(actionReview, forKey: .actionReview)
         try container.encodeIfPresent(reviewModel, forKey: .reviewModel)
+        // Null when there's none: a missing key means the settings are from before it.
+        try container.encode(olderChatsModel, forKey: .olderChatsModel)
     }
 
     // MARK: Accounts
@@ -451,6 +474,31 @@ public struct ModelSettings: Codable, Hashable, Sendable {
     /// The chosen model with what it supports.
     public var currentChoice: ModelChoice {
         ModelChoice(account: account, modelId: modelId, reasoning: reasoning, acceptsImages: acceptsImages, contextWindow: contextWindow)
+    }
+
+    /// The chosen model as a chat keeps it; nil while none is chosen.
+    public var chatModel: ChatModel? {
+        guard !modelId.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return ChatModel(choice: currentChoice, thinkingLevel: thinkingLevel)
+    }
+
+    /// These settings with a chat's model as the chosen one; unchanged for a chat without one.
+    public func applying(_ chatModel: ChatModel?) -> ModelSettings {
+        guard let chatModel else { return self }
+        // What it supports may have been detected again since the chat saved it.
+        let choice = menuModels.first { $0.isSameModel(as: chatModel.choice) } ?? chatModel.choice
+        var settings = self
+        // As in `select`: the on-device model has no account, and the fast model was set for the chosen model's.
+        if !OnDeviceModel.isOnDevice(choice.modelId), choice.account != account {
+            settings.account = choice.account
+            settings.assistantModelId = ""
+        }
+        settings.modelId = choice.modelId
+        settings.reasoning = choice.reasoning
+        settings.acceptsImages = choice.acceptsImages
+        settings.contextWindow = choice.contextWindow
+        settings.thinkingLevel = chatModel.thinkingLevel
+        return settings
     }
 
     /// Switches to a model and puts it first among the recent ones.
@@ -845,12 +893,12 @@ public actor Credentials {
     }
 }
 
-/// Wraps a stream function so each request carries the current account's bearer, read when the request starts. On
+/// Wraps a stream function so each request carries the account's bearer, read when the request starts. On
 /// ChatGPT it also drops the request fields Sign in with ChatGPT rejects (`temperature`, `max_output_tokens`).
-public func authorizing(_ base: @escaping StreamFunction = defaultStreamFunction, credentials: Credentials, account: @escaping @Sendable () -> ModelAccount) -> StreamFunction {
+public func authorizing(_ base: @escaping StreamFunction = defaultStreamFunction, credentials: Credentials, account: @escaping @Sendable () async -> ModelAccount) -> StreamFunction {
     { model, context, options in
         var options = options
-        let account = account()
+        let account = await account()
         do {
             if let bearer = try await credentials.bearer(for: account) {
                 options.apiKey = bearer

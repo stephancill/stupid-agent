@@ -54,6 +54,7 @@ private let modelsLog = Logger(subsystem: "net.stupidtech.StupidAgent", category
 /// App-wide state: the model settings, the workspace and the conversation list.
 @MainActor @Observable
 final class AppModel {
+    /// The saved settings. Their model is the one new chats start with; an open chat's is in its session's settings.
     private(set) var settings: ModelSettings
     /// The servers with a saved key, by id.
     private(set) var serversWithKeys: Set<String> = []
@@ -219,7 +220,7 @@ final class AppModel {
         openCodeSignedIn = settingsStore.hasCredential(for: .openCodeGo)
     }
 
-    /// Saves the settings and applies them to the open conversations.
+    /// Saves the settings and applies them to the open conversations, which keep their own models.
     func save(settings: ModelSettings) throws {
         guard settings != self.settings else { return }
         try settingsStore.save(settings)
@@ -236,21 +237,34 @@ final class AppModel {
         try save(settings: settings)
     }
 
-    /// Switches every conversation to a model, as the chat's model menu does.
-    func selectModel(_ choice: ModelChoice) throws {
+    /// Switches a chat to a model, and new chats with it. Other chats keep theirs.
+    func selectModel(_ choice: ModelChoice, in session: AgentSession? = nil) throws {
         try update { $0.select(choice) }
+        useChosenModel(in: session)
+    }
+
+    private func useChosenModel(in session: AgentSession?) {
+        guard let session else { return }
+        session.use(ChatModel(choice: settings.currentChoice, thinkingLevel: session.settings.thinkingLevel), settings: settings)
+    }
+
+    /// Changes how hard a chat's model thinks, and new chats' with it.
+    func setThinkingLevel(_ level: ThinkingLevel, in session: AgentSession) throws {
+        try update { $0.thinkingLevel = level }
+        session.use(ChatModel(choice: session.settings.currentChoice, thinkingLevel: level), settings: settings)
     }
 
     /// Switches to a model from the chat's menu with what it was found to support then, and checks again in the
     /// background: the model may have changed, or been chosen before abilities were detected.
-    func selectRecentModel(_ choice: ModelChoice) throws {
-        try selectModel(choice)
+    func selectRecentModel(_ choice: ModelChoice, in session: AgentSession) throws {
+        try selectModel(choice, in: session)
         guard !OnDeviceModel.isOnDevice(choice.modelId) else { return }
         Task { await refreshCapabilities(of: choice) }
     }
 
-    func selectOnDeviceModel() throws {
+    func selectOnDeviceModel(in session: AgentSession? = nil) throws {
         try update { $0.selectOnDeviceModel() }
+        useChosenModel(in: session)
     }
 
     // MARK: Models
@@ -344,10 +358,14 @@ final class AppModel {
         settingsStore.apiKey(server: server.id) ?? ""
     }
 
-    /// Signs out of ChatGPT or OpenRouter, or removes a server and its key. Its models leave the menu.
+    /// Signs out of ChatGPT or OpenRouter, or removes a server and its key. Its models leave the menu, and chats on them
+    /// go to the model new chats use.
     func remove(_ account: ModelAccount) async throws {
         try await signOut(of: account)
         try update { $0.remove(account: account) }
+        for session in sessions.values where session.settings.account == account && !session.settings.usesOnDeviceModel {
+            session.use(nil, settings: settings)
+        }
         listedModels[account] = nil
         reloadCredentials()
     }
@@ -412,14 +430,19 @@ final class AppModel {
     }
 
     func newConversation() -> UUID {
-        let conversation = Conversation()
+        let conversation = Conversation(model: settings.chatModel)
         sessions[conversation.id] = makeSession(conversation)
         return conversation.id
     }
 
     func session(for id: UUID) -> AgentSession? {
         if let session = sessions[id] { return session }
-        guard let conversation = try? store.load(id) else { return nil }
+        guard var conversation = try? store.load(id) else { return nil }
+        if conversation.model == nil { conversation.model = settings.olderChatsModel }
+        // Its account may have been removed since: it goes to the model new chats use.
+        if let choice = conversation.model?.choice, !OnDeviceModel.isOnDevice(choice.modelId), !accounts.contains(choice.account) {
+            conversation.model = nil
+        }
         let session = makeSession(conversation)
         sessions[id] = session
         return session
@@ -448,7 +471,7 @@ final class AppModel {
     }
 
     private func makeSession(_ conversation: Conversation) -> AgentSession {
-        let settingsStore = settingsStore
+        let requestSettings = SessionSettings()
         let session = AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
             scriptRuntime: scriptRuntime, viewPresenter: viewHost, widgetPreviewer: widgetHost, browser: webBrowser.driver(for: conversation.id),
@@ -459,11 +482,12 @@ final class AppModel {
             deviceActions: DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) }),
             // Sessions on the computers connected in Settings → Connections.
             computers: projects.directory,
-            // The account and the on-device setting are read per request, so a session follows Settings and the
-            // connection as they change.
+            // The account and the on-device setting are read per request, so a session follows its model, Settings and
+            // the connection as they change.
+            requestSettings: requestSettings,
             streamFunction: OnDevice.streamFunction(
-                online: authorizing(credentials: credentials, account: { settingsStore.load().account }),
-                useOnDevice: { OnDevice.routes(settingsStore.load()) }
+                online: authorizing(credentials: credentials, account: { requestSettings.value.account }),
+                useOnDevice: { OnDevice.routes(requestSettings.value) }
             ),
             // A review model can be on another account than the chat's.
             accountStreamFunction: { [credentials] account in authorizing(credentials: credentials, account: { account }) },

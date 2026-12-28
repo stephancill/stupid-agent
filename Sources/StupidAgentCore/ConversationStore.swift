@@ -11,13 +11,16 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
     public var messages: [AgentMessage]
     /// The agents its agent started, oldest first; nil in conversations without any.
     public var subagents: [Subagent]?
+    /// The model it uses; nil in conversations saved before each kept its own, and until a model is chosen.
+    public var model: ChatModel?
 
-    public init(id: UUID = UUID(), title: String = "New chat", createdAt: Date = Date(), updatedAt: Date = Date(), messages: [AgentMessage] = []) {
+    public init(id: UUID = UUID(), title: String = "New chat", createdAt: Date = Date(), updatedAt: Date = Date(), messages: [AgentMessage] = [], model: ChatModel? = nil) {
         self.id = id
         self.title = title
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.messages = messages
+        self.model = model
     }
 
     /// The last thing said, on one line, for the conversation list: the agent's last reply, else the user's last

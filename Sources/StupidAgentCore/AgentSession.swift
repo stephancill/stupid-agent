@@ -4,6 +4,7 @@ import PiAgent
 import PiJavaScript
 import PiAI
 import PiTools
+import Synchronization
 
 /// What a session's run is doing, for the app to keep it going in the background.
 public enum RunActivity: Sendable, Equatable {
@@ -12,6 +13,18 @@ public enum RunActivity: Sendable, Equatable {
     case progressed
     /// `failed` when the response failed and can be retried.
     case ended(failed: Bool)
+}
+
+/// A session's settings for its stream function, which reads them per request and off the main actor.
+public final class SessionSettings: Sendable {
+    private let settings = Mutex(ModelSettings())
+
+    public init() {}
+
+    public internal(set) var value: ModelSettings {
+        get { settings.withLock { $0 } }
+        set { settings.withLock { $0 = newValue } }
+    }
 }
 
 /// A conversation with the agent: its transcript, the run in progress, and the review of what the agent does.
@@ -81,7 +94,11 @@ public final class AgentSession {
     @ObservationIgnored private var recoveredFromOverflow = false
     /// Trims old tool results in what the model is sent; the saved transcript keeps them whole.
     @ObservationIgnored private let pruner = ToolResultPruner(settings: ToolResultPruning(snapshotTools: [browserToolName, useViewToolName]))
-    @ObservationIgnored private var settings: ModelSettings
+    /// The app's settings with this conversation's model as the chosen one.
+    public private(set) var settings: ModelSettings {
+        didSet { requestSettings.value = settings }
+    }
+    @ObservationIgnored private let requestSettings: SessionSettings
     @ObservationIgnored private let streamFunction: StreamFunction
     /// Requests to an account whatever the chat's is, for a review model chosen in Settings.
     @ObservationIgnored private let accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)?
@@ -133,6 +150,7 @@ public final class AgentSession {
         secrets: SecretStore? = nil,
         deviceActions: (any AssistantActions)? = nil,
         computers: (any ComputerDirectory)? = nil,
+        requestSettings: SessionSettings = SessionSettings(),
         streamFunction: @escaping StreamFunction = defaultStreamFunction,
         accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)? = nil,
         onStop: (@Sendable () -> Void)? = nil
@@ -141,7 +159,7 @@ public final class AgentSession {
             conversation: conversation, settings: settings, workspace: workspace, store: store, workspaceName: workspaceName,
             scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, widgetPreviewer: widgetPreviewer, browser: browser,
             remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, computers: computers,
-            role: nil, streamFunction: streamFunction, accountStreamFunction: accountStreamFunction, onStop: onStop)
+            role: nil, requestSettings: requestSettings, streamFunction: streamFunction, accountStreamFunction: accountStreamFunction, onStop: onStop)
     }
 
     init(
@@ -149,15 +167,20 @@ public final class AgentSession {
         scriptRuntime: (any ScriptRuntime)?, viewPresenter: (any ViewPresenter)?, widgetPreviewer: (any WidgetPreviewer)?,
         browser: (any BrowserDriver)?, remoteShell: (any RemoteShell)?, linux: (any LinuxMachine)?, secrets: SecretStore?,
         deviceActions: (any AssistantActions)?, computers: (any ComputerDirectory)?, role: SubagentRole?,
-        streamFunction: @escaping StreamFunction, accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)?,
+        requestSettings: SessionSettings, streamFunction: @escaping StreamFunction, accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)?,
         onStop: (@Sendable () -> Void)?
     ) {
         // A run the app was closed in the middle of ends where it stopped, with Retry.
         var conversation = conversation
         conversation.messages = closingInterruptedRun(conversation.messages, subagents: conversation.subagents ?? [])
+        // The conversation's own model, or the chosen one from now on. A subagent has its parent's.
+        let settings = role == nil ? settings.applying(conversation.model) : settings
+        if role == nil { conversation.model = settings.chatModel }
         self.conversation = conversation
         self.onStop = onStop
+        self.requestSettings = requestSettings
         self.settings = settings
+        requestSettings.value = settings
         self.streamFunction = streamFunction
         self.accountStreamFunction = accountStreamFunction
         self.store = store
@@ -244,8 +267,20 @@ public final class AgentSession {
         settings.requestHeaders(conversation: conversation.id)
     }
 
-    /// Applies changed settings to later requests. Keys and tokens come from the stream function, per request.
+    /// Switches this conversation to a model; nil goes back to the one chosen in `settings`, the app's.
+    public func use(_ model: ChatModel?, settings: ModelSettings) {
+        conversation.model = model
+        update(settings: settings)
+        // A chat with nothing in it isn't in the list yet; its first message saves it.
+        if !conversation.messages.isEmpty { save() }
+    }
+
+    /// Applies the app's changed settings to later requests, keeping the conversation's model. Keys and tokens come from
+    /// the stream function, per request.
     public func update(settings: ModelSettings) {
+        let settings = role == nil ? settings.applying(conversation.model) : settings
+        if role == nil, conversation.model != settings.chatModel { conversation.model = settings.chatModel }
+        guard settings != self.settings else { return }
         self.settings = settings
         for session in subagentSessions.values { session.update(settings: settings) }
         let tools = toolSet().tools
@@ -596,7 +631,8 @@ public final class AgentSession {
                 // What the user has said since counts too: it may be a limit.
                 return messages + queued.map { .llm(.user(UserMessage(content: $0.sent.content(images: [])))) }
             },
-            streamFunction: streamFunction, accountStreamFunction: accountStreamFunction, onStop: nil)
+            // The stream function reads the parent's settings, which are the subagent's too.
+            requestSettings: SessionSettings(), streamFunction: streamFunction, accountStreamFunction: accountStreamFunction, onStop: nil)
         session.onActivity = { [weak self] activity in
             if activity == .progressed { self?.onActivity?(.progressed) }
         }

@@ -40,7 +40,7 @@ struct AgentChatView: View {
                 }
             }
             .sheet(isPresented: $choosingModel) {
-                ModelPickerView()
+                ModelPickerView(session: session)
             }
             // Manual review: the action the agent waits to run.
             .onChange(of: session.pendingApproval?.id) { approvals.update(for: session) }
@@ -89,8 +89,8 @@ private struct AgentChatScreen: View {
 }
 
 /// The brain at the top right: the recent models across accounts, every model, and how hard the model thinks when
-/// it can. A choice applies to every conversation and is saved, so the next chat starts on it. The ring around it is
-/// how much of the model's context the chat takes.
+/// it can. A choice applies to this chat and the ones started after it; other chats keep their model. The ring around
+/// it is how much of the model's context the chat takes.
 struct ModelMenu: View {
     @Environment(AppModel.self) private var app
     let session: AgentSession
@@ -98,7 +98,7 @@ struct ModelMenu: View {
     let onError: (String) -> Void
 
     var body: some View {
-        let settings = app.settings
+        let settings = session.settings
         Menu {
             Section {
                 ForEach(menuModels, id: \.self) { choice in
@@ -143,12 +143,12 @@ struct ModelMenu: View {
     }
 
     private var contextFraction: Double {
-        min(1, Double(session.contextTokens) / Double(app.settings.effectiveContextWindow))
+        min(1, Double(session.contextTokens) / Double(session.settings.effectiveContextWindow))
     }
 
     /// "Context: 84K of 200K", with "~" when nobody says how much the model holds and a size is assumed.
     private var contextText: String {
-        let settings = app.settings
+        let settings = session.settings
         let known = settings.usesOnDeviceModel || settings.contextWindow != nil
         func short(_ tokens: Int) -> String { tokens.formatted(.number.notation(.compactName)) }
         return "Context: \(short(session.contextTokens)) of \(known ? "" : "~")\(short(settings.effectiveContextWindow))"
@@ -156,9 +156,9 @@ struct ModelMenu: View {
 
     /// The recent models, plus the on-device one once it's downloaded, whatever the On-Device Model setting.
     private var menuModels: [ModelChoice] {
-        var models = app.settings.menuModels
+        var models = session.settings.menuModels
         if app.onDeviceModel.state == .ready, !models.contains(where: { OnDeviceModel.isOnDevice($0.modelId) }) {
-            models.append(ModelChoice(account: app.settings.account, modelId: OnDeviceModel.current.modelId, reasoning: false, acceptsImages: false))
+            models.append(ModelChoice(account: session.settings.account, modelId: OnDeviceModel.current.modelId, reasoning: false, acceptsImages: false))
         }
         // A removed account's models can't be used.
         return models.filter { OnDeviceModel.isOnDevice($0.modelId) || app.accounts.contains($0.account) }
@@ -167,16 +167,16 @@ struct ModelMenu: View {
     /// The account, and the full id where the name shortens it.
     private func subtitle(for choice: ModelChoice) -> String {
         if OnDeviceModel.isOnDevice(choice.modelId) { return "On This iPhone" }
-        let account = app.settings.name(of: choice.account)
+        let account = session.settings.name(of: choice.account)
         return modelDisplayName(choice.modelId) == choice.modelId ? account : "\(account) · \(choice.modelId)"
     }
 
     private func select(_ choice: ModelChoice) {
         do {
             if OnDeviceModel.isOnDevice(choice.modelId) {
-                try app.selectOnDeviceModel()
+                try app.selectOnDeviceModel(in: session)
             } else {
-                try app.selectRecentModel(choice)
+                try app.selectRecentModel(choice, in: session)
             }
         } catch {
             onError("Couldn't switch models: \(error.localizedDescription)")
@@ -185,7 +185,7 @@ struct ModelMenu: View {
 
     private func setThinking(_ level: ThinkingLevel) {
         do {
-            try app.update { $0.thinkingLevel = level }
+            try app.setThinkingLevel(level, in: session)
         } catch {
             onError("Couldn't save: \(error.localizedDescription)")
         }

@@ -522,7 +522,7 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 ## On-device model
 
 - **What:** a model the app downloads and runs with llama.cpp, so conversations and the Action Button work without a connection. Settings → On-Device Model downloads it and picks when it's used: Off, When Offline (the default) or Always. Routing is per request (`routing(online:onDevice:useOnDevice:)` in `OnDeviceModel.swift`): Always sends everything to it, When Offline only when `NWPathMonitor` reports no connection and the file is there. Always without the file fails saying to download it rather than going online. With Always and the model downloaded, the app can be used with no account (`ModelSettings.canSend`). The keyboard can't run it (a keyboard extension gets tens of MB; the model needs over 1 GB), so it always uses the account.
-- **Choosing it:** once downloaded it's in the chat's model menu and at the top of Choose Model… ("On This iPhone"), whatever the On-Device Model setting says. Its id is `on-device/lfm3-1.7b-q4_k_m` (`OnDeviceModel.modelId`), stored in `modelId` like any model; chosen, every conversation and Action Button request goes to it (`ModelSettings.routesToOnDevice`), with no account needed. The keyboard can't run it, so with it chosen the keyboard uses the most recent online model (`resolvedAssistantModelId`). Before it's downloaded the picker shows it disabled, pointing to Settings.
+- **Choosing it:** once downloaded it's in the chat's model menu and at the top of Choose Model… ("On This iPhone"), whatever the On-Device Model setting says. Its id is `on-device/lfm3-1.7b-q4_k_m` (`OnDeviceModel.modelId`), stored in `modelId` like any model; every request of a chat it's chosen in goes to it, and the Action Button's while it's the model chosen last (`ModelSettings.routesToOnDevice`), with no account needed. The keyboard can't run it, so with it chosen the keyboard uses the most recent online model (`resolvedAssistantModelId`). Before it's downloaded the picker shows it disabled, pointing to Settings.
 - **Model:** LiquidAI's LFM3 1.7B at Q4_K_M (1.1 GB, `OnDeviceModel.lfm3`), from LiquidAI's Hugging Face repository, under the LFM Open License v1.0. Chosen by running the keyboard benchmark on this Mac with llama.cpp: LFM3 got 80–84% right at 0.7 s a request with the prompt cached; Qwen3.5 4B (2.7 GB) 72–84% at 2.0 s; Gemma 4 E2B (2.8 GB) 73–77% at 0.7 s, with wrong actions (a 90 s timer for "an hour and a half", a timer for "type running late"); Apple's on-device model (Foundation Models) 63% at 3–4 s, often taking extra actions after the first call and twice running out of its 4,096-token context. LFM3 with thinking on was 89% but 3.4 s median and 9.6 s p90, so thinking stays off unless the conversation asks for it.
 - **Runtime:** `LlamaRunner` (`StupidAgentLocalModel`, iOS only, app only) on llama.cpp's C API, one request at a time on its own queue; `onDeviceStreamFunction` wraps it as a swift pi `StreamFunction`. llama.cpp's backends (`llama_backend_init`) are set up on that queue at the first model load, not when `LlamaRunner.shared` is made: every session's stream function touches `shared` on the main thread, and setting up Metal compiles its shader library, which hung the main thread for 9.4 s at launch on an iPhone 15 Pro (a hang report, 2026-12-12). Sampling is Liquid's recommendation for tool use: temperature 0.1, top-k 50, repetition penalty 1.1. Context 16,384 tokens; a longer conversation fails with a message to start a new one.
 - **llama.cpp build:** llama.cpp's release XCFramework has no simulator slice, and stupid-app refuses a binary target without one, so `scripts/build-llama-xcframework.sh` builds b12774 for iOS devices and the simulator, strips the debug symbols (260 MB → 42 MB, a 13 MB zip) and the zip is attached to this repo's `llama-b12774-dotprod` release, which `Package.swift`'s `llama` binary target downloads. The device slice is built for ARMv8.2 with FP16 and dot product (`GGML_CPU_ARM_ARCH`): llama.cpp's script builds it for generic arm64, whose CPU path had no dot-product instructions at all (the first release, `llama-b12774`, was built that way and is no longer used). That needs an A13 or later, so the app checks `hw.optional.arm.FEAT_DotProd` and on an A12 (iPhone XS and XR, which run iOS 18) shows the model as not available. It's a dynamic framework, about 14 MB in the app. The target is iOS-only through a platform condition, so `swift test` on macOS builds without it.
@@ -550,7 +550,7 @@ Sign In (ChatGPT, OpenRouter, OpenCode Go, each hidden once signed in) and API K
 LM Studio, Other Server). A server is added only after its models list with the key, so a wrong URL or key fails
 there, not in a chat. Tapping an account shows who is signed in or the server's URL and key (saved when a field is
 left), with Sign Out or Remove Account behind a centered confirmation; its models leave the model menu, and the chosen
-model with them if it was on it.
+model with them if it was on it. Chats on its models go to the model new chats use.
 Claude subscription sign-in is deliberately absent: Anthropic's terms (Feb 2026) limit Free/Pro/Max OAuth tokens to
 Claude Code and Claude.ai, so Claude is reached through OpenRouter or the Custom account's Anthropic preset with an
 API key.
@@ -641,8 +641,20 @@ API key.
   models across accounts (`ModelSettings.recentModels`, up to six, each with its account and the full id), the
   downloaded on-device model, "Choose Model…" and, when the model thinks, a Thinking submenu (Off, Minimal, Low,
   Medium, High; Medium by default). The chosen model has a text "✓" after its name, in both model menus: a menu puts
-  a label's image before the title and drops images inside it. The choice is app-wide and saved, so open chats use it from their next request
-  and new chats start on it. Settings has no Model section any more.
+  a label's image before the title and drops images inside it. Settings has no Model section.
+- **Per chat:** a chat keeps its model and thinking level (`Conversation.model`, a `ChatModel`, saved with the
+  conversation), so switching in one leaves every other chat alone. The choice is also saved in the app's
+  `ModelSettings`, which new chats and the Action Button start from. `AgentSession.settings` is the app's settings with
+  the chat's model in place (`ModelSettings.applying`): other settings still reach every open chat, and the account and
+  on-device routing of each request come from it too (`SessionSettings`). Subagents use their chat's model.
+  - Chats saved before this have no model: they get the one chosen when the app was updated
+    (`ModelSettings.olderChatsModel`), whatever is chosen later.
+  - A chat whose account was removed goes to the model new chats use.
+  - The fast model in Settings is for the account of the model chosen last; a chat on another account uses that
+    account's default fast model.
+  - **Verified** (2026-12-28) on an iOS 27.2 simulator with a mock server: with one chat switched to another model, the
+    first chat's requests kept going to its own, and both kept theirs after a relaunch. The core tests cover chats from
+    before the update; a removed account's chats moving over wasn't tried in the app.
 - **Choose Model…** (`ModelPickerView`): every usable account's `GET /models`, loaded together and kept for the
   launch, in a section per account (the chosen model's first), searchable, with a brain and a photo icon on models
   that think or see images. Under the field, filter pills (This iPhone, then each account) narrow it to some sources:

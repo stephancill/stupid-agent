@@ -63,7 +63,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     }
 
     var info: ChatInfo {
-        var info = ChatInfo(title: session.conversation.title, subtitle: modelDisplayName(app.settings.modelId), showsSenderNames: false)
+        var info = ChatInfo(title: session.conversation.title, subtitle: modelDisplayName(session.modelId), showsSenderNames: false)
         info.avatarUserId = Self.agentUser.id
         info.avatarURL = Self.agentUser.avatarURL
         return info
@@ -166,7 +166,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
             _ = session.isRunning
             _ = session.subagents.map(session.isWorking)
             _ = session.conversation.title
-            _ = app.settings
+            _ = session.settings
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.refresh()

@@ -131,6 +131,46 @@ fileprivate actor Runtime: ScriptRuntime {
         #expect(condition())
     }
 
+    @Test func aConversationKeepsItsModel() async throws {
+        let other = ModelChoice(account: .openRouter, modelId: "vendor/other", reasoning: true, acceptsImages: true, contextWindow: 9000)
+        var app = ModelSettings.onServer(.custom, baseURL: "https://example.test/v1", modelId: "m")
+        let (session, workspace, store) = try makeSession(Provider([]), settings: { app = $0 })
+        session.send("Hello")
+        try await finished(session)
+        #expect(try store.load(session.conversation.id).model == app.chatModel)
+
+        // Another chat switched: what's shared changes here, the model doesn't.
+        app.select(other)
+        app.saveMemories = false
+        session.update(settings: app)
+        #expect(session.modelId == "m")
+        #expect(session.settings.resolvedBaseURL == "https://example.test/v1")
+        #expect(!session.settings.saveMemories)
+
+        // Reopened after the switch, it still has its own; a new chat starts on the chosen one.
+        let requests = SessionSettings()
+        let reopened = AgentSession(
+            conversation: try store.load(session.conversation.id), settings: app, workspace: workspace, store: store, requestSettings: requests)
+        #expect(reopened.modelId == "m")
+        #expect(requests.value.account == session.settings.account)
+        let new = AgentSession(conversation: Conversation(), settings: app, workspace: workspace, store: store)
+        #expect(new.modelId == "vendor/other")
+
+        // Switched itself: saved, and its requests follow.
+        reopened.use(ChatModel(choice: other, thinkingLevel: .high), settings: app)
+        #expect(requests.value.account == .openRouter && requests.value.model.id == "vendor/other")
+        #expect(reopened.settings.thinkingLevel == .high && app.thinkingLevel == .medium)
+        #expect(try store.load(session.conversation.id).model == ChatModel(choice: other, thinkingLevel: .high))
+
+        // Its account removed: the chosen model.
+        reopened.use(nil, settings: ModelSettings(modelId: "x"))
+        #expect(reopened.modelId == "x")
+
+        // An empty chat isn't saved for having its model changed.
+        new.use(ChatModel(choice: other, thinkingLevel: .low), settings: app)
+        #expect(!store.list().contains { $0.id == new.conversation.id })
+    }
+
     @Test func countsTheContextAConversationTakes() throws {
         let (empty, _, _) = try makeSession(Provider([]))
         #expect(empty.contextTokens == 0)

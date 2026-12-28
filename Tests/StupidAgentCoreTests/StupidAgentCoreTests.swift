@@ -167,6 +167,36 @@ import Testing
         #expect(shortModelName("llama3.2") == "llama3.2")
     }
 
+    @Test func olderChatsKeepTheModelFromBeforeTheUpdate() throws {
+        let saved = #"{"account":"openRouter","servers":[],"modelId":"a","recentModels":[]}"#
+        var settings = try JSONDecoder().decode(ModelSettings.self, from: Data(saved.utf8))
+        #expect(settings.olderChatsModel?.choice.modelId == "a")
+        settings.select(ModelChoice(account: .openRouter, modelId: "b", reasoning: false, acceptsImages: false))
+        settings = try JSONDecoder().decode(ModelSettings.self, from: JSONEncoder().encode(settings))
+        #expect(settings.olderChatsModel?.choice.modelId == "a")
+        // A new install has no older chats, whatever is chosen later.
+        let new = try JSONDecoder().decode(ModelSettings.self, from: JSONEncoder().encode(ModelSettings(modelId: "a")))
+        #expect(new.olderChatsModel == nil)
+    }
+
+    @Test func appliesAChatsModel() throws {
+        var settings = ModelSettings.onServer(.groq, modelId: "llama")
+        settings.assistantModelId = "fast"
+        let chat = ChatModel(choice: ModelChoice(account: .openRouter, modelId: "a", reasoning: false, acceptsImages: false), thinkingLevel: .low)
+        let applied = settings.applying(chat)
+        #expect(applied.chatModel == chat)
+        // The fast model was for the other account.
+        #expect(applied.assistantModelId.isEmpty)
+        #expect(settings.applying(settings.chatModel) == settings)
+        #expect(settings.applying(nil) == settings)
+        // Detected again since the chat was saved.
+        settings.recentModels = [ModelChoice(account: .openRouter, modelId: "a", reasoning: true, acceptsImages: true)]
+        #expect(settings.applying(chat).reasoning)
+        // The on-device model has no account of its own.
+        let onDevice = ModelChoice(account: .openRouter, modelId: OnDeviceModel.current.modelId, reasoning: false, acceptsImages: false)
+        #expect(settings.applying(ChatModel(choice: onDevice, thinkingLevel: .low)).account == settings.account)
+    }
+
     @Test func decodesSettingsSavedBeforeRecentModels() throws {
         let saved = #"{"preset":"openRouter","baseURL":"https://openrouter.ai/api/v1","modelId":"openrouter/free","reasoning":false,"thinkingLevel":"medium","acceptsImages":false,"confirmFileChanges":true}"#
         let settings = try JSONDecoder().decode(ModelSettings.self, from: Data(saved.utf8))

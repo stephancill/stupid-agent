@@ -262,7 +262,7 @@ struct SettingsView: View {
         } header: {
             Text("Accounts")
         } footer: {
-            Text("Choose the model from any account with the brain button in a chat.")
+            Text("Choose a chat's model from any account with its brain button. New chats start with the model you chose last.")
         }
     }
 

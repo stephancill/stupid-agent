@@ -55,7 +55,7 @@ enum OnDevice {
     }()
 
     /// `online` for requests that go to the account; `useOnDevice` decides each request.
-    static func streamFunction(online: @escaping StreamFunction, useOnDevice: @escaping @Sendable () -> Bool) -> StreamFunction {
+    static func streamFunction(online: @escaping StreamFunction, useOnDevice: @escaping @Sendable () async -> Bool) -> StreamFunction {
         routing(online: online, onDevice: onDeviceStreamFunction(settings: runnerSettings), model: model, useOnDevice: useOnDevice)
     }
 
