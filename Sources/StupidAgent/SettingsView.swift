@@ -30,7 +30,6 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink("Connections", value: ConnectionsRoute.list)
-                    NavigationLink("Archived Chats") { ArchivedChatsView(open: openArchived) }
                 }
 
                 onDeviceSection
@@ -104,6 +103,10 @@ struct SettingsView: View {
                     Text("Browser")
                 } footer: {
                     Text("The agent's browser keeps you signed in to sites.")
+                }
+
+                Section {
+                    NavigationLink("Archived Chats") { ArchivedChatsView(open: openArchived) }
                 }
 
                 if let error = saveError ?? model.settingsStorageError {
