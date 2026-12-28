@@ -82,7 +82,7 @@ final class AppModel {
     /// Runs the Home Screen widgets in `widgets/`, for the agent's previews and Settings → Widgets.
     let widgetHost: WidgetHost
     /// The in-app browser the agent drives: every conversation has its own tabs, and they share logins.
-    let webBrowser = BrowserHost()
+    let webBrowser: BrowserHost
     /// Keeps runs going when the user switches apps, and retries one that was cut off.
     let backgroundRuns = BackgroundRuns()
     /// The downloadable on-device model, for conversations and the Action Button.
@@ -151,6 +151,7 @@ final class AppModel {
         scriptRuntime = NativeScriptRuntime(
             workspace: documents,
             functions: hostFunctions.merging(nativeBridgeHostFunctions()) { _, new in new })
+        webBrowser = BrowserHost(workspace: Workspace(root: documents))
         viewHost = ViewHost(runtime: scriptRuntime, workspace: Workspace(root: documents))
         widgetHost = WidgetHost(workspace: Workspace(root: documents))
         store = ConversationStore.appDefault()
