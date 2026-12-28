@@ -86,6 +86,7 @@ public func toolsSection(tools: [AgentTool], shellPrograms: [String]) -> String 
         var what = "curl to download files into the workspace"
         if hasSSH { what += ", ssh and scp to run commands on and copy files to and from the user's computers and servers" }
         if hasLinux { what += ", linux to run anything in a Linux machine on this iPhone (git, Node, Python, compilers)" }
+        if shellPrograms.contains(runSkillProgramName) { what += ", \(runSkillProgramName) to run a script that comes with a skill" }
         if !saved.isEmpty { what += ", and the commands saved in commands/ (\(saved.joined(separator: ", ")))" }
         lines.append("- \(shellToolName): \(what)")
     }

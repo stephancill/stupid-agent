@@ -270,7 +270,7 @@ fileprivate final class StubProtocol: URLProtocol, @unchecked Sendable {
         }
         let host = ShellHost(workspace: workspace, remote: nil, runtime: runtime, session: session())
         let (programs, problems) = host.programs()
-        #expect(programs.map(\.name) == ["curl", "echo", "true", "false", "greet", "help"])
+        #expect(programs.map(\.name) == ["curl", "echo", "true", "false", "run-skill", "greet", "help"])
         #expect(problems.count == 2)
         #expect(problems.contains { $0.contains("built-in program's name") })
 
@@ -280,6 +280,43 @@ fileprivate final class StubProtocol: URLProtocol, @unchecked Sendable {
         #expect(text(try await run("help", workspace: workspace, remote: nil, runtime: runtime)).contains("greet <name>\n    Greets"))
         #expect(shellToolDescription(programs: programs).contains("- greet <name>: Greets"))
         await #expect(throws: ShellError.self) { try await run("ssh me@box ls", workspace: workspace, remote: nil, runtime: runtime) }
+    }
+
+    @Test func runsASkillsJavaScript() async throws {
+        let workspace = try makeWorkspace()
+        let scripts = workspace.root.appendingPathComponent("skills/trip/scripts")
+        try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
+        try "return argv[0];".write(to: scripts.appendingPathComponent("route.js"), atomically: true, encoding: .utf8)
+        try "print(1)".write(to: scripts.appendingPathComponent("route.py"), atomically: true, encoding: .utf8)
+        try "return 'outside';".write(to: workspace.root.appendingPathComponent("outside.js"), atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(
+            at: scripts.appendingPathComponent("link.js"), withDestinationURL: workspace.root.appendingPathComponent("outside.js"))
+        let runtime = FakeScriptRuntime { source in
+            #expect(source == "const argv = [\"Paris\"];\nconst skillDirectory = \"skills/trip\";\nreturn argv[0];")
+            return ScriptRun(ok: true, json: "\"Paris\"", logs: [])
+        }
+        #expect(text(try await run("run-skill trip scripts/route.js Paris", workspace: workspace, runtime: runtime)) == "Paris")
+        // Python needs Linux. The rest: a file that isn't there, ones outside the skill, also through a link, and no script.
+        for command in ["trip scripts/route.py", "trip scripts/no.js", "trip ../../outside.js", "trip scripts/link.js", "../skills/trip scripts/route.js", "trip"] {
+            await #expect(throws: ShellError.self, "\(command)") {
+                try await run("run-skill \(command)", workspace: workspace, runtime: runtime)
+            }
+        }
+        // Nothing to run one with.
+        await #expect(throws: ShellError.self) { try await run("run-skill trip scripts/route.js", workspace: workspace) }
+    }
+
+    @Test func choosesHowToRunASkillsScript() throws {
+        func interpreter(_ path: String, _ source: String = "x") throws -> SkillScript.Interpreter {
+            try SkillScript.interpreter(path: path, source: source)
+        }
+        #expect(try interpreter("a.js") == .scriptRuntime)
+        #expect(try interpreter("a.py") == .linux("python3"))
+        #expect(try interpreter("a.sh") == .linux("sh"))
+        #expect(try interpreter("a.js", "#!/usr/bin/env node\nx") == .linux("/usr/bin/env node"))
+        #expect(try interpreter("a", "#! /bin/bash -e\r\nx") == .linux("/bin/bash -e"))
+        #expect(throws: ShellError.self) { try interpreter("a") }
+        #expect(throws: ShellError.self) { try interpreter("a.sh", "#!/bin/sh; rm -rf /\nx") }
     }
 
     @Test func readsCommandResults() {

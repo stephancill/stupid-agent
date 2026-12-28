@@ -90,12 +90,15 @@ public struct ShellHost: Sendable {
     }
 
     /// The programs every shell has, whatever was saved in `commands/`.
-    static let builtInNames: Set<String> = ["curl", "ssh", "scp", "linux", "secret", "echo", "true", "false", "help"]
+    static let builtInNames: Set<String> = ["curl", "ssh", "scp", "linux", runSkillProgramName, "secret", "echo", "true", "false", "help"]
 
     /// The programs by name, with `help` listing them. `problems` says which saved commands couldn't be loaded.
     public func programs() -> (programs: [ShellProgram], problems: [String]) {
         var programs = BuiltinPrograms(workspace: workspace, remote: remote, secrets: secrets, session: session).programs
         if let linux { programs.append(linuxProgram(machine: linux, secrets: secrets)) }
+        if runtime != nil || linux != nil {
+            programs.append(runSkillProgram(workspace: workspace, runtime: runtime, linux: linux, secrets: secrets))
+        }
         var problems: [String] = []
         if let runtime {
             let saved = savedCommands(workspace: workspace, runtime: runtime, reservedNames: Set(programs.map(\.name) + ["help"]))

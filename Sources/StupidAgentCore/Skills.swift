@@ -3,45 +3,48 @@ import PiAgent
 import PiAI
 import PiTools
 
-/// Instructions for one kind of work, loaded when the work comes up rather than sent with every request. The prompt
-/// lists each skill's name and description; the `skill` tool returns the rest.
+/// Instructions for one kind of work, loaded when the work comes up rather than sent with every request, in the Agent
+/// Skills format (agentskills.io/specification). The prompt lists each skill's name and description, the `skill` tool
+/// returns the instructions with a list of the skill's other files, and those are read or run only when needed.
 public struct Skill: Sendable, Equatable {
     public var name: String
     /// When to load it, in a line: this is all the model sees until it does.
     public var description: String
     public var body: String
+    /// What the skill needs, such as a program or a network connection, when it says.
+    public var compatibility: String?
+    public var license: String?
     /// The skill's folder in the workspace, for one the user or the agent saved; nil for a built-in.
     public var directory: String?
+    /// A built-in's other files by path. A saved skill's are in its folder.
+    var builtInFiles: [String: String]
 
-    public init(name: String, description: String, body: String, directory: String? = nil) {
+    public init(
+        name: String, description: String, body: String, compatibility: String? = nil, license: String? = nil, directory: String? = nil,
+        builtInFiles: [String: String] = [:]
+    ) {
         self.name = name
         self.description = description
         self.body = body
+        self.compatibility = compatibility
+        self.license = license
         self.directory = directory
+        self.builtInFiles = builtInFiles
     }
 
-    /// Reads `skills/<name>/SKILL.md`: front matter with `name` and `description`, then the instructions (the Agent
-    /// Skills format).
+    /// The specification's names, and `_`, which this app also allows.
+    static func isName(_ name: String) -> Bool {
+        name.range(of: "^[a-z0-9][a-z0-9_-]{0,63}$", options: .regularExpression) != nil
+    }
+
+    /// Reads `skills/<name>/SKILL.md`: front matter with `name` and `description`, then the instructions.
     public static func parse(name: String, source: String) throws -> Skill {
         let file = "\(AgentFiles.skillsDirectory)/\(name)/\(AgentFiles.skillFile)"
-        guard name.range(of: "^[a-z][a-z0-9_-]{0,63}$", options: .regularExpression) != nil else {
-            throw WorkspaceError("\(file): skill names are lowercase letters, digits, - and _, starting with a letter")
+        guard isName(name) else {
+            throw WorkspaceError("\(file): skill names are lowercase letters, digits, - and _, starting with a letter or digit")
         }
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        guard lines.first?.trimmingCharacters(in: .whitespaces) == "---",
-              let end = lines.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" })
-        else {
+        guard let (fields, body) = FrontMatter.parse(source) else {
             throw WorkspaceError("\(file): it must start with front matter between --- lines, with name and description")
-        }
-        var fields: [String: String] = [:]
-        for line in lines[1 ..< end] {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = line[..<colon].trimmingCharacters(in: .whitespaces)
-            var value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            if value.count >= 2, let quote = value.first, quote == "\"" || quote == "'", value.last == quote {
-                value = String(value.dropFirst().dropLast())
-            }
-            fields[key] = value
         }
         guard let description = fields["description"], !description.isEmpty else {
             throw WorkspaceError("\(file): the front matter needs a description saying when to use the skill")
@@ -49,19 +52,128 @@ public struct Skill: Sendable, Equatable {
         if let declared = fields["name"], declared != name {
             throw WorkspaceError("\(file): the front matter's name is \(declared), but the folder is \(name)")
         }
+        return Skill(
+            name: name, description: description, body: body,
+            compatibility: fields["compatibility"].flatMap { $0.isEmpty ? nil : $0 },
+            license: fields["license"].flatMap { $0.isEmpty ? nil : $0 },
+            directory: "\(AgentFiles.skillsDirectory)/\(name)")
+    }
+
+    /// At most this many of a skill's files are listed.
+    static let fileLimit = 100
+
+    /// The skill's other files (scripts, references, assets), as paths in its folder, without hidden ones.
+    public func files(workspace: Workspace) -> [String] {
+        guard let directory else { return builtInFiles.keys.sorted() }
+        guard let root = try? workspace.resolve(directory) else { return [] }
+        func list(_ folder: URL, prefix: String) -> [String] {
+            let entries = (try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
+            return entries.flatMap { entry in
+                let path = prefix + entry.lastPathComponent
+                let isDirectory = (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+                return isDirectory ? list(entry, prefix: path + "/") : [path]
+            }
+        }
+        return list(root, prefix: "").filter { $0 != AgentFiles.skillFile }.sorted()
+    }
+}
+
+/// The YAML between `---` lines that starts a `SKILL.md`: as much of YAML as skills use. Values are read as text: plain,
+/// quoted, or a `|` or `>` block, over one or more lines. A nested one (`metadata`) isn't taken apart. A plain value
+/// may hold a colon, which YAML forbids but skills written for other agents have.
+enum FrontMatter {
+    static func parse(_ source: String) -> (fields: [String: String], body: String)? {
+        // Files from other systems: Swift reads "\r\n" as one character, which isn't "\n".
+        var text = source.replacingOccurrences(of: "\r\n", with: "\n")
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        func isMark(_ line: String) -> Bool { line.hasPrefix("---") && line.trimmingCharacters(in: .whitespaces) == "---" }
+        guard let first = lines.first, isMark(first), let end = lines.dropFirst().firstIndex(where: isMark) else { return nil }
+
+        var fields: [String: String] = [:]
+        var index = 1
+        while index < end {
+            let line = lines[index]
+            index += 1
+            guard !isIndented(line), !line.hasPrefix("#"), let colon = line.firstIndex(of: ":") else { continue }
+            let key = line[..<colon].trimmingCharacters(in: .whitespaces)
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            // The value goes on over the indented and empty lines after it.
+            var more: [String] = []
+            while index < end, isIndented(lines[index]) || lines[index].allSatisfy(\.isWhitespace) {
+                more.append(lines[index])
+                index += 1
+            }
+            fields[key] = scalar(value, more: more)
+        }
         let body = lines[(end + 1)...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return Skill(name: name, description: description, body: body, directory: "\(AgentFiles.skillsDirectory)/\(name)")
+        return (fields, body)
+    }
+
+    private static func isIndented(_ line: String) -> Bool { line.hasPrefix(" ") || line.hasPrefix("\t") }
+
+    private static func scalar(_ value: String, more: [String]) -> String {
+        // `|`, `>-` and so on, perhaps with a comment.
+        if value.range(of: #"^[|>][-+0-9]*(\s+#.*)?$"#, options: .regularExpression) != nil {
+            let indent = more.filter { !$0.allSatisfy(\.isWhitespace) }.map { $0.prefix { $0 == " " || $0 == "\t" }.count }.min() ?? 0
+            let block = more.map { String($0.dropFirst(indent)) }
+            return (value.hasPrefix("|") ? block.joined(separator: "\n") : folded(block)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let text = folded(([value] + more).map { $0.trimmingCharacters(in: .whitespaces) }).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 2, let quote = text.first, text.last == quote else { return text }
+        let inner = String(text.dropFirst().dropLast())
+        switch quote {
+        case "'": return inner.replacingOccurrences(of: "''", with: "'")
+        case "\"": return unescaped(inner)
+        default: return text
+        }
+    }
+
+    /// Lines joined with spaces; an empty line is a line break.
+    private static func folded(_ lines: [String]) -> String {
+        var text = ""
+        for line in lines {
+            if line.allSatisfy(\.isWhitespace) {
+                text += "\n"
+            } else {
+                text += (text.isEmpty || text.hasSuffix("\n") ? "" : " ") + line
+            }
+        }
+        return text
+    }
+
+    private static func unescaped(_ text: String) -> String {
+        var result = ""
+        var escaping = false
+        for character in text {
+            if escaping {
+                switch character {
+                case "n": result += "\n"
+                case "t": result += "\t"
+                case "\"", "\\", "/": result.append(character)
+                default: result += "\\" + String(character)
+                }
+                escaping = false
+            } else if character == "\\" {
+                escaping = true
+            } else {
+                result.append(character)
+            }
+        }
+        return escaping ? result + "\\" : result
     }
 }
 
 public enum Skills {
-    /// The skills the app ships: how to write the files that extend it. `scripts`, `views` and `widgets` say whether
+    /// The skills the app ships: how to write the files that extend it, skills included. `scripts`, `views` and `widgets` say whether
     /// the app can run saved commands, show views and run widgets.
     public static func builtIn(scripts: Bool, views: Bool, widgets: Bool = false, ssh: Bool) -> [Skill] {
         var skills: [Skill] = []
         if scripts { skills.append(commands(ssh: ssh)) }
         if views { skills.append(self.views) }
         if widgets { skills.append(self.widgets) }
+        skills.append(skillCreator)
         return skills
     }
 
@@ -117,7 +229,8 @@ public enum Skills {
             lines.append("")
             lines.append(
                 "When the user teaches you a procedure worth keeping, save it as \(AgentFiles.skillsDirectory)/<name>/\(AgentFiles.skillFile): "
-                    + "front matter between --- lines with name and description (when to use it), then the steps. Saving one asks the user.")
+                    + "front matter between --- lines with name and description (when to use it), then the steps. For one with scripts or "
+                    + "other files, or to test or improve one, load \(skillCreator.name) first. Saving one is checked for safety.")
         }
         return lines.joined(separator: "\n")
     }
@@ -168,7 +281,8 @@ public enum Skills {
 
 public let skillToolName = "skill"
 
-/// `skill`: returns a skill's instructions. Workspace skills are read when called, so an edit applies at once.
+/// `skill`: returns a skill's instructions and lists its other files, or returns one of a built-in's files. Workspace
+/// skills are read when called, so an edit applies at once.
 public func skillTool(workspace: Workspace, builtIn: [Skill]) -> AgentTool {
     AgentTool(
         name: skillToolName,
@@ -176,6 +290,7 @@ public func skillTool(workspace: Workspace, builtIn: [Skill]) -> AgentTool {
         description: "Load a skill's instructions by name, before doing the work it covers. The skills are listed in the system prompt.",
         parameters: ["type": "object", "properties": [
             "name": ["type": "string", "description": "The skill's name"],
+            "file": ["type": "string", "description": "One of a built-in skill's files to read instead, as its instructions name it"],
         ], "required": ["name"]]
     ) { _, arguments, _ in
         let name = arguments["name"]?.stringValue ?? ""
@@ -184,11 +299,35 @@ public func skillTool(workspace: Workspace, builtIn: [Skill]) -> AgentTool {
             let known = skills.map(\.name).joined(separator: ", ")
             throw WorkspaceError("There's no skill named \(name). The skills are: \(known.isEmpty ? "none" : known).")
         }
-        var text = skill.body
-        if let directory = skill.directory {
-            text += "\n\n[This skill is \(directory)/\(AgentFiles.skillFile); files it mentions are in \(directory)/.]"
+        let files = skill.files(workspace: workspace)
+        if let file = arguments["file"]?.stringValue, !file.isEmpty {
+            if let directory = skill.directory { throw WorkspaceError("Read \(directory)/\(file) with the read tool.") }
+            guard let text = skill.builtInFiles[file] else {
+                throw WorkspaceError("\(name) has no file \(file). Its files are: \(files.isEmpty ? "none" : files.joined(separator: ", ")).")
+            }
+            return AgentToolResult(text: text)
         }
-        let (output, truncated) = truncateForModel(text)
-        return AgentToolResult(text: truncated ? output + "\n\n[The skill was cut here. Read its file for the rest.]" : output)
+        let (output, truncated) = truncateForModel(skill.body)
+        var parts = [truncated ? output + "\n\n[The skill was cut here. Read its file for the rest.]" : output]
+        if let compatibility = skill.compatibility { parts.append("[It says it needs: \(compatibility)]") }
+        parts.append(contentsOf: skillFilesNote(skill, files: files))
+        return AgentToolResult(text: parts.joined(separator: "\n\n"))
     }
+}
+
+/// Where a skill's files are and how to use them, for the end of its instructions.
+private func skillFilesNote(_ skill: Skill, files: [String]) -> [String] {
+    var note: String
+    if let directory = skill.directory {
+        note = "[This skill is \(directory)/\(AgentFiles.skillFile). Paths in it are from \(directory)/."
+        if files.isEmpty { return [note + "]"] }
+        note += " Read a file with the read tool when the instructions need it, and run a script with the shell's "
+            + "\(runSkillProgramName) \(skill.name) <file> [args]. Its files:"
+    } else {
+        if files.isEmpty { return [] }
+        note = "[Read one of this skill's files by calling \(skillToolName) again with its name and file, when the instructions need it. Its files:"
+    }
+    note += files.prefix(Skill.fileLimit).map { "\n- \($0)" }.joined()
+    if files.count > Skill.fileLimit { note += "\n… and \(files.count - Skill.fileLimit) more" }
+    return [note + "]"]
 }

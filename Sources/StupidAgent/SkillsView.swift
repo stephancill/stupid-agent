@@ -87,14 +87,21 @@ struct SkillsListView: View {
     }
 }
 
-/// One skill: when the agent uses it, and its instructions.
+/// One skill: when the agent uses it, its instructions and its other files.
 private struct SkillDetailView: View {
+    @Environment(AppModel.self) private var app
     let skill: Skill
+    @State private var files: [String] = []
 
     var body: some View {
         List {
             Section("When to Use") {
                 Text(skill.description).textSelection(.enabled)
+            }
+            if let compatibility = skill.compatibility {
+                Section("Needs") {
+                    Text(compatibility).textSelection(.enabled)
+                }
             }
             Section("Instructions") {
                 if skill.body.isEmpty {
@@ -103,9 +110,45 @@ private struct SkillDetailView: View {
                     Text(skill.body).textSelection(.enabled)
                 }
             }
+            if !files.isEmpty {
+                Section("Files") {
+                    ForEach(files, id: \.self) { file in
+                        NavigationLink(file) { SkillFileView(skill: skill, file: file) }
+                    }
+                }
+            }
         }
+        .onAppear { files = skill.files(workspace: app.workspace) }
         .navigationTitle(skill.name)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// One of a skill's files, such as a script, as text.
+private struct SkillFileView: View {
+    @Environment(AppModel.self) private var app
+    let skill: Skill
+    let file: String
+    @State private var text: String?
+    @State private var loaded = false
+
+    var body: some View {
+        List {
+            if let text {
+                Text(text.isEmpty ? "Empty" : text).textSelection(.enabled)
+            }
+        }
+        .overlay {
+            if loaded, text == nil {
+                ContentUnavailableView("Not a Text File", systemImage: "doc", description: Text("Open it in the Files app."))
+            }
+        }
+        .navigationTitle((file as NSString).lastPathComponent)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            text = skill.directory.flatMap { try? app.workspace.resolve("\($0)/\(file)") }.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+            loaded = true
+        }
     }
 }
 #endif

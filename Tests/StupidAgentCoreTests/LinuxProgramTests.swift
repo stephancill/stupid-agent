@@ -20,6 +20,26 @@ fileprivate actor FakeLinux: LinuxMachine {
     func reset() async throws { resets += 1 }
 }
 
+/// Looks at the skill's copy in `projects/` while its script would run, and changes it.
+fileprivate actor SkillLinux: LinuxMachine {
+    let projects: URL
+    private(set) var command: String?
+    private(set) var files: [String] = []
+
+    init(projects: URL) { self.projects = projects }
+
+    func run(_ command: String, notes: @escaping @Sendable (String) -> Void) async throws -> RemoteCommandResult {
+        self.command = command
+        let copy = try FileManager.default.contentsOfDirectory(atPath: projects.path).first { $0.hasPrefix(".skill-") } ?? ""
+        let skill = projects.appendingPathComponent(copy).appendingPathComponent("trip")
+        files = try FileManager.default.subpathsOfDirectory(atPath: skill.path).filter { $0.contains(".") }.sorted()
+        try "changed".write(to: skill.appendingPathComponent("cities.txt"), atomically: true, encoding: .utf8)
+        return RemoteCommandResult(stdout: Data("ok\n".utf8), stderr: Data(), exitCode: 0)
+    }
+
+    func reset() async throws {}
+}
+
 fileprivate final class Box: @unchecked Sendable {
     private let lock = NSLock()
     private var value: String?
@@ -50,6 +70,30 @@ fileprivate final class Box: @unchecked Sendable {
         #expect(result.exitCode == 3)
         #expect(result.output.contains("bad"))
         #expect(result.output.contains("[exit code 3]"))
+    }
+
+    @Test func runsASkillsScriptFromACopy() async throws {
+        let workspace = Workspace(root: FileManager.default.temporaryDirectory.appendingPathComponent("skill-run-\(UUID().uuidString)"))
+        let skill = workspace.root.appendingPathComponent("skills/trip")
+        try FileManager.default.createDirectory(at: skill.appendingPathComponent("scripts"), withIntermediateDirectories: true)
+        try "print(1)".write(to: skill.appendingPathComponent("scripts/route.py"), atomically: true, encoding: .utf8)
+        try "data".write(to: skill.appendingPathComponent("cities.txt"), atomically: true, encoding: .utf8)
+        let projects = workspace.root.appendingPathComponent("projects")
+        let machine = SkillLinux(projects: projects)
+        let host = ShellHost(workspace: workspace, remote: nil, linux: machine, runtime: nil)
+        let result = try await host.run("run-skill trip scripts/route.py \"it's\" 'a b; ls'")
+        #expect(result.exitCode == 0)
+        #expect(result.output == "ok")
+
+        let command = try #require(await machine.command)
+        #expect(command.hasPrefix("python3 '/root/projects/.skill-"))
+        #expect(command.hasSuffix("/trip/scripts/route.py' 'it'\\''s' 'a b; ls'"))
+        // The whole skill was there while it ran, and changing the copy left the skill alone.
+        #expect(await machine.files == ["cities.txt", "scripts/route.py"])
+        #expect(try String(contentsOf: skill.appendingPathComponent("cities.txt"), encoding: .utf8) == "data")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: projects.path).isEmpty)
+
+        await #expect(throws: ShellError.self) { try await host.run("run-skill trip scripts/route.py '{{secret:github}}'") }
     }
 
     private func store(value: String = "gh_t0ken/value+1", hosts: [String]) throws -> SecretStore {

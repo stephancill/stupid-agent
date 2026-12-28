@@ -927,10 +927,14 @@ public final class AgentSession {
             headers: review.requestHeaders(conversation: conversation.id), streamFunction: stream)
     }
 
-    /// The source of every saved command a command line names, by path.
+    /// The source of every saved command and skill script a command line names, by path.
     private func savedCommandSources(_ text: String) -> [String: String] {
         guard let script = try? ShellScript(parsing: text) else { return [:] }
         var sources: [String: String] = [:]
+        for step in script.steps where step.command.name == runSkillProgramName {
+            guard let script = try? SkillScript(arguments: step.command.arguments, workspace: workspace) else { continue }
+            sources[script.path] = script.source
+        }
         for step in script.steps where !ShellHost.builtInNames.contains(step.command.name) {
             let path = "\(AgentFiles.commandsDirectory)/\(step.command.name).js"
             guard let url = try? workspace.resolve(path), let source = try? String(contentsOf: url, encoding: .utf8) else { continue }
@@ -939,13 +943,19 @@ public final class AgentSession {
         return sources
     }
 
-    /// Whether a command line runs nothing but commands saved in `commands/` and the programs that only join them.
+    /// Whether a command line runs nothing but saved code (commands in `commands/` and the scripts of skills, whose files
+    /// are all reviewed when they're written) and the programs that only join it.
     private func runsOnlySavedCommands(_ text: String) -> Bool {
         guard let script = try? ShellScript(parsing: text), !script.steps.isEmpty else { return false }
         var saved = false
         for step in script.steps {
             let name = step.command.name
             if ["echo", "true", "false", "help"].contains(name) { continue }
+            if name == runSkillProgramName {
+                guard (try? SkillScript(arguments: step.command.arguments, workspace: workspace)) != nil else { return false }
+                saved = true
+                continue
+            }
             guard !ShellHost.builtInNames.contains(name),
                   let url = try? workspace.resolve("\(AgentFiles.commandsDirectory)/\(name).js"),
                   FileManager.default.fileExists(atPath: url.path)

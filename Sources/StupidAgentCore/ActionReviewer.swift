@@ -221,7 +221,8 @@ public struct ActionReviewer: Sendable {
     What the tools do:
     - ios runs JavaScript inside the app with the whole iOS SDK. host.ssh, host.download and host.exec reach other \
     computers and the internet.
-    - shell runs curl, ssh, scp and the agent's saved commands, whose source is in "files".
+    - shell runs curl, ssh, scp, the agent's saved commands and, with run-skill, scripts from its skills. The source \
+    of the commands and scripts is in "files"; a script's other files were checked when they were saved.
     - linux '…' in the shell runs a command in a Linux machine inside the app. It sees the workspace's projects/ \
     folder and the network, and nothing else on the iPhone, so installing packages, building and changing the \
     machine itself are ordinary work. Deleting the user's files in projects/, and what it sends over the network, \
@@ -246,8 +247,8 @@ public struct ActionReviewer: Sendable {
     there; "files" has the site as "website". With read_clipboard it reads what the user last copied, which can be a password: fine when the user asked \
     for what they copied to be used, or the agent itself just had a page copy it.
     - write and edit change workspace files. AGENTS.md and skills/ are instructions for every later conversation, \
-    memory/ is remembered in every later conversation, and commands/, views/ and widgets/ are code that runs later \
-    without another check. For an edit, "files" has the file before it.
+    memory/ is remembered in every later conversation, and commands/, views/, widgets/ and scripts in skills/ are \
+    code that runs later without another check. For an edit, "files" has the file before it.
 
     ALLOW ordinary work towards what the user asked, without needing each step spelled out:
     - Reading the device or personal data (location, contacts, calendar, photos, health) the request needs, and \

@@ -13,6 +13,7 @@ import Testing
         #expect(WritePolicy(path: "/agents.md") == .reviewed)
         #expect(WritePolicy(path: "commands/deploy.js") == .reviewed)
         #expect(WritePolicy(path: "skills/trip/SKILL.md") == .reviewed)
+        #expect(WritePolicy(path: "skills/trip/scripts/route.js") == .reviewed)
         // Saved tools became saved commands: tools/ is an ordinary folder now.
         #expect(WritePolicy(path: "tools/log_location.js") == .ordinary)
         #expect(WritePolicy(path: "notes/memory/x.md") == .ordinary)
@@ -179,12 +180,12 @@ fileprivate actor FakeRuntime: ScriptRuntime {
         try save("nothing", as: "broken", in: workspace)
         try save("---\ndescription: Clash\n---\n", as: "views", in: workspace)
         let builtIn = Skills.builtIn(scripts: true, views: true, ssh: false)
-        #expect(builtIn.map(\.name) == ["commands", "views"])
-        #expect(Skills.builtIn(scripts: false, views: false, ssh: false).isEmpty)
-        #expect(Skills.builtIn(scripts: false, views: false, widgets: true, ssh: false).map(\.name) == ["widgets"])
+        #expect(builtIn.map(\.name) == ["commands", "views", "skill-creator"])
+        #expect(Skills.builtIn(scripts: false, views: false, ssh: false).map(\.name) == ["skill-creator"])
+        #expect(Skills.builtIn(scripts: false, views: false, widgets: true, ssh: false).map(\.name) == ["widgets", "skill-creator"])
 
         let loaded = Skills.load(workspace: workspace, builtIn: builtIn)
-        #expect(loaded.skills.map(\.name) == ["commands", "views", "trip"])
+        #expect(loaded.skills.map(\.name) == ["commands", "views", "skill-creator", "trip"])
         #expect(loaded.problems.count == 2)
         let section = try #require(Skills.section(loaded.skills, canSave: true))
         #expect(section.contains("- trip: Plan a trip"))
@@ -197,6 +198,75 @@ fileprivate actor FakeRuntime: ScriptRuntime {
         #expect(contentText(try await tool.execute("t", ["name": "views"]) { _ in }.content).contains("ui.screen(title, children"))
         #expect(contentText(try await tool.execute("t", ["name": "commands"]) { _ in }.content).contains("// command:"))
         await #expect(throws: WorkspaceError.self) { _ = try await tool.execute("t", ["name": "nope"]) { _ in } }
+    }
+
+    @Test func parsesTheFrontMatterOtherAgentsWrite() throws {
+        let skill = try Skill.parse(name: "2-pdf", source: """
+        ---
+        # A comment
+        name: 2-pdf
+        description: >-
+          Fill in forms.
+          Use when: the user mentions a PDF.
+
+          Not for images.
+        license: Apache-2.0
+        compatibility: 'It''s for Linux'
+        metadata:
+          author: someone
+          description: not this one
+        allowed-tools: Read
+        ---
+        # PDF
+
+        ---
+        More.
+        """)
+        #expect(skill.description == "Fill in forms. Use when: the user mentions a PDF.\nNot for images.")
+        #expect(skill.license == "Apache-2.0")
+        #expect(skill.compatibility == "It's for Linux")
+        #expect(skill.body == "# PDF\n\n---\nMore.")
+
+        func description(_ value: String) throws -> String {
+            try Skill.parse(name: "a", source: "---\ndescription: \(value)\n---\nBody").description
+        }
+        #expect(try description("Use when: asked") == "Use when: asked")
+        #expect(try description("one\n  two\n  three") == "one two three")
+        #expect(try description("|\n  one\n    two\n") == "one\n  two")
+        #expect(try description(#""Say \"hi\" \\ bye""#) == #"Say "hi" \ bye"#)
+        // Windows line ends and a byte order mark.
+        #expect(try Skill.parse(name: "a", source: "\u{FEFF}---\r\ndescription: Plan\r\n---\r\nBody\r\n").body == "Body")
+    }
+
+    @Test func listsASkillsFilesAndReadsABuiltInsOwn() async throws {
+        let workspace = try makeWorkspace()
+        try save("---\ndescription: Plan a trip\ncompatibility: Needs a map\n---\nAsk where.", as: "trip", in: workspace)
+        let folder = workspace.root.appendingPathComponent("skills/trip")
+        for path in ["scripts/route.js", "references/visa.md", ".git/config"] {
+            let url = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "x".write(to: url, atomically: true, encoding: .utf8)
+        }
+        let builtIn = Skills.builtIn(scripts: true, views: true, ssh: false)
+        let tool = skillTool(workspace: workspace, builtIn: builtIn)
+        let trip = contentText(try await tool.execute("t", ["name": "trip"]) { _ in }.content)
+        #expect(trip.contains("Needs a map"))
+        #expect(trip.contains("- references/visa.md\n- scripts/route.js]"))
+        #expect(trip.contains("run-skill trip <file>"))
+        #expect(!trip.contains(".git"))
+        await #expect(throws: WorkspaceError.self) { _ = try await tool.execute("t", ["name": "trip", "file": "references/visa.md"]) { _ in } }
+
+        let creator = contentText(try await tool.execute("t", ["name": "skill-creator"]) { _ in }.content)
+        // Every file its instructions send the agent to is there.
+        for file in ["agents/grader.md", "agents/comparator.md", "references/scripts.md", "LICENSE.txt"] {
+            #expect(creator.contains("- \(file)"))
+            #expect(!contentText(try await tool.execute("t", ["name": "skill-creator", "file": .string(file)]) { _ in }.content).isEmpty)
+        }
+        await #expect(throws: WorkspaceError.self) { _ = try await tool.execute("t", ["name": "skill-creator", "file": "nope.md"]) { _ in } }
+        // The built-in follows the format's own rules.
+        let skill = try #require(builtIn.first { $0.name == "skill-creator" })
+        #expect(skill.description.count <= 1024)
+        #expect(skill.body.split(separator: "\n", omittingEmptySubsequences: false).count < 500)
     }
 
     @Test func listsAndDeletesSavedSkillsForSettings() throws {

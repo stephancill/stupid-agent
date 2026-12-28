@@ -12,7 +12,7 @@ public enum AgentFiles {
     public static let memoryDirectory = "memory"
     /// Where saved script tools lived before they became saved commands. Files left there are reported to the agent.
     public static let legacyToolsDirectory = "tools"
-    /// Skills the user or the agent saved, each `skills/<name>/SKILL.md` (`Skills.swift`).
+    /// Skills the user or the agent saved, each a folder with `SKILL.md` and any files it uses (`Skills.swift`).
     public static let skillsDirectory = "skills"
     public static let skillFile = "SKILL.md"
     /// Saved commands, each one a program for the shell tool (`SavedCommands.swift`).
@@ -46,8 +46,8 @@ public enum AgentFiles {
 public enum WritePolicy: Equatable, Sendable {
     /// Memory: reviewed once the conversation has read untrusted content. The tool card says what was saved.
     case memory
-    /// Instructions and skills, which steer every later conversation, and saved commands, views and widgets, which run
-    /// code later: always reviewed.
+    /// Instructions and skills, which steer every later conversation, and saved commands, views, widgets and skills'
+    /// scripts, which run code later: always reviewed.
     case reviewed
     /// Everything else: the workspace is a sandboxed folder.
     case ordinary

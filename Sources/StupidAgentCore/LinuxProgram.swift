@@ -62,15 +62,20 @@ func linuxProgram(machine: any LinuxMachine, secrets: SecretStore? = nil) -> She
         let filled = try LinuxSecrets.fill(command, store: secrets)
         let notes = LinuxNotes()
         let result = try await machine.run(filled) { notes.add($0) }
-        let stderr = notes.text + String(decoding: result.stderr, as: UTF8.self)
-        return ShellOutput(
-            stdout: try secrets?.redact(result.stdout) ?? result.stdout,
-            stderr: try secrets?.redact(stderr) ?? stderr,
-            exitCode: result.exitCode)
+        return try linuxOutput(result, notes: notes, secrets: secrets)
     }
 }
 
-private final class LinuxNotes: @unchecked Sendable {
+/// A finished Linux command as a program's output, with saved credentials hidden.
+func linuxOutput(_ result: RemoteCommandResult, notes: LinuxNotes, secrets: SecretStore?) throws -> ShellOutput {
+    let stderr = notes.text + String(decoding: result.stderr, as: UTF8.self)
+    return ShellOutput(
+        stdout: try secrets?.redact(result.stdout) ?? result.stdout,
+        stderr: try secrets?.redact(stderr) ?? stderr,
+        exitCode: result.exitCode)
+}
+
+final class LinuxNotes: @unchecked Sendable {
     private let lock = NSLock()
     private var lines = ""
 

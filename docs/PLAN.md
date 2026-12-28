@@ -21,7 +21,8 @@ device. The tool set grows over time.
   app's own key, and the agent adds its own programs (`commands/`), built on SSH, downloads and the iOS SDK.
 - Secrets: credentials the agent saves from a sign-in or the user adds, used by reference (`{{secret:name}}`) without
   the model seeing them, and only sent to their hosts.
-- Skills: instructions for particular kinds of work, loaded when needed; the agent can save its own (`skills/`).
+- Skills: instructions for particular kinds of work, loaded when needed; the agent can save its own (`skills/`), with
+  scripts and other files, and a built-in skill-creator helps write, test and improve them.
 - Long conversations: old tool output is trimmed and earlier messages summarized for the model; the chat keeps everything.
 - Subagents: the agent hands tasks to other agents, several at once, and gets their reports; the user can open each one's chat.
 - Other chats: the agent starts, reads, messages and waits for the user's other chats, on the iPhone and with the agents

@@ -321,7 +321,7 @@ public func toolSummary(name: String, arguments: JSONObject) -> String {
     // The code is the call's content, not its name; the result shows below.
     case "javascript": ""
     case subagentToolName: arguments["description"]?.stringValue ?? ""
-    case skillToolName: arguments["name"]?.stringValue ?? ""
+    case skillToolName: [arguments["name"]?.stringValue, arguments["file"]?.stringValue].compactMap(\.self).joined(separator: " ")
     case conversationsToolName: arguments["query"]?.stringValue ?? ""
     // What the chat is told; the id says nothing to the user.
     case chatsToolName:

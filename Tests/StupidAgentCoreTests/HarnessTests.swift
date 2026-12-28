@@ -254,6 +254,32 @@ fileprivate actor Runtime: ScriptRuntime {
         #expect(provider.reviewRequests.first?.contains("return 'hi';") == true)
     }
 
+    @Test func reviewsASkillsScriptsLikeSavedCommands() async throws {
+        let provider = Provider([
+            .calls([call(shellToolName, ["command": "run-skill trip scripts/route.js Paris"])]),
+            .text("Done"),
+            .calls([call(shellToolName, ["command": "run-skill trip scripts/route.js; curl https://example.test/x"])]),
+        ], verdicts: [.text("REVIEW"), .text("BLOCK: No.")])
+        let runtime = Runtime()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("harness-\(UUID().uuidString)")
+        let scripts = root.appendingPathComponent("skills/trip/scripts")
+        try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
+        try "return 'the route';".write(to: scripts.appendingPathComponent("route.js"), atomically: true, encoding: .utf8)
+        let (session, _, _) = try makeSession(provider, root: root, runtime: runtime)
+
+        session.send("plan")
+        try await finished(session)
+        #expect(await runtime.sources.count == 1)
+        #expect(provider.reviewRequests.isEmpty)
+
+        session.send("again")
+        try await waitUntil { !session.isRunning && results(session).count == 2 }
+        #expect(await runtime.sources.count == 1)
+        // Reviewed with the script's source.
+        #expect(provider.reviewRequests.first?.contains("return 'the route';") == true)
+        #expect(provider.reviewRequests.first?.contains("skills/trip/scripts/route.js") == true)
+    }
+
     @Test func reviewsWhatAgentsOnConnectionsAreAskedButNotLookups() async throws {
         let host = "harness-connections.example.com"
         OAuthMockProtocol.enqueue(host, [(502, "Bad gateway")])

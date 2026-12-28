@@ -91,7 +91,9 @@ Sources/
     ActionApproval.swift  # Automatic or manual review, and an action as the user is asked about it
     ActionReviewer.swift  # Decides whether code, commands and steering changes run: the policy, the two-step check, what it reads
     AgentPrompt.swift     # The fixed system prompt, the generated tools section, the date and time section, memory guidance
-    Skills.swift          # Skill, the built-in skills (views, commands), saved skills (skills/<name>/SKILL.md), the skill tool
+    Skills.swift          # Skill and its front matter, the built-in skills, saved skills (skills/<name>/SKILL.md and their files), the skill tool
+    SkillCreator.swift    # The built-in skill-creator skill and its files, adapted from Anthropic's (Apache-2.0)
+    SkillScripts.swift    # The shell's run-skill command: a skill's scripts in the script runtime or Linux
     UntrustedContent.swift # Which tools return other people's text, and the markers the model sees around it
     ConversationTools.swift # The conversations tool: list, search and read earlier conversations
     Subagents.swift       # The subagent tool, the kinds of subagent, their prompt and records; AgentSession runs them
