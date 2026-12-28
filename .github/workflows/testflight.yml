@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       linux:
-        description: Include Linux (SwiptermKit, GPLv3). Personal testing only.
+        description: Include Linux (SwiptermKit, GPLv3). Internal testing only; turn off for external TestFlight or the App Store.
         type: boolean
-        default: false
+        default: true
 permissions:
   contents: write
   id-token: write

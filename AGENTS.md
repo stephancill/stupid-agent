@@ -132,8 +132,8 @@ Keep this section in sync when files are added, moved or renamed.
     simulator slices, built by `scripts/build-llama-xcframework.sh` and attached to a `llama-<tag>-dotprod` release of
     this repo (upstream's has no simulator slice and no dot product). App only, like NativeScript: the keyboard must never depend on `StupidAgentLocalModel`
   - SwiptermKit (`https://github.com/swipt-automation/SwiptermKit`, exact version): only in builds made with
-    `STUPID_AGENT_LINUX=1`, for personal use. It's GPLv3 or later: put it in an internal TestFlight build only when the
-    user asks (the workflow's `linux` input), never in an external TestFlight or App Store one, and don't commit the
+    `STUPID_AGENT_LINUX=1`, for personal use. It's GPLv3 or later: internal TestFlight builds include it (the workflow's
+    `linux` input, on by default), but never an external TestFlight or App Store one (turn the input off), and don't commit the
     pins it adds to `Package.resolved`
 - The chat screen is chatkit's: extend it through the adapter, and change chatkit itself in `../stupid-chatkit` (see its
   AGENTS.md). While working on a dependency, point at a local checkout with `.package(path:)`, but never commit that.

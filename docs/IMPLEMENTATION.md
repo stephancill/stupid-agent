@@ -82,9 +82,10 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 - **Only in builds made with `STUPID_AGENT_LINUX=1`**, such as `STUPID_AGENT_LINUX=1 stupid-app run`. Other builds don't
   depend on SwiptermKit and have no `linux` command. SwiptermKit is GPLv3 or later and this repo is MIT, and Swipterm, the
   app it comes from, was removed from the App Store, so this is for personal builds, never external TestFlight or App Store ones.
-- **On internal TestFlight:** run the TestFlight workflow with its `linux` input on. It keeps the pins the build adds to
-  `Package.resolved` out of the build number's commit. Every internal tester gets that build, and the next run without
-  the input ships one without Linux again.
+- **On internal TestFlight:** the TestFlight workflow's `linux` input is on by default, so its builds have Linux. It keeps
+  the pins the build adds to `Package.resolved` out of the build number's commit. Every internal tester gets that build.
+  Turn the input off for a build that goes to external testers or the App Store. Builds 40 to 42 shipped without Linux,
+  when the input was off by default.
 - **`AlpineMachine` (`StupidAgentLinux`):** SwiptermKit's ARM64 emulator, without JIT. One machine for the app, started by
   the first command and kept until the app closes. The first start downloads Alpine 3.24's minirootfs (checked against a
   pinned SHA-256) and the newest `linux-virt` kernel (over HTTPS only; about 45 MB together) and writes a disk in
