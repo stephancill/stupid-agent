@@ -167,7 +167,8 @@ fileprivate actor Runtime: ScriptRuntime {
         #expect(store.list().map(\.id) == [session.conversation.id])
         #expect(session.subagents.count == 2)
         let saved = try store.load(session.conversation.id)
-        #expect(saved.subagents?.map(\.title) == ["Title of write it", "Title of look"])
+        // The agents start at the same time, so either may be listed first.
+        #expect(saved.subagents?.map(\.title).sorted() == ["Title of look", "Title of write it"])
         #expect(try store.subagents(of: saved.id).load(session.subagents[0].id).messages.isEmpty == false)
         try store.delete(saved.id)
         #expect(!FileManager.default.fileExists(atPath: store.subagents(of: saved.id).directory.path))
