@@ -423,6 +423,9 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate, W
                 "return __sa.upload(ref, name, type, data);",
                 ["ref": ref ?? 0, "name": file.lastPathComponent, "type": type, "data": data.base64EncodedString()])
             try await settle(navigating: false)
+        case let .download(source):
+            start(try await webView.startDownload(using: URLRequest(url: address(of: source))), from: webView)
+            try await settle(navigating: false)
         case .readClipboard:
             // iOS asks the user when another app copied it.
             let text = UIPasteboard.general.string
@@ -764,6 +767,23 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate, W
     }
 
     // MARK: Downloads
+
+    /// What `download` fetches.
+    private func address(of source: BrowserAction.DownloadSource) async throws -> URL {
+        let url: URL?
+        switch source {
+        case let .url(address): url = address
+        case let .ref(ref): url = URL(string: try await call("return __sa.source(ref);", ["ref": ref]))
+        case .page:
+            guard current.hasPage else { throw AssistantError("There's no page to download. Give a url.") }
+            url = webView.url
+        }
+        // A file the page made (blob: or data:) can't be fetched from outside it.
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+            throw AssistantError("That isn't an http or https address. If it's a link that downloads, click it.")
+        }
+        return url
+    }
 
     private func start(_ download: WKDownload, from webView: WKWebView) {
         download.delegate = self
