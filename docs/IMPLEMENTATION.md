@@ -367,6 +367,22 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   public way to send a web view real ones, so a page that insists on trusted keys still ignores them.
 - **Uploads:** `upload` fills a file input from a workspace file (20 MB at most) through `DataTransfer`, without the
   picker; the ref can be the button or label of a hidden input.
+- **Downloads:** what WebKit can't show, what a site sends as an attachment and links with a `download` attribute
+  (`blob:` and `data:` ones included) are saved in the workspace's `downloads/` through `WKDownload`, so with the
+  browser's logins. A name that's taken gets a number; nothing is replaced. PDFs, images and text without an
+  attachment header still open in the tab and aren't saved. An action waits for the download it started (20 s at most);
+  results list the ones in progress with how far they are, and each that ended once, with its path or why it failed (a
+  failed one's part is deleted). A tab a page opened only for a download closes. Closing the browser cancels them;
+  closing a tab doesn't. The user isn't asked and sees no progress: the file is in the workspace, in the Files app.
+  There's no size limit.
+  A closed one's web view is kept until its opener's tab closes, since WebKit ends the process the two share when it goes.
+- **Verified, downloads:** on the x86Sim simulator (iOS 27.2) through the test link with a local page: an attachment, a
+  binary, `download` links (http, `blob:`, `data:`), one in a new tab and one in a frame, taken names, a 404, a
+  connection cut halfway, a 30 s file reported in progress and then saved, a 204, and text still opening in the tab.
+  Not verified: a real device, a signed-in site, and closing the browser or leaving the app during a download. The core
+  tests were run outside the package, with a stand-in `Workspace`.
+- **Known problem:** closing a tab a page opened (`close_tab`) crashed the page that opened it on that simulator, which
+  then loads again. Not tried on a device.
 - **Clipboard:** `read_clipboard` and `write_clipboard` use the iPhone's. iOS asks the user before the app reads what
   another app copied.
 - **Crashes:** when a page's process ends, WebKit leaves the tab without an address, which read as `about:blank`. The

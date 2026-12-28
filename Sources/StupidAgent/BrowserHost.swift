@@ -23,6 +23,8 @@ import WebKit
 /// with pages open shows its icon.
 @MainActor
 final class BrowserHost: NSObject, UISheetPresentationControllerDelegate {
+    /// Where pages' downloads are saved.
+    fileprivate let workspace: Workspace
     private var sessions: [UUID: BrowserTabs] = [:]
     /// The conversation whose chat is on screen, which the sheet and the icon belong to.
     private(set) var visible: UUID?
@@ -30,6 +32,10 @@ final class BrowserHost: NSObject, UISheetPresentationControllerDelegate {
     /// What the floating icon shows; the app's root view draws it (`BrowserIconView`).
     let icon = BrowserIconState()
     private var pageObservations: [NSKeyValueObservation] = []
+
+    init(workspace: Workspace) {
+        self.workspace = workspace
+    }
 
     /// The tabs of the chat on screen, when it has used the browser.
     private var shown: BrowserTabs? { visible.flatMap { sessions[$0] } }
@@ -272,7 +278,7 @@ private struct ConversationBrowser: BrowserDriver {
 ///
 /// Page scripts run in their own content world (`BrowserScripts`); `evaluate` runs in the page's.
 @MainActor
-private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
+private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     let conversation: UUID
     private unowned let host: BrowserHost
     private let world = WKContentWorld.world(name: "stupidagent")
@@ -282,6 +288,8 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var nextTabID = 1
     /// A tab a page opened (a link or script that opens a new window), reported with the next result.
     private var openedTab: Int?
+    /// The downloads in progress, and those that ended and the agent hasn't heard of.
+    private var downloads: [Download] = []
     /// The user minimized the browser, or came back to the chat with pages open: actions run without the sheet, and
     /// the icon shows instead.
     var minimized = false
@@ -298,6 +306,11 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
         var loadError: String?
         /// The page it's on, kept because a page that crashes leaves its web view without an address.
         var lastURL: URL?
+        /// The tab whose page opened this one.
+        var opener: Int?
+        /// The pages of closed tabs that this one's page opened only for downloads, kept while it's open: WebKit ends
+        /// the process they share with it when they go.
+        var emptyPages: [WKWebView] = []
         /// When its page last crashed, until the agent hears of it.
         var crash: Crash?
         var lastCrash: ContinuousClock.Instant?
@@ -310,6 +323,20 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
         enum Crash { case reloaded, stopped }
 
         var hasPage: Bool { webView.url.map { $0.absoluteString != "about:blank" } == true }
+    }
+
+    /// One file a page downloads. It goes on when its tab closes.
+    private final class Download {
+        let download: WKDownload
+        var file: URL?
+        /// Nil while it runs.
+        var end: BrowserDownload.State?
+        /// The agent was told it's in progress: actions no longer wait for it.
+        var isReported = false
+
+        init(_ download: WKDownload) {
+            self.download = download
+        }
     }
 
     /// The tab actions apply to; the first use opens one.
@@ -514,6 +541,10 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
         currentID = 0
         nextTabID = 1
         openedTab = nil
+        for item in downloads where item.end == nil {
+            end(item, .failed("The browser was closed."))
+            item.download.cancel { _ in }
+        }
     }
 
     /// The tabs for the sheet's menu: `url` is the page's host.
@@ -549,11 +580,12 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// Waits for a load the action started, or for one a click may start, then a moment for scripts to draw.
+    /// Waits for a load or download the action started, or for one a click may start, then a moment for scripts to
+    /// draw. A download that takes longer goes on, and the results say how far it is.
     private func settle(navigating: Bool) async throws {
         try await Task.sleep(for: .milliseconds(navigating ? 150 : 350))
         let deadline = ContinuousClock.now + .seconds(20)
-        while webView.isLoading, ContinuousClock.now < deadline {
+        while webView.isLoading || downloads.contains(where: { $0.end == nil && !$0.isReported }), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
         }
         try await Task.sleep(for: .milliseconds(250))
@@ -595,7 +627,21 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
                 BrowserTab(
                     id: $0.id, url: $0.webView.url?.absoluteString ?? "about:blank", title: $0.webView.title ?? "",
                     isCurrent: $0.id == currentID)
-            })
+            },
+            downloads: reportDownloads())
+    }
+
+    /// The downloads as the agent hears of them; one that ended is told once.
+    private func reportDownloads() -> [BrowserDownload] {
+        defer { downloads.removeAll { $0.end != nil } }
+        return downloads.map { item in
+            item.isReported = true
+            let progress = item.download.progress
+            return BrowserDownload(
+                path: item.file.map { host.workspace.relativePath($0) },
+                state: item.end ?? .running(
+                    received: progress.completedUnitCount, total: progress.totalUnitCount > 0 ? progress.totalUnitCount : nil))
+        }
     }
 
     /// What the browser shows, 800 points wide at most, as a JPEG.
@@ -641,11 +687,37 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
     // MARK: WKNavigationDelegate, WKUIDelegate
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { tab(for: webView)?.loadError = error.localizedDescription }
+        loadFailed(in: webView, error)
     }
 
     func webView(_ webView: WKWebView, didFail _: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { tab(for: webView)?.loadError = error.localizedDescription }
+        loadFailed(in: webView, error)
+    }
+
+    private func loadFailed(in webView: WKWebView, _ error: Error) {
+        let error = error as NSError
+        // 102, "frame load interrupted": the load became a download.
+        if error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && error.code == 102) { return }
+        tab(for: webView)?.loadError = error.localizedDescription
+    }
+
+    /// What WebKit can't show, and what the site sends as an attachment, downloads.
+    func webView(_: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        let http = response.response as? HTTPURLResponse
+        // No content: the page stays as it is.
+        if let status = http?.statusCode, status == 204 || status == 205 { return .allow }
+        let disposition = http?.value(forHTTPHeaderField: "Content-Disposition")?.trimmingCharacters(in: .whitespaces).lowercased()
+        return !response.canShowMIMEType || disposition?.hasPrefix("attachment") == true ? .download : .allow
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse _: WKNavigationResponse, didBecome download: WKDownload) {
+        start(download, from: webView)
+    }
+
+    /// A link with a `download` attribute: WebKit makes it a download itself, as there's no policy method for actions
+    /// (having one would also take over what it does with links to other apps).
+    func webView(_ webView: WKWebView, navigationAction _: WKNavigationAction, didBecome download: WKDownload) {
+        start(download, from: webView)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation _: WKNavigation!) {
@@ -679,7 +751,9 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
             webView.load(action.request)
             return nil
         }
+        let opener = self.tab(for: webView)?.id
         let tab = addTab(configuration: configuration)
+        tab.opener = opener
         openedTab = tab.id
         return tab.webView
     }
@@ -687,6 +761,57 @@ private final class BrowserTabs: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// A page closed its window (`window.close()`): its tab goes.
     func webViewDidClose(_ webView: WKWebView) {
         if let tab = tab(for: webView) { close(tab) }
+    }
+
+    // MARK: Downloads
+
+    private func start(_ download: WKDownload, from webView: WKWebView) {
+        download.delegate = self
+        downloads.append(Download(download))
+        // A tab that was opened only for the download has nothing to show: back to the page that opened it.
+        guard let tab = tab(for: webView), let opener = tabs.first(where: { $0.id == tab.opener }),
+              tab.lastURL.map({ $0.absoluteString == "about:blank" }) ?? true else { return }
+        opener.emptyPages.append(webView)
+        let wasCurrent = tab.id == currentID
+        close(tab)
+        if wasCurrent { select(opener) }
+    }
+
+    private func item(for download: WKDownload) -> Download? {
+        downloads.first { $0.download === download }
+    }
+
+    /// Ends a download, once; the part of a failed one that was saved goes.
+    private func end(_ item: Download, _ state: BrowserDownload.State) {
+        guard item.end == nil else { return }
+        item.end = state
+        if case .failed = state, let file = item.file { try? FileManager.default.removeItem(at: file) }
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+        guard let item = item(for: download), item.end == nil else { return nil }
+        // A link with a `download` attribute would save the site's error page as the file.
+        if let status = (response as? HTTPURLResponse)?.statusCode, status >= 400 {
+            end(item, .failed("The site answered HTTP \(status)."))
+            return nil
+        }
+        do {
+            let taken = downloads.compactMap { $0.file.map { host.workspace.relativePath($0) } }
+            item.file = try browserDownloadDestination(filename: suggestedFilename, workspace: host.workspace, taken: taken)
+        } catch {
+            end(item, .failed(error.localizedDescription))
+        }
+        return item.file
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let item = item(for: download) else { return }
+        let size = item.file.flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }
+        end(item, .finished(bytes: Int64(size ?? 0)))
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData _: Data?) {
+        item(for: download).map { end($0, .failed(error.localizedDescription)) }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame _: WKFrameInfo) async {

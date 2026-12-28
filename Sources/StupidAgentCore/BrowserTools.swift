@@ -51,6 +51,48 @@ public struct BrowserTab: Sendable, Equatable {
     }
 }
 
+/// The workspace folder files downloaded in the browser are saved in.
+public let browserDownloadsFolder = "downloads"
+
+/// A file a page downloaded, as the agent hears of it.
+public struct BrowserDownload: Sendable, Equatable {
+    public enum State: Sendable, Equatable {
+        /// `total` is nil when the site didn't say how large the file is.
+        case running(received: Int64, total: Int64?)
+        case finished(bytes: Int64)
+        case failed(String)
+    }
+
+    /// Where it's saved in the workspace; nil until the site has answered with the file's name.
+    public var path: String?
+    public var state: State
+
+    public init(path: String? = nil, state: State) {
+        self.path = path
+        self.state = state
+    }
+
+    var summary: String {
+        func size(_ bytes: Int64) -> String { BuiltinPrograms.byteCount(bytes) }
+        switch state {
+        case let .running(received, total):
+            let progress = total.map { "\(size(received)) of \(size($0))" } ?? size(received)
+            return "\(path ?? "A file"): still downloading, \(progress) so far. Don't use it yet: wait, then check again."
+        case let .finished(bytes): return "\(path ?? "A file"): saved, \(size(bytes))"
+        case let .failed(reason): return "\(path ?? "A file"): didn't download: \(reason)"
+        }
+    }
+}
+
+/// Where a download is saved: the downloads folder, under the name the site gave it, numbered when that's taken by a
+/// file or by a download that hasn't made its file yet (`taken`, workspace paths).
+public func browserDownloadDestination(filename: String, workspace: Workspace, taken: [String]) throws -> URL {
+    let folder = try workspace.resolve(browserDownloadsFolder)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let names = Set(taken.map { ($0 as NSString).lastPathComponent })
+    return folder.appending(path: availableName(for: filename, in: folder, taken: names))
+}
+
 /// How many tabs the browser keeps open: each is a page running in memory.
 public let browserTabLimit = 8
 
@@ -66,9 +108,15 @@ public struct BrowserResult: Sendable, Equatable {
     public var image: Data?
     /// The open tabs, in the order they were opened.
     public var tabs: [BrowserTab]
+    /// The downloads in progress, and those that ended since the last result.
+    public var downloads: [BrowserDownload]
 
-    public init(url: String, title: String, snapshot: String? = nil, note: String? = nil, image: Data? = nil, tabs: [BrowserTab] = []) {
+    public init(
+        url: String, title: String, snapshot: String? = nil, note: String? = nil, image: Data? = nil, tabs: [BrowserTab] = [],
+        downloads: [BrowserDownload] = []
+    ) {
         self.tabs = tabs
+        self.downloads = downloads
         self.url = url
         self.title = title
         self.snapshot = snapshot
@@ -137,6 +185,10 @@ public func browserTool(driver: any BrowserDriver, workspace: Workspace, accepts
         and the result says so. With more than one tab open, results list them: the current one is marked *, and tab \
         is the number before the colon. Tabs belong to this conversation: other conversations have their own and \
         only share logins. Close the ones you're done with.
+
+        A file a page downloads is saved in the workspace's \(browserDownloadsFolder)/ folder, with the browser's \
+        logins, and results say its path once it's there. PDFs, images and text open in the tab instead, unless the \
+        site sends them as downloads.
 
         If a page needs the user to sign in, solve a CAPTCHA or confirm something, ask them to do it in the browser \
         and tell you when they're done. Before buying, booking, sending, posting or deleting anything, describe it \
@@ -260,7 +312,7 @@ func browserAction(from arguments: JSONObject, workspace: Workspace, acceptsImag
 }
 
 /// The result as the model sees it: where the browser is, its tabs when there's more than one (or `listsTabs`), the
-/// note, the snapshot, then the image.
+/// note, the downloads, the snapshot, then the image.
 func browserToolResult(_ result: BrowserResult, listsTabs: Bool = false) -> AgentToolResult {
     var sections = ["URL: \(result.url)\nTitle: \(result.title)"]
     if result.tabs.count > 1 || (listsTabs && !result.tabs.isEmpty) {
@@ -270,6 +322,9 @@ func browserToolResult(_ result: BrowserResult, listsTabs: Bool = false) -> Agen
         sections.append("Tabs:\n" + lines.joined(separator: "\n"))
     }
     if let note = result.note, !note.isEmpty { sections.append(note) }
+    if !result.downloads.isEmpty {
+        sections.append("Downloads:\n" + result.downloads.map(\.summary).joined(separator: "\n"))
+    }
     if let snapshot = result.snapshot { sections.append(snapshot.isEmpty ? "(The page has no text or controls.)" : snapshot) }
     let (text, _) = truncateForModel(sections.joined(separator: "\n\n"))
     var content: [UserContent] = [.text(TextContent(text: text))]

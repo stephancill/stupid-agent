@@ -208,6 +208,32 @@ import WebKit
         #expect(contentText(two.content).hasPrefix("URL: https://shop.test/\nTitle: Shop\n\nTabs:\n* 1: Shop (https://shop.test/)\n  3: (no title) (about:blank)\n\nClicked"))
     }
 
+    @Test func reportsDownloads() {
+        let result = BrowserResult(url: "https://shop.test/", title: "Shop", snapshot: "[1] button \"Buy\"", note: "Clicked", downloads: [
+            BrowserDownload(path: "downloads/a.zip", state: .finished(bytes: 10)),
+            BrowserDownload(path: "downloads/b.zip", state: .running(received: 10, total: 20)),
+            BrowserDownload(state: .failed("HTTP 404")),
+        ])
+        let text = contentText(browserToolResult(result).content)
+        #expect(text.contains("Clicked\n\nDownloads:\ndownloads/a.zip: saved, "))
+        #expect(text.contains("\ndownloads/b.zip: still downloading, "))
+        #expect(text.contains("\nA file: didn't download: HTTP 404\n\n[1] button"))
+    }
+
+    @Test func downloadsNeverReplaceFilesOrLeaveTheirFolder() throws {
+        try FileManager.default.createDirectory(at: workspace.root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: workspace.root) }
+        func path(_ filename: String, taken: [String] = []) throws -> String {
+            workspace.relativePath(try browserDownloadDestination(filename: filename, workspace: workspace, taken: taken))
+        }
+        #expect(try path("report.pdf") == "downloads/report.pdf")
+        // Another download has the name but no file yet.
+        #expect(try path("report.pdf", taken: ["downloads/report.pdf"]) == "downloads/report 2.pdf")
+        try Data("x".utf8).write(to: workspace.root.appending(path: "downloads/report.pdf"))
+        #expect(try path("report.pdf") == "downloads/report 2.pdf")
+        #expect(try path("../../AGENTS.md") == "downloads/-..-AGENTS.md")
+    }
+
     @Test func returnsThePageWithItsImage() async throws {
         let browser = await FakeBrowser()
         let result = try await browserTool(driver: browser, workspace: workspace, acceptsImages: true).execute("t", ["action": "click", "ref": 1]) { _ in }

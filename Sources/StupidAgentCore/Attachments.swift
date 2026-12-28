@@ -98,8 +98,9 @@ public func saveAttachments(_ attachments: [MessageAttachment], in workspace: Wo
     }
 }
 
-/// The file's name without path separators or a leading dot, numbered when the folder already has it.
-func availableName(for filename: String, in folder: URL) -> String {
+/// The file's name without path separators or a leading dot, numbered when the folder already has it or it's one of
+/// the `taken` names.
+func availableName(for filename: String, in folder: URL, taken: Set<String> = []) -> String {
     var cleaned = filename.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         .replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
     while cleaned.hasPrefix(".") { cleaned.removeFirst() }
@@ -108,7 +109,7 @@ func availableName(for filename: String, in folder: URL) -> String {
     let pathExtension = (cleaned as NSString).pathExtension
     var name = cleaned
     var number = 2
-    while FileManager.default.fileExists(atPath: folder.appending(path: name).path) {
+    while taken.contains(name) || FileManager.default.fileExists(atPath: folder.appending(path: name).path) {
         name = pathExtension.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(pathExtension)"
         number += 1
     }
