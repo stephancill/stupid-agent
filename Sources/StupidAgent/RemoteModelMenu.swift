@@ -3,7 +3,7 @@
 import StupidAgentCore
 import SwiftUI
 
-/// The brain at the top right of a chat on a computer: the agent's models, or the recent ones and "Choose Model…"
+/// The brain at the top right of a chat on a connection: the agent's models, or the recent ones and "Choose Model…"
 /// when it has many. A choice applies to this chat from its next message on.
 struct RemoteModelMenu: View {
     let chat: RemoteChatAdapter
@@ -80,7 +80,7 @@ struct RemoteModelPicker: View {
         return models.models.filter { $0.name.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query) }
     }
 
-    /// The models by provider, in the order the computer lists them.
+    /// The models by provider, in the order the connection lists them.
     private var groups: [(name: String, models: [RemoteModel])] {
         var groups: [(name: String, models: [RemoteModel])] = []
         for model in matches {

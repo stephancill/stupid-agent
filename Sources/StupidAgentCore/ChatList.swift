@@ -1,18 +1,18 @@
 import Foundation
 
-/// A session on a connected computer, as the chat list shows it.
+/// A session on a connection, as the chat list shows it.
 public struct RemoteChat: Identifiable, Hashable, Sendable {
-    public let computerId: String
-    public let computerName: String
+    public let connectionId: String
+    public let connectionName: String
     public let session: ProjectsPastSession
 
-    public init(computerId: String, computerName: String, session: ProjectsPastSession) {
-        self.computerId = computerId
-        self.computerName = computerName
+    public init(connectionId: String, connectionName: String, session: ProjectsPastSession) {
+        self.connectionId = connectionId
+        self.connectionName = connectionName
         self.session = session
     }
 
-    public var id: String { "\(computerId) \(session.id)" }
+    public var id: String { "\(connectionId) \(session.id)" }
 
     /// What comes before the title, as in "project / title"; nil when the title says it.
     public var titlePrefix: String? {
@@ -56,7 +56,7 @@ public enum ChatWork: Hashable, Sendable {
     }
 }
 
-/// A row of the chat list: a conversation on this device, or a session on a computer.
+/// A row of the chat list: a conversation on this device, or a session on a connection.
 public enum ChatListItem: Identifiable, Hashable, Sendable {
     case conversation(ConversationSummary)
     case remote(RemoteChat)
@@ -78,32 +78,32 @@ public enum ChatListItem: Identifiable, Hashable, Sendable {
     func matches(_ query: String) -> Bool {
         let texts = switch self {
         case let .conversation(conversation): [conversation.title, conversation.preview ?? ""]
-        case let .remote(chat): [chat.session.title, chat.titlePrefix ?? "", chat.computerName, chat.preview]
+        case let .remote(chat): [chat.session.title, chat.titlePrefix ?? "", chat.connectionName, chat.preview]
         }
         return texts.contains { $0.localizedCaseInsensitiveContains(query) }
     }
 }
 
-/// The chat list, newest first unless sorted otherwise (`ChatListOrder`): this device's conversations and each computer's sessions loaded so far. A computer
+/// The chat list, newest first unless sorted otherwise (`ChatListOrder`): this device's conversations and each connection's sessions loaded so far. A connection
 /// with more to load holds back rows older than its last, which would otherwise move as its next page comes in. A
 /// search shows every match, archived or not. `inArchive` lists the archived chats instead of the others.
-public func chatListItems(conversations: [ConversationSummary], computers: [(chats: [RemoteChat], hasMore: Bool)], query: String, archived: ArchivedChats = ArchivedChats(), inArchive: Bool = false, sort: ([ChatListItem]) -> [ChatListItem] = { $0.sorted { $0.updatedAt > $1.updatedAt } }) -> [ChatListItem] {
-    let items = conversations.map(ChatListItem.conversation) + computers.flatMap(\.chats).map(ChatListItem.remote)
+public func chatListItems(conversations: [ConversationSummary], connections: [(chats: [RemoteChat], hasMore: Bool)], query: String, archived: ArchivedChats = ArchivedChats(), inArchive: Bool = false, sort: ([ChatListItem]) -> [ChatListItem] = { $0.sorted { $0.updatedAt > $1.updatedAt } }) -> [ChatListItem] {
+    let items = conversations.map(ChatListItem.conversation) + connections.flatMap(\.chats).map(ChatListItem.remote)
     let sorted = sort(items)
     let query = query.trimmingCharacters(in: .whitespaces)
     guard query.isEmpty else { return sorted.filter { $0.matches(query) } }
     if inArchive { return sorted.filter(archived.contains) }
-    return visible(sorted.filter { !archived.contains($0) }, computers: computers)
+    return visible(sorted.filter { !archived.contains($0) }, connections: connections)
 }
 
-/// Rows a computer with more to load would move once its next page comes in are held back.
-private func visible(_ sorted: [ChatListItem], computers: [(chats: [RemoteChat], hasMore: Bool)]) -> [ChatListItem] {
-    guard let oldest = computers.filter(\.hasMore).compactMap({ $0.chats.last?.session.updated }).max() else { return sorted }
+/// Rows a connection with more to load would move once its next page comes in are held back.
+private func visible(_ sorted: [ChatListItem], connections: [(chats: [RemoteChat], hasMore: Bool)]) -> [ChatListItem] {
+    guard let oldest = connections.filter(\.hasMore).compactMap({ $0.chats.last?.session.updated }).max() else { return sorted }
     return sorted.filter { $0.updatedAt >= oldest }
 }
 
 /// Chats the user archived, by `ChatListItem.id`, with when. A chat that changes after it was archived comes back to
-/// the list, so a computer's session that goes on isn't missed.
+/// the list, so a connection's session that goes on isn't missed.
 public struct ArchivedChats: Codable, Hashable, Sendable {
     public private(set) var dates: [String: Date]
 

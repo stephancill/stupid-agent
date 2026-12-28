@@ -4,7 +4,7 @@ import StupidAgentCore
 import SwiftUI
 
 struct ProjectRoute: Hashable {
-    let computerId: String
+    let connectionId: String
     let path: String
     let name: String
 }
@@ -12,7 +12,7 @@ struct ProjectRoute: Hashable {
 /// One project's sessions, newest first.
 struct ProjectSessionsView: View {
     let store: ProjectsStore
-    let computer: ProjectsComputer
+    let connection: LiveConnection
     let route: ProjectRoute
     let openChat: (RemoteChatRoute) -> Void
     @State private var sessions: [ProjectsPastSession] = []
@@ -22,12 +22,12 @@ struct ProjectSessionsView: View {
     @State private var loadFailed = false
     @State private var error: String?
 
-    private var isLive: Bool { computer.status == .live }
+    private var isLive: Bool { connection.status == .live }
 
     var body: some View {
         List {
             ForEach(sessions) { session in
-                Button { openChat(.existing(session, on: computer.id)) } label: {
+                Button { openChat(.existing(session, on: connection.id)) } label: {
                     ProjectRow(
                         title: session.title,
                         detail: "\(session.agent.name) · \(ProjectRow.ago(session.updated))"
@@ -55,9 +55,9 @@ struct ProjectSessionsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("New Chat", systemImage: "plus") {
-                    ForEach(ProjectsAgent.coding.filter(computer.connection.availableAgents.contains), id: \.self) { agent in
+                    ForEach(ProjectsAgent.coding.filter(connection.info.availableAgents.contains), id: \.self) { agent in
                         Button("New \(agent.name) Chat") {
-                            openChat(.new(on: computer, agent: agent, project: .existing(path: route.path, name: route.name)))
+                            openChat(.new(on: connection, agent: agent, project: .existing(path: route.path, name: route.name)))
                         }
                     }
                 }
@@ -72,7 +72,7 @@ struct ProjectSessionsView: View {
         loading = true
         defer { loading = false }
         do {
-            let page = try await store.client(for: computer).sessions(path: route.path, cursor: next)
+            let page = try await store.client(for: connection).sessions(path: route.path, cursor: next)
             let known = Set(sessions.map(\.id))
             sessions += page.sessions.filter { !known.contains($0.id) }
             next = page.next
@@ -85,7 +85,7 @@ struct ProjectSessionsView: View {
 
     private func reload() async {
         do {
-            let page = try await store.client(for: computer).sessions(path: route.path, cursor: nil)
+            let page = try await store.client(for: connection).sessions(path: route.path, cursor: nil)
             sessions = page.sessions
             next = page.next
             loaded = true

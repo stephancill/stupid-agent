@@ -71,7 +71,7 @@ public final class AgentSession {
     @ObservationIgnored private let linux: (any LinuxMachine)?
     @ObservationIgnored private let secrets: SecretStore?
     @ObservationIgnored private let deviceActions: (any AssistantActions)?
-    @ObservationIgnored private let computers: (any ComputerDirectory)?
+    @ObservationIgnored private let connections: (any ConnectionDirectory)?
     @ObservationIgnored private let workspaceName: String
     /// Set when this is a subagent's session.
     @ObservationIgnored private let role: SubagentRole?
@@ -149,7 +149,7 @@ public final class AgentSession {
         linux: (any LinuxMachine)? = nil,
         secrets: SecretStore? = nil,
         deviceActions: (any AssistantActions)? = nil,
-        computers: (any ComputerDirectory)? = nil,
+        connections: (any ConnectionDirectory)? = nil,
         requestSettings: SessionSettings = SessionSettings(),
         streamFunction: @escaping StreamFunction = defaultStreamFunction,
         accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)? = nil,
@@ -158,7 +158,7 @@ public final class AgentSession {
         self.init(
             conversation: conversation, settings: settings, workspace: workspace, store: store, workspaceName: workspaceName,
             scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, widgetPreviewer: widgetPreviewer, browser: browser,
-            remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, computers: computers,
+            remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, connections: connections,
             role: nil, requestSettings: requestSettings, streamFunction: streamFunction, accountStreamFunction: accountStreamFunction, onStop: onStop)
     }
 
@@ -166,7 +166,7 @@ public final class AgentSession {
         conversation: Conversation, settings: ModelSettings, workspace: Workspace, store: ConversationStore, workspaceName: String,
         scriptRuntime: (any ScriptRuntime)?, viewPresenter: (any ViewPresenter)?, widgetPreviewer: (any WidgetPreviewer)?,
         browser: (any BrowserDriver)?, remoteShell: (any RemoteShell)?, linux: (any LinuxMachine)?, secrets: SecretStore?,
-        deviceActions: (any AssistantActions)?, computers: (any ComputerDirectory)?, role: SubagentRole?,
+        deviceActions: (any AssistantActions)?, connections: (any ConnectionDirectory)?, role: SubagentRole?,
         requestSettings: SessionSettings, streamFunction: @escaping StreamFunction, accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)?,
         onStop: (@Sendable () -> Void)?
     ) {
@@ -193,7 +193,7 @@ public final class AgentSession {
         self.linux = linux
         self.secrets = secrets
         self.deviceActions = deviceActions
-        self.computers = computers
+        self.connections = connections
         self.workspaceName = workspaceName
         self.role = role
         // A subagent doesn't start agents of its own.
@@ -206,7 +206,7 @@ public final class AgentSession {
         let tools = Self.toolSet(
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions,
-            computers: computers, store: role?.parentStore ?? store, conversation: role?.parent ?? conversation.id,
+            connections: connections, store: role?.parentStore ?? store, conversation: role?.parent ?? conversation.id,
             launcher: launcher, type: role?.type
         ).tools
         // The agent's transcript is always the prompt followed by the saved messages. Swift pi adds the prompt only
@@ -314,7 +314,7 @@ public final class AgentSession {
         workspace: Workspace, settings: ModelSettings, scriptRuntime: (any ScriptRuntime)?,
         viewPresenter: (any ViewPresenter)? = nil, widgetPreviewer: (any WidgetPreviewer)? = nil,
         browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil, linux: (any LinuxMachine)? = nil,
-        secrets: SecretStore? = nil, deviceActions: (any AssistantActions)? = nil, computers: (any ComputerDirectory)? = nil,
+        secrets: SecretStore? = nil, deviceActions: (any AssistantActions)? = nil, connections: (any ConnectionDirectory)? = nil,
         store: ConversationStore, conversation: UUID, launcher: SubagentLauncher? = nil, type: SubagentType? = nil
     ) -> ToolSet {
         let device = deviceActions.map { KeyboardAssistant.tools(actions: $0, surface: .actionButton) } ?? []
@@ -337,8 +337,8 @@ public final class AgentSession {
             tools.append(previewWidgetTool(workspace: workspace, previewer: widgetPreviewer, acceptsImages: settings.acceptsImages))
         }
         tools += device
-        // Only with a computer connected, so the prompt doesn't offer what the user can't use.
-        if let computers, !computers.computers.isEmpty { tools.append(computersTool(directory: computers)) }
+        // Only with a connection, so the prompt doesn't offer what the user can't use.
+        if let connections, !connections.connections.isEmpty { tools.append(computersTool(directory: connections)) }
         tools.append(conversationsTool(store: store, current: conversation))
         if let launcher { tools.append(subagentTool(launcher: launcher)) }
         if type == .explore {
@@ -361,7 +361,7 @@ public final class AgentSession {
         Self.toolSet(
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions,
-            computers: computers, store: role?.parentStore ?? store, conversation: role?.parent ?? conversation.id,
+            connections: connections, store: role?.parentStore ?? store, conversation: role?.parent ?? conversation.id,
             launcher: launcher, type: role?.type)
     }
 
@@ -625,7 +625,7 @@ public final class AgentSession {
         let session = AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store.subagents(of: self.conversation.id),
             workspaceName: workspaceName, scriptRuntime: scriptRuntime, viewPresenter: nil, widgetPreviewer: nil, browser: nil,
-            remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, computers: computers,
+            remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, connections: connections,
             role: SubagentRole(type: type, parent: self.conversation.id, parentStore: store) { [weak self] in
                 guard let self else { return [] }
                 // What the user has said since counts too: it may be a limit.
@@ -738,7 +738,7 @@ public final class AgentSession {
         if name == iosToolName {
             // Always: the code can use anything the app can.
         } else if name == computersToolName {
-            // What an agent on a computer is asked or allowed to do; reading and listing change nothing.
+            // What an agent on a connection is asked or allowed to do; reading and listing change nothing.
             guard computerActionsReviewed.contains(context.arguments["action"]?.stringValue ?? "") else { return nil }
         } else if name == subagentToolName {
             // Each of the agent's actions is reviewed when it takes it. But a run whose actions no longer go through

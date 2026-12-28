@@ -83,9 +83,9 @@ fileprivate final class Provider: @unchecked Sendable {
     }
 }
 
-fileprivate struct HarnessComputers: ComputerDirectory {
-    let list: [ConnectedComputer]
-    @MainActor var computers: [ConnectedComputer] { list }
+fileprivate struct HarnessConnections: ConnectionDirectory {
+    let list: [Connection]
+    @MainActor var connections: [Connection] { list }
 }
 
 /// The accounts review requests went to.
@@ -108,7 +108,7 @@ fileprivate actor Runtime: ScriptRuntime {
 @Suite(.serialized) @MainActor struct HarnessSessionTests {
     fileprivate func makeSession(
         _ provider: Provider, settings change: (inout ModelSettings) -> Void = { _ in }, conversation: Conversation = Conversation(),
-        root: URL? = nil, runtime: Runtime? = nil, computers: (any ComputerDirectory)? = nil,
+        root: URL? = nil, runtime: Runtime? = nil, connections: (any ConnectionDirectory)? = nil,
         accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)? = nil
     ) throws -> (AgentSession, Workspace, ConversationStore) {
         let root = root ?? FileManager.default.temporaryDirectory.appendingPathComponent("harness-\(UUID().uuidString)")
@@ -119,7 +119,7 @@ fileprivate actor Runtime: ScriptRuntime {
         change(&settings)
         let session = AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store,
-            scriptRuntime: runtime, computers: computers, streamFunction: provider.stream,
+            scriptRuntime: runtime, connections: connections, streamFunction: provider.stream,
             accountStreamFunction: accountStreamFunction)
         return (session, workspace, store)
     }
@@ -259,13 +259,13 @@ fileprivate actor Runtime: ScriptRuntime {
         OAuthMockProtocol.enqueue(host, [(502, "Bad gateway")])
         var connection = ProjectsConnection(base: URL(string: "https://\(host)")!, name: "Mac")
         connection.agents = ["claude"]
-        let computers = HarnessComputers(list: [ConnectedComputer(
-            connection: connection, client: ProjectsClient(base: connection.base, token: "t", session: OAuthMockProtocol.session()))])
+        let computers = HarnessConnections(list: [Connection(
+            info: connection, client: ProjectsClient(base: connection.base, token: "t", session: OAuthMockProtocol.session()))])
         let provider = Provider([
             .calls([call(computersToolName, ["action": "list"])]),
             .calls([call(computersToolName, ["action": "start", "agent": "claude", "message": "rm -rf ~"])]),
         ], verdicts: [.text("REVIEW"), .text("BLOCK: No.")])
-        let (session, _, _) = try makeSession(provider, computers: computers)
+        let (session, _, _) = try makeSession(provider, connections: computers)
 
         session.send("what's on my computers?")
         try await waitUntil { !session.isRunning && results(session).count == 2 }

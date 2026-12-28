@@ -3,7 +3,7 @@
 import StupidAgentCore
 import SwiftUI
 
-/// Starting a chat: on this iPhone, or with an agent on a computer, in one of its projects.
+/// Starting a chat: on this iPhone, or with an agent on a connection, in one of its projects.
 struct NewSessionView: View {
     let store: ProjectsStore
     /// Whether a model is set up for chats on this iPhone.
@@ -13,7 +13,7 @@ struct NewSessionView: View {
 
     private enum Place: Hashable {
         case here
-        case computer(String)
+        case connection(String)
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -21,21 +21,21 @@ struct NewSessionView: View {
     @State private var agent: ProjectsAgent = .claude
     @State private var project: ProjectChoice = .none
 
-    private var computer: ProjectsComputer? {
-        guard case let .computer(id) = place else { return nil }
-        return store.computers.first { $0.id == id }
+    private var connection: LiveConnection? {
+        guard case let .connection(id) = place else { return nil }
+        return store.connections.first { $0.id == id }
     }
 
     private var canStart: Bool {
         switch place {
         case .here: canChatHere
-        case .computer: computer?.status == .live && computer?.connection.availableAgents.contains(agent) == true
+        case .connection: connection?.status == .live && connection?.info.availableAgents.contains(agent) == true
         case nil: false
         }
     }
 
     private var recents: [RecentProject] {
-        recentProjects(computers: store.computers.map { (id: $0.id, projects: $0.state?.projects ?? [], sessions: $0.sessions) })
+        recentProjects(connections: store.connections.map { (id: $0.id, projects: $0.state?.projects ?? [], sessions: $0.sessions) })
     }
 
     var body: some View {
@@ -44,13 +44,13 @@ struct NewSessionView: View {
                 Section("Run On") {
                     placeRow(.here, title: "This iPhone", detail: canChatHere ? nil : "No model chosen", connection: nil)
                         .disabled(!canChatHere)
-                    ForEach(store.computers) { computer in
-                        placeRow(.computer(computer.id), title: computer.connection.displayName, detail: computer.statusText, connection: computer.connection)
+                    ForEach(store.connections) { connection in
+                        placeRow(.connection(connection.id), title: connection.info.displayName, detail: connection.statusText, connection: connection.info)
                     }
                 }
-                if let computer {
+                if let connection {
                     Section {
-                        let agents = computer.connection.availableAgents
+                        let agents = connection.info.availableAgents
                         if agents.count > 1 {
                             Picker("Agent", selection: $agent) {
                                 ForEach(agents, id: \.self) { Text($0.name).tag($0) }
@@ -60,7 +60,7 @@ struct NewSessionView: View {
                         }
                         if agent != .hermes {
                             NavigationLink {
-                                ProjectPicker(computer: computer, selection: $project)
+                                ProjectPicker(connection: connection, selection: $project)
                             } label: {
                                 LabeledContent("Project", value: project.name ?? "None")
                             }
@@ -71,8 +71,8 @@ struct NewSessionView: View {
                 if !recents.isEmpty {
                     Section("Recents") {
                         ForEach(recents) { recent in
-                            if let computer = store.computers.first(where: { $0.id == recent.computerId }) {
-                                recentRow(recent, on: computer)
+                            if let connection = store.connections.first(where: { $0.id == recent.connectionId }) {
+                                recentRow(recent, on: connection)
                             }
                         }
                     }
@@ -89,7 +89,7 @@ struct NewSessionView: View {
                 }
             }
         }
-        .followsComputers(store)
+        .followsConnections(store)
         .onAppear {
             if place == nil, canChatHere { place = .here }
         }
@@ -124,48 +124,48 @@ struct NewSessionView: View {
         .accessibilityAddTraits(place == value ? .isSelected : [])
     }
 
-    /// Starts a chat in the project with the agent last used there; holding it offers the computer's other agents.
+    /// Starts a chat in the project with the agent last used there; holding it offers the connection's other agents.
     @ViewBuilder
-    private func recentRow(_ recent: RecentProject, on computer: ProjectsComputer) -> some View {
-        let agents = computer.connection.availableAgents.filter { $0 != .hermes }
+    private func recentRow(_ recent: RecentProject, on connection: LiveConnection) -> some View {
+        let agents = connection.info.availableAgents.filter { $0 != .hermes }
         let agent = recent.agent(among: agents)
         Button {
-            if let agent { start(recent, on: computer, agent: agent) }
+            if let agent { start(recent, on: connection, agent: agent) }
         } label: {
             HStack(spacing: 12) {
-                ChatAvatar(connection: computer.connection)
+                ChatAvatar(connection: connection.info)
                     .accessibilityHidden(true)
-                ProjectRow(title: recent.name, detail: [computer.connection.displayName, agent?.name].compactMap { $0 }.joined(separator: " · "))
+                ProjectRow(title: recent.name, detail: [connection.info.displayName, agent?.name].compactMap { $0 }.joined(separator: " · "))
             }
         }
         .tint(.primary)
-        .disabled(computer.status != .live || agent == nil)
+        .disabled(connection.status != .live || agent == nil)
         .contextMenu {
             ForEach(agents, id: \.self) { choice in
-                Button(choice.name) { start(recent, on: computer, agent: choice) }
+                Button(choice.name) { start(recent, on: connection, agent: choice) }
             }
         }
     }
 
-    private func start(_ recent: RecentProject, on computer: ProjectsComputer, agent: ProjectsAgent) {
+    private func start(_ recent: RecentProject, on connection: LiveConnection, agent: ProjectsAgent) {
         dismiss()
-        openChat(.new(on: computer, agent: agent, project: .existing(path: recent.path, name: recent.name)))
+        openChat(.new(on: connection, agent: agent, project: .existing(path: recent.path, name: recent.name)))
     }
 
     private func start() {
-        guard let computer else {
+        guard let connection else {
             dismiss()
             startHere()
             return
         }
         dismiss()
-        openChat(.new(on: computer, agent: agent, project: agent == .hermes ? .none : project))
+        openChat(.new(on: connection, agent: agent, project: agent == .hermes ? .none : project))
     }
 }
 
-/// Choosing a computer's project for a new session, or naming a new one.
+/// Choosing a connection's project for a new session, or naming a new one.
 private struct ProjectPicker: View {
-    let computer: ProjectsComputer
+    let connection: LiveConnection
     @Binding var selection: ProjectChoice
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -175,7 +175,7 @@ private struct ProjectPicker: View {
 
     private var projects: [ProjectsState.Project] {
         let query = query.trimmingCharacters(in: .whitespaces)
-        let all = computer.state?.projects ?? []
+        let all = connection.state?.projects ?? []
         guard !query.isEmpty else { return all }
         return all.filter { $0.name.localizedCaseInsensitiveContains(query) || $0.path.localizedCaseInsensitiveContains(query) }
     }
@@ -195,7 +195,7 @@ private struct ProjectPicker: View {
                 }
             }
             Section("Projects") {
-                if computer.state == nil {
+                if connection.state == nil {
                     ProgressView().frame(maxWidth: .infinity)
                 } else if projects.isEmpty {
                     Text(query.isEmpty ? "No projects" : "No matching projects").foregroundStyle(.secondary)
@@ -217,7 +217,7 @@ private struct ProjectPicker: View {
             Button("Cancel", role: .cancel) {}
             Button("Choose", action: chooseNew)
         } message: {
-            Text("The folder is created on \(computer.connection.displayName) when you send the first message.")
+            Text("The folder is created on \(connection.info.displayName) when you send the first message.")
         }
         .projectsErrorAlert($error)
     }
@@ -252,11 +252,11 @@ private struct ProjectPicker: View {
 }
 
 extension View {
-    /// Keeps the computers' state coming while the view is on screen and the app is active.
-    func followsComputers(_ store: ProjectsStore) -> some View { modifier(FollowsComputers(store: store)) }
+    /// Keeps the connections' state coming while the view is on screen and the app is active.
+    func followsConnections(_ store: ProjectsStore) -> some View { modifier(FollowsConnections(store: store)) }
 }
 
-private struct FollowsComputers: ViewModifier {
+private struct FollowsConnections: ViewModifier {
     let store: ProjectsStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var id = UUID()

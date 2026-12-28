@@ -4,20 +4,20 @@ import PiAI
 import PiTools
 
 /// A computer the user connected in Settings → Connections, as the `computers` tool sees it.
-public struct ConnectedComputer: Sendable {
-    public var connection: ProjectsConnection
+public struct Connection: Sendable {
+    public var info: ProjectsConnection
     /// Nil while it's signed out.
     public var client: ProjectsClient?
 
-    public init(connection: ProjectsConnection, client: ProjectsClient?) {
-        self.connection = connection
+    public init(info: ProjectsConnection, client: ProjectsClient?) {
+        self.info = info
         self.client = client
     }
 }
 
 /// The user's connected computers. The app implements it with its `ProjectsStore`; tests use a fixed list.
-public protocol ComputerDirectory: Sendable {
-    @MainActor var computers: [ConnectedComputer] { get }
+public protocol ConnectionDirectory: Sendable {
+    @MainActor var connections: [Connection] { get }
 }
 
 public let computersToolName = "computers"
@@ -27,7 +27,7 @@ let computerActionsReviewed: Set<String> = ["start", "send", "answer", "stop"]
 
 /// `computers`: starts and works with Claude Code, OpenCode and Hermes sessions on the user's computers running stupid
 /// projects, the same chats the app's chat list shows.
-public func computersTool(directory: any ComputerDirectory) -> AgentTool {
+public func computersTool(directory: any ConnectionDirectory) -> AgentTool {
     AgentTool(
         name: computersToolName,
         label: "Computers",
@@ -66,20 +66,20 @@ public func computersTool(directory: any ComputerDirectory) -> AgentTool {
         ], "required": ["action"]]
     ) { _, arguments, _ in
         let action = arguments["action"]?.stringValue ?? ""
-        let computers = await directory.computers
+        let computers = await directory.connections
         guard !computers.isEmpty else {
             throw ProjectsError("No computers are connected. The user can connect one in Settings → Connections.")
         }
         if action == "list" { return AgentToolResult(text: await listComputers(computers)) }
 
         let computer = try resolveComputer(arguments["computer"]?.stringValue, in: computers)
-        let name = computer.connection.displayName
+        let name = computer.info.displayName
         guard let client = computer.client else {
             throw ProjectsError("\(name) is signed out. The user can sign in again in Settings → Connections.")
         }
         do {
             let text = try await ComputerAction(
-                client: client, connection: computer.connection, arguments: arguments
+                client: client, connection: computer.info, arguments: arguments
             ).run(action)
             return AgentToolResult(text: truncateForModel(text).text)
         } catch is ProjectsClient.Unauthorized {
@@ -92,21 +92,21 @@ public func computersTool(directory: any ComputerDirectory) -> AgentTool {
     }
 }
 
-private func resolveComputer(_ requested: String?, in computers: [ConnectedComputer]) throws -> ConnectedComputer {
-    let names = computers.map(\.connection.displayName).joined(separator: ", ")
+private func resolveComputer(_ requested: String?, in computers: [Connection]) throws -> Connection {
+    let names = computers.map(\.info.displayName).joined(separator: ", ")
     guard let requested = requested?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !requested.isEmpty else {
         guard computers.count == 1 else { throw ProjectsError("Say which computer: \(names).") }
         return computers[0]
     }
     let match = computers.first { computer in
-        [computer.connection.name, computer.connection.host, computer.connection.id].compactMap { $0?.lowercased() }.contains(requested)
+        [computer.info.name, computer.info.host, computer.info.id].compactMap { $0?.lowercased() }.contains(requested)
     }
     guard let match else { throw ProjectsError("There's no computer called \(requested). The computers are \(names).") }
     return match
 }
 
 /// Each computer with what it reports now, asked for at the same time.
-private func listComputers(_ computers: [ConnectedComputer]) async -> String {
+private func listComputers(_ computers: [Connection]) async -> String {
     let states = await withTaskGroup(of: (Int, Result<ProjectsState, Error>?).self) { group in
         for (index, computer) in computers.enumerated() {
             group.addTask {
@@ -120,7 +120,7 @@ private func listComputers(_ computers: [ConnectedComputer]) async -> String {
     }
     let dates = Date.FormatStyle(date: .abbreviated, time: .omitted)
     return computers.enumerated().map { index, computer in
-        let connection = computer.connection
+        let connection = computer.info
         let state = try? (states[index] ?? nil)?.get()
         let platform = state?.host.platform ?? connection.platform
         var lines = ["# \(state?.host.name ?? connection.displayName)" + (platform.map { " (\($0))" } ?? "")]

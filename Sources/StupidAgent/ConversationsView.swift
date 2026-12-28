@@ -3,7 +3,7 @@
 import StupidAgentCore
 import SwiftUI
 
-/// A chat on this device, or with an agent on a computer.
+/// A chat on this device, or with an agent on a connection.
 private enum ChatRoute: Hashable {
     case conversation(UUID)
     /// An agent that a conversation's agent started.
@@ -22,12 +22,12 @@ struct ConversationsView: View {
     @State private var order = ChatListOrder()
 
     @Environment(\.scenePhase) private var scenePhase
-    /// What this screen follows the computers' state as.
+    /// What this screen follows the connections' state as.
     @State private var followerId = UUID()
 
-    private var hasMore: Bool { model.projects.computers.contains { $0.moreSessions != nil } }
+    private var hasMore: Bool { model.projects.connections.contains { $0.moreSessions != nil } }
 
-    /// The chats, with the sessions on connected computers, that have the search text.
+    /// The chats, with the sessions on connections, that have the search text.
     private var items: [ChatListItem] {
         model.chatItems(query: query) { order.sort($0, isWorking: isWorking) }
     }
@@ -41,9 +41,9 @@ struct ConversationsView: View {
         case let .conversation(conversation):
             return model.openSession(for: conversation.id)?.isRunning == true
         case let .remote(chat):
-            guard let computer = model.projects.computers.first(where: { $0.id == chat.computerId }) else { return false }
-            if !computer.hasCurrentState { return true }
-            if case .running = computer.work(in: chat.session) { return true }
+            guard let connection = model.projects.connections.first(where: { $0.id == chat.connectionId }) else { return false }
+            if !connection.hasCurrentState { return true }
+            if case .running = connection.work(in: chat.session) { return true }
             return false
         }
     }
@@ -68,7 +68,7 @@ struct ConversationsView: View {
                         .frame(maxWidth: .infinity)
                         .listRowSeparator(.hidden)
                         // Again for each page, while the end of the list is on screen.
-                        .task(id: model.projects.computers.map(\.moreSessions)) { await model.projects.loadMoreSessions() }
+                        .task(id: model.projects.connections.map(\.moreSessions)) { await model.projects.loadMoreSessions() }
                 }
             }
             .listStyle(.plain)
@@ -87,7 +87,7 @@ struct ConversationsView: View {
                             Text("Ask the agent to work with your files, the web and your iPhone.")
                         } actions: {
                             Button("New Chat") {
-                                if model.projects.computers.isEmpty { startChat() } else { startingSession = true }
+                                if model.projects.connections.isEmpty { startChat() } else { startingSession = true }
                             }
                             .buttonStyle(.borderedProminent)
                         }
@@ -170,7 +170,7 @@ struct ConversationsView: View {
                     showSettings = false
                     switch item {
                     case let .conversation(conversation): path = [.conversation(conversation.id)]
-                    case let .remote(chat): path = [.remote(.existing(chat.session, on: chat.computerId))]
+                    case let .remote(chat): path = [.remote(.existing(chat.session, on: chat.connectionId))]
                     }
                 }
             }
@@ -219,40 +219,40 @@ struct ConversationsView: View {
     }
 
     private func open(_ chat: RemoteChat) {
-        guard let computer = model.projects.computers.first(where: { $0.id == chat.computerId }) else { return }
-        path.append(.remote(.existing(chat.session, on: computer.id)))
+        guard let connection = model.projects.connections.first(where: { $0.id == chat.connectionId }) else { return }
+        path.append(.remote(.existing(chat.session, on: connection.id)))
     }
 
     /// Tapping asks where to run the chat; holding starts one straight away, outside any project.
     private var newChatButton: some View {
         Menu("New Chat", systemImage: "square.and.pencil") {
-            if !model.projects.computers.isEmpty {
+            if !model.projects.connections.isEmpty {
                 Button("This iPhone", systemImage: "iphone", action: startChat)
                     .disabled(!model.isConfigured)
-                // The list doesn't follow the computers' live state, so only signed-out ones are left out.
-                ForEach(model.projects.computers.filter(\.isSignedIn)) { computer in
-                    let agents = computer.connection.availableAgents
+                // The list doesn't follow the connections' live state, so only signed-out ones are left out.
+                ForEach(model.projects.connections.filter(\.isSignedIn)) { connection in
+                    let agents = connection.info.availableAgents
                     if agents.count > 1 {
-                        Menu(computer.connection.displayName, systemImage: "desktopcomputer") {
+                        Menu(connection.info.displayName, systemImage: "desktopcomputer") {
                             ForEach(agents, id: \.self) { agent in
-                                Button(agent.name) { startRemoteChat(on: computer, agent: agent) }
+                                Button(agent.name) { startRemoteChat(on: connection, agent: agent) }
                             }
                         }
                     } else if let agent = agents.first {
-                        Button(computer.connection.displayName, systemImage: "desktopcomputer") {
-                            startRemoteChat(on: computer, agent: agent)
+                        Button(connection.info.displayName, systemImage: "desktopcomputer") {
+                            startRemoteChat(on: connection, agent: agent)
                         }
                     }
                 }
             }
         } primaryAction: {
-            if model.projects.computers.isEmpty { startChat() } else { startingSession = true }
+            if model.projects.connections.isEmpty { startChat() } else { startingSession = true }
         }
-        .disabled(!model.isConfigured && model.projects.computers.isEmpty)
+        .disabled(!model.isConfigured && model.projects.connections.isEmpty)
     }
 
-    private func startRemoteChat(on computer: ProjectsComputer, agent: ProjectsAgent) {
-        path = [.remote(.new(on: computer, agent: agent))]
+    private func startRemoteChat(on connection: LiveConnection, agent: ProjectsAgent) {
+        path = [.remote(.new(on: connection, agent: agent))]
     }
 
     private func startChat() {
@@ -300,7 +300,7 @@ struct ArchivedChatsView: View {
     }
 }
 
-/// A chat's row, here or on a computer, without what tapping it does.
+/// A chat's row, here or on a connection, without what tapping it does.
 private struct ChatItemRow: View {
     let item: ChatListItem
     @Environment(AppModel.self) private var model
@@ -310,8 +310,8 @@ private struct ChatItemRow: View {
         case let .conversation(conversation):
             LocalConversationRow(conversation: conversation, session: model.openSession(for: conversation.id)) { model.refresh() }
         case let .remote(chat):
-            let computer = model.projects.computers.first { $0.id == chat.computerId }
-            ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: chat.preview, work: computer?.work(in: chat.session), date: chat.session.updated, connection: computer?.connection)
+            let connection = model.projects.connections.first { $0.id == chat.connectionId }
+            ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: chat.preview, work: connection?.work(in: chat.session), date: chat.session.updated, connection: connection?.info)
         }
     }
 }
@@ -348,7 +348,7 @@ private struct ChatSwipeActions: View {
     }
 }
 
-/// Asks before deleting the pending chat, and says so when a computer can't.
+/// Asks before deleting the pending chat, and says so when a connection can't.
 private struct ChatDeletion: ViewModifier {
     @Binding var pendingDelete: ChatListItem?
     @Environment(AppModel.self) private var model
@@ -368,7 +368,7 @@ private struct ChatDeletion: ViewModifier {
             case .conversation:
                 Text("This deletes the conversation. Files the agent made stay in your workspace.")
             case let .remote(chat):
-                Text("This deletes the conversation on \(chat.computerName). Files the agent made stay there.")
+                Text("This deletes the conversation on \(chat.connectionName). Files the agent made stay there.")
             }
         }
         .alert(
@@ -396,7 +396,7 @@ private struct ChatDeletion: ViewModifier {
         case let .remote(chat):
             Task {
                 do {
-                    try await model.projects.delete(chat.session, on: chat.computerId)
+                    try await model.projects.delete(chat.session, on: chat.connectionId)
                     model.unarchive(item)
                 } catch {
                     deleteError = error.localizedDescription
@@ -436,7 +436,7 @@ struct ConversationRow: View {
     /// What the agent is doing in it now, shown instead of the preview.
     var work: ChatWork?
     let date: Date
-    /// The computer it's on; nil for this device.
+    /// The connection it's on; nil for this device.
     var connection: ProjectsConnection?
 
     static let textInset: CGFloat = ChatAvatar.size + 12

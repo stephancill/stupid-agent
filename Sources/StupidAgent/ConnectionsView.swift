@@ -8,25 +8,25 @@ import SwiftUI
 /// makes Back skip a level.
 enum ConnectionsRoute: Hashable {
     case list
-    case computer(id: String)
+    case connection(id: String)
     case project(ProjectRoute)
 }
 
 extension View {
-    /// The Connections screens, for the root of the stack they're pushed on. The stack itself follows the computers'
-    /// live state (`followsComputers`): a pushed screen's onDisappear would stop it whenever another is pushed over it.
+    /// The Connections screens, for the root of the stack they're pushed on. The stack itself follows the connections'
+    /// live state (`followsConnections`): a pushed screen's onDisappear would stop it whenever another is pushed over it.
     func connectionsDestinations(store: ProjectsStore, openChat: @escaping (RemoteChatRoute) -> Void) -> some View {
         navigationDestination(for: ConnectionsRoute.self) { route in
             switch route {
             case .list:
-                ComputersView(store: store, openChat: openChat)
-            case let .computer(id):
-                if let computer = store.computers.first(where: { $0.id == id }) {
-                    ComputerView(store: store, computer: computer, openChat: openChat)
+                ConnectionsView(store: store, openChat: openChat)
+            case let .connection(id):
+                if let connection = store.connections.first(where: { $0.id == id }) {
+                    ConnectionView(store: store, connection: connection, openChat: openChat)
                 }
             case let .project(route):
-                if let computer = store.computers.first(where: { $0.id == route.computerId }) {
-                    ProjectSessionsView(store: store, computer: computer, route: route, openChat: openChat)
+                if let connection = store.connections.first(where: { $0.id == route.connectionId }) {
+                    ProjectSessionsView(store: store, connection: connection, route: route, openChat: openChat)
                 }
             }
         }
@@ -34,13 +34,13 @@ extension View {
 }
 
 /// Settings → Connections: the stupid projects instances this app is connected to.
-struct ComputersView: View {
+struct ConnectionsView: View {
     let store: ProjectsStore
     let openChat: (RemoteChatRoute) -> Void
     @State private var adding = false
     @State private var address = ""
     @State private var connecting = false
-    @State private var removing: ProjectsComputer?
+    @State private var removing: LiveConnection?
     @State private var error: String?
 
     var body: some View {
@@ -51,21 +51,21 @@ struct ComputersView: View {
                 }
             }
             Section {
-                ForEach(store.computers) { computer in
-                    NavigationLink(value: ConnectionsRoute.computer(id: computer.id)) {
+                ForEach(store.connections) { connection in
+                    NavigationLink(value: ConnectionsRoute.connection(id: connection.id)) {
                         HStack(spacing: 12) {
-                            ChatAvatar(connection: computer.connection)
+                            ChatAvatar(connection: connection.info)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(computer.connection.displayName)
-                                Text(computer.statusText)
+                                Text(connection.info.displayName)
+                                Text(connection.statusText)
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
                         }
                     }
                     .swipeActions {
-                        Button("Remove", role: .destructive) { removing = computer }
+                        Button("Remove", role: .destructive) { removing = connection }
                     }
                 }
                 Button(connecting ? "Connecting…" : "Add Connection") {
@@ -74,7 +74,7 @@ struct ComputersView: View {
                 }
                 .disabled(connecting)
             } footer: {
-                if store.computers.isEmpty {
+                if store.connections.isEmpty {
                     Text("Connect to stupid projects to start and stop its coding sessions from here.")
                 }
             }
@@ -91,7 +91,7 @@ struct ComputersView: View {
             Text("Enter the address stupid projects runs at.")
         }
         .alert(
-            "Remove \(removing?.connection.displayName ?? "")?",
+            "Remove \(removing?.info.displayName ?? "")?",
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
         ) {
             Button("Cancel", role: .cancel) {}
@@ -117,43 +117,43 @@ struct ComputersView: View {
     }
 }
 
-/// One computer: its sessions and projects.
-private struct ComputerView: View {
+/// One connection: its sessions and projects.
+private struct ConnectionView: View {
     let store: ProjectsStore
-    let computer: ProjectsComputer
+    let connection: LiveConnection
     let openChat: (RemoteChatRoute) -> Void
     @State private var query = ""
     @State private var creating = false
     @State private var projectName = ""
     @State private var stopping: ProjectsState.Session?
-    /// What's being asked of the computer, such as "wake".
+    /// What's being asked of the connection, such as "wake".
     @State private var pending: Set<String> = []
     @State private var notice: String?
     @State private var error: String?
 
-    private var isLive: Bool { computer.status == .live }
+    private var isLive: Bool { connection.status == .live }
 
     private var sessions: [ProjectsState.Session] {
-        (computer.state?.sessions ?? []).sorted { ($0.startedAt ?? 0) > ($1.startedAt ?? 0) }
+        (connection.state?.sessions ?? []).sorted { ($0.startedAt ?? 0) > ($1.startedAt ?? 0) }
     }
 
     private var projects: [ProjectsState.Project] {
         let query = query.trimmingCharacters(in: .whitespaces)
-        let all = computer.state?.projects ?? []
+        let all = connection.state?.projects ?? []
         guard !query.isEmpty else { return all }
         return all.filter { $0.name.localizedCaseInsensitiveContains(query) || $0.path.localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
         List {
-            if !isLive || computer.state?.error != nil || computer.state?.openCodeError != nil { statusSection }
-            if computer.connection.hasHermes {
+            if !isLive || connection.state?.error != nil || connection.state?.openCodeError != nil { statusSection }
+            if connection.info.hasHermes {
                 Button("New Hermes Chat") {
-                    openChat(.new(on: computer, agent: .hermes))
+                    openChat(.new(on: connection, agent: .hermes))
                 }
                 .disabled(!isLive)
             }
-            if computer.state != nil, computer.connection.hasCodingAgents {
+            if connection.state != nil, connection.info.hasCodingAgents {
                 if query.isEmpty {
                     Section("Sessions") {
                         if sessions.isEmpty { Text("No sessions running").foregroundStyle(.secondary) }
@@ -166,11 +166,11 @@ private struct ComputerView: View {
                 }
             }
         }
-        .navigationTitle(computer.connection.displayName)
+        .navigationTitle(connection.info.displayName)
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(ProjectSearch(query: $query, isShown: computer.connection.hasCodingAgents))
+        .modifier(ProjectSearch(query: $query, isShown: connection.info.hasCodingAgents))
         .toolbar {
-            if computer.connection.hasCodingAgents {
+            if connection.info.hasCodingAgents {
                 ToolbarItem(placement: .primaryAction) {
                     Button("New Project", systemImage: "plus") {
                         projectName = ""
@@ -184,19 +184,19 @@ private struct ComputerView: View {
             TextField("Folder name", text: $projectName)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            ForEach(ProjectsAgent.coding.filter(computer.connection.availableAgents.contains), id: \.self) { agent in
+            ForEach(ProjectsAgent.coding.filter(connection.info.availableAgents.contains), id: \.self) { agent in
                 Button("New \(agent.name) Chat") {
                     let name = projectName.trimmingCharacters(in: .whitespaces)
                     guard ProjectChoice.isValidName(name) else {
                         error = ProjectChoice.nameRule
                         return
                     }
-                    openChat(.new(on: computer, agent: agent, project: .new(name: name)))
+                    openChat(.new(on: connection, agent: agent, project: .new(name: name)))
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The folder is created on \(computer.connection.displayName) when you send the first message.")
+            Text("The folder is created on \(connection.info.displayName) when you send the first message.")
         }
         .alert(
             "\(stopping?.agent == .opencode ? "Interrupt" : "Stop") \u{201C}\(stopping?.title ?? "")\u{201D}?",
@@ -207,37 +207,37 @@ private struct ComputerView: View {
                 if let stopping { stop(stopping) }
             }
         } message: {
-            Text(stopping?.agent == .opencode ? "It stops what it's doing. You can still continue the session." : "This ends the session on \(computer.connection.displayName).")
+            Text(stopping?.agent == .opencode ? "It stops what it's doing. You can still continue the session." : "This ends the session on \(connection.info.displayName).")
         }
         .projectsErrorAlert($error)
     }
 
     @ViewBuilder private var statusSection: some View {
         Section {
-            if !isLive { Text(computer.statusText) }
-            if computer.state?.error != nil { Text(loadFailure(.claude)).foregroundStyle(.red) }
-            if computer.state?.openCodeError != nil { Text(loadFailure(.opencode)).foregroundStyle(.red) }
-            if computer.status == .signedOut {
-                Button("Sign In") { perform("signIn") { try await store.signIn(base: computer.connection.base) } }
+            if !isLive { Text(connection.statusText) }
+            if connection.state?.error != nil { Text(loadFailure(.claude)).foregroundStyle(.red) }
+            if connection.state?.openCodeError != nil { Text(loadFailure(.opencode)).foregroundStyle(.red) }
+            if connection.status == .signedOut {
+                Button("Sign In") { perform("signIn") { try await store.signIn(base: connection.info.base) } }
             }
-            if store.canWake(computer) {
+            if store.canWake(connection) {
                 Button(pending.contains("wake") ? "Waking…" : "Wake") {
                     perform("wake") {
-                        try await store.wake(computer)
+                        try await store.wake(connection)
                         notice = "Waking up can take a few minutes."
                     }
                 }
                 .disabled(pending.contains("wake"))
             }
         } footer: {
-            if computer.status == .offline {
+            if connection.status == .offline {
                 Text(notice ?? "Check that it's awake and connected.")
             }
         }
     }
 
     private func loadFailure(_ agent: ProjectsAgent) -> String {
-        "Couldn't load \(agent.name) sessions. Open stupid projects on \(computer.connection.displayName) to see why."
+        "Couldn't load \(agent.name) sessions. Open stupid projects on \(connection.info.displayName) to see why."
     }
 
     @ViewBuilder private func sessionRow(_ session: ProjectsState.Session) -> some View {
@@ -246,7 +246,7 @@ private struct ComputerView: View {
         Group {
             if let id = session.chatId {
                 Button {
-                    openChat(RemoteChatRoute(computerId: computer.id, agent: session.agent, sessionId: id, title: session.title, project: .existing(path: session.cwd, name: session.folder)))
+                    openChat(RemoteChatRoute(connectionId: connection.id, agent: session.agent, sessionId: id, title: session.title, project: .existing(path: session.cwd, name: session.folder)))
                 } label: {
                     ProjectRow(title: session.title, detail: detail)
                 }
@@ -263,14 +263,14 @@ private struct ComputerView: View {
     }
 
     private func projectRow(_ project: ProjectsState.Project) -> some View {
-        NavigationLink(value: ConnectionsRoute.project(ProjectRoute(computerId: computer.id, path: project.path, name: project.name))) {
+        NavigationLink(value: ConnectionsRoute.project(ProjectRoute(connectionId: connection.id, path: project.path, name: project.name))) {
             ProjectRow(title: project.name, detail: [project.lastOpened.map(ProjectRow.ago), project.path].compactMap { $0 }.joined(separator: " · "))
         }
     }
 
     private func stop(_ session: ProjectsState.Session) {
         guard let id = session.stopId else { return }
-        perform(session.id) { try await store.client(for: computer).stop(id: id, agent: session.agent) }
+        perform(session.id) { try await store.client(for: connection).stop(id: id, agent: session.agent) }
     }
 
     private func perform(_ key: String, _ action: @escaping @MainActor () async throws -> Void) {

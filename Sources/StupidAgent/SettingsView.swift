@@ -8,7 +8,7 @@ import SwiftUI
 
 
 struct SettingsView: View {
-    /// Opens a chat on a computer, from Computers.
+    /// Opens a chat on a connection, from Connections.
     let openChat: (RemoteChatRoute) -> Void
     let openArchived: (ChatListItem) -> Void
     @Environment(AppModel.self) private var model
@@ -163,7 +163,7 @@ struct SettingsView: View {
                 Text("The browser forgets its cookies, storage and history, and is signed out of every site.")
             }
         }
-        .followsComputers(model.projects)
+        .followsConnections(model.projects)
     }
 
     /// Whether the fast model makes the first check of the agent's actions.

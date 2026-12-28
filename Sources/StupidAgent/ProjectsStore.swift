@@ -64,12 +64,13 @@ enum ProjectsTokens {
     }
 }
 
-/// One connected computer and what it last reported.
+/// A connection and what it last reported.
 @MainActor @Observable
-final class ProjectsComputer: Identifiable {
+final class LiveConnection: Identifiable {
     enum Status: Equatable { case connecting, live, offline, signedOut }
 
-    fileprivate(set) var connection: ProjectsConnection
+    /// Its address and what it says about itself, as saved.
+    fileprivate(set) var info: ProjectsConnection
     fileprivate(set) var status = Status.connecting
     fileprivate(set) var state: ProjectsState?
     fileprivate(set) var lastSeen: Date?
@@ -81,15 +82,15 @@ final class ProjectsComputer: Identifiable {
 
     nonisolated let id: String
 
-    fileprivate init(connection: ProjectsConnection) {
-        self.connection = connection
-        id = connection.id
+    fileprivate init(_ info: ProjectsConnection) {
+        self.info = info
+        id = info.id
     }
 
     /// Whether `state` is from the stream running now, rather than an earlier one.
     fileprivate(set) var hasCurrentState = false
 
-    /// What the agent is doing in a session now; nil when it isn't, or the computer can't say.
+    /// What the agent is doing in a session now; nil when it isn't, or the connection can't say.
     func work(in session: ProjectsPastSession) -> ChatWork? {
         guard status == .live else { return nil }
         return state?.working?.first { $0.id == session.id }?.work
@@ -117,10 +118,10 @@ final class ProjectsComputer: Identifiable {
 /// state is open and the app is active.
 @MainActor @Observable
 final class ProjectsStore {
-    private(set) var computers: [ProjectsComputer]
+    private(set) var connections: [LiveConnection]
     /// Why the sign-ins couldn't be read, when they couldn't.
     private(set) var tokensError: String?
-    /// The screens showing the computers' state.
+    /// The screens showing the connections' state.
     private var followers: Set<UUID> = []
 
     private static let key = "projectsConnections"
@@ -129,18 +130,18 @@ final class ProjectsStore {
     init() {
         var saved = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([ProjectsConnection].self, from: $0) } ?? []
         saved.assignColors(count: ChatAvatar.colors.count)
-        computers = saved.map(ProjectsComputer.init)
+        connections = saved.map(LiveConnection.init)
         ProjectsTokens.removeFaceIDItem()
         do {
             let tokens = try ProjectsTokens.load()
-            for computer in computers { computer.token = tokens[computer.id] }
+            for connection in connections { connection.token = tokens[connection.id] }
         } catch {
             tokensError = error.localizedDescription
         }
     }
 
     private var tokens: [String: String] {
-        Dictionary(uniqueKeysWithValues: computers.compactMap { computer in computer.token.map { (computer.id, $0) } })
+        Dictionary(uniqueKeysWithValues: connections.compactMap { connection in connection.token.map { (connection.id, $0) } })
     }
 
     // MARK: Connecting
@@ -152,66 +153,66 @@ final class ProjectsStore {
 
     private func follow() {
         guard !followers.isEmpty else { return }
-        for computer in computers where computer.task == nil { follow(computer) }
+        for connection in connections where connection.task == nil { follow(connection) }
     }
 
     func stop(for follower: UUID) {
         guard followers.remove(follower) != nil, followers.isEmpty else { return }
-        for computer in computers {
-            computer.task?.cancel()
-            computer.task = nil
+        for connection in connections {
+            connection.task?.cancel()
+            connection.task = nil
             // What it last said is out of date: until the next stream's state, its chats hold their places.
-            computer.hasCurrentState = false
+            connection.hasCurrentState = false
         }
     }
 
-    private func follow(_ computer: ProjectsComputer) {
-        computer.task?.cancel()
-        computer.hasCurrentState = false
-        guard let token = computer.token else {
-            computer.status = .signedOut
+    private func follow(_ connection: LiveConnection) {
+        connection.task?.cancel()
+        connection.hasCurrentState = false
+        guard let token = connection.token else {
+            connection.status = .signedOut
             return
         }
-        computer.status = .connecting
-        let client = ProjectsClient(base: computer.connection.base, token: token)
-        computer.task = Task { [weak self, weak computer] in
+        connection.status = .connecting
+        let client = ProjectsClient(base: connection.info.base, token: token)
+        connection.task = Task { [weak self, weak connection] in
             while !Task.isCancelled {
                 do {
-                    let states = client.states { [weak computer] in
-                        await MainActor.run { computer?.status = .live }
+                    let states = client.states { [weak connection] in
+                        await MainActor.run { connection?.status = .live }
                     }
-                    for try await state in states { self?.receive(state, from: computer) }
+                    for try await state in states { self?.receive(state, from: connection) }
                 } catch is ProjectsClient.Unauthorized {
                     guard !Task.isCancelled else { return }
-                    computer?.status = .signedOut
+                    connection?.status = .signedOut
                     return
                 } catch {
                     guard !Task.isCancelled else { return }
                     log.error("The stream ended: \(error)")
                 }
                 guard !Task.isCancelled else { return }
-                computer?.status = .offline
+                connection?.status = .offline
                 try? await Task.sleep(for: .seconds(5))
             }
         }
     }
 
-    private func receive(_ state: ProjectsState, from computer: ProjectsComputer?) {
-        guard let computer, !Task.isCancelled else { return }
+    private func receive(_ state: ProjectsState, from connection: LiveConnection?) {
+        guard let connection, !Task.isCancelled else { return }
         // A session that starts working, finishes or waits for the user says something new, and may move up the list.
-        if let known = computer.state?.working, let working = state.working, Self.running(known) != Self.running(working) {
-            Task { await refreshSessions(of: computer) }
+        if let known = connection.state?.working, let working = state.working, Self.running(known) != Self.running(working) {
+            Task { await refreshSessions(of: connection) }
         }
-        computer.state = state
-        computer.hasCurrentState = true
-        computer.lastSeen = Date()
-        var connection = computer.connection
-        connection.name = state.host.name
-        connection.platform = state.host.platform
-        connection.agents = state.host.agents
-        connection.wakeMAC = state.host.wakeMACs?.first ?? connection.wakeMAC
-        guard connection != computer.connection else { return }
-        computer.connection = connection
+        connection.state = state
+        connection.hasCurrentState = true
+        connection.lastSeen = Date()
+        var info = connection.info
+        info.name = state.host.name
+        info.platform = state.host.platform
+        info.agents = state.host.agents
+        info.wakeMAC = state.host.wakeMACs?.first ?? info.wakeMAC
+        guard info != connection.info else { return }
+        connection.info = info
         saveConnections()
     }
 
@@ -221,7 +222,7 @@ final class ProjectsStore {
 
     private func saveConnections() {
         do {
-            UserDefaults.standard.set(try JSONEncoder().encode(computers.map(\.connection)), forKey: Self.key)
+            UserDefaults.standard.set(try JSONEncoder().encode(connections.map(\.info)), forKey: Self.key)
         } catch {
             preconditionFailure("Encoding the connections failed: \(error)")
         }
@@ -236,124 +237,124 @@ final class ProjectsStore {
         }
     }
 
-    /// Opens the computer's page to sign in and approve, for a new connection or one that was signed out.
+    /// Opens the connection's page to sign in and approve, for a new connection or one that was signed out.
     func signIn(base: URL) async throws {
         // Saving writes every token, so the others must have been read.
         if let tokensError { throw ProjectsError(tokensError) }
         let token = try ProjectsSignIn.token(from: await Self.signIn.run(url: ProjectsSignIn.url(base: base)))
-        let existing = computers.first { $0.connection.base == base }
-        var connections = computers.map(\.connection) + [ProjectsConnection(base: base)]
-        connections.assignColors(count: ChatAvatar.colors.count)
-        let computer = existing ?? ProjectsComputer(connection: connections[connections.count - 1])
+        let existing = connections.first { $0.info.base == base }
+        var infos = connections.map(\.info) + [ProjectsConnection(base: base)]
+        infos.assignColors(count: ChatAvatar.colors.count)
+        let connection = existing ?? LiveConnection(infos[infos.count - 1])
         var saved = tokens
-        saved[computer.id] = token
+        saved[connection.id] = token
         try ProjectsTokens.save(saved)
-        computer.token = token
-        if existing == nil { computers.append(computer) }
+        connection.token = token
+        if existing == nil { connections.append(connection) }
         saveConnections()
-        if !followers.isEmpty { follow(computer) }
+        if !followers.isEmpty { follow(connection) }
     }
 
-    func remove(_ computer: ProjectsComputer) async throws {
+    func remove(_ connection: LiveConnection) async throws {
         if let tokensError { throw ProjectsError(tokensError) }
         var saved = tokens
-        saved[computer.id] = nil
+        saved[connection.id] = nil
         try ProjectsTokens.save(saved)
-        computer.task?.cancel()
-        computers.removeAll { $0.id == computer.id }
+        connection.task?.cancel()
+        connections.removeAll { $0.id == connection.id }
         saveConnections()
     }
 
     // MARK: Sessions
 
-    /// Loads each computer's newest sessions for the chat list.
+    /// Loads each connection's newest sessions for the chat list.
     func refreshSessions() async {
         await withTaskGroup(of: Void.self) { group in
-            for computer in computers where computer.token != nil {
-                group.addTask { await self.refreshSessions(of: computer) }
+            for connection in connections where connection.token != nil {
+                group.addTask { await self.refreshSessions(of: connection) }
             }
         }
     }
 
-    private func refreshSessions(of computer: ProjectsComputer) async {
+    private func refreshSessions(of connection: LiveConnection) async {
         do {
-            let page = try await client(for: computer).sessions()
+            let page = try await client(for: connection).sessions()
             let known = Set(page.sessions.map(\.id))
             // Pages loaded further down stay, so the list keeps its place, unless sessions are missing in between.
-            let overlaps = computer.sessions.contains { known.contains($0.id) }
-            let older = page.next == nil || !overlaps ? [] : computer.sessions.filter { session in
+            let overlaps = connection.sessions.contains { known.contains($0.id) }
+            let older = page.next == nil || !overlaps ? [] : connection.sessions.filter { session in
                 !known.contains(session.id) && session.updatedAt < (page.sessions.last?.updatedAt ?? 0)
             }
-            computer.sessions = page.sessions + older
-            if older.isEmpty { computer.moreSessions = page.next }
+            connection.sessions = page.sessions + older
+            if older.isEmpty { connection.moreSessions = page.next }
         } catch {
             log.error("Loading sessions failed: \(error)")
         }
     }
 
     /// Deletes a session on its computer, for good, and takes it out of the list.
-    func delete(_ session: ProjectsPastSession, on computerId: String) async throws {
-        guard let computer = computers.first(where: { $0.id == computerId }) else { throw ProjectsError("That connection was removed.") }
-        try await client(for: computer).deleteChat(session.agent, id: session.id)
-        computer.sessions.removeAll { $0.id == session.id }
+    func delete(_ session: ProjectsPastSession, on connectionId: String) async throws {
+        guard let connection = connections.first(where: { $0.id == connectionId }) else { throw ProjectsError("That connection was removed.") }
+        try await client(for: connection).deleteChat(session.agent, id: session.id)
+        connection.sessions.removeAll { $0.id == session.id }
     }
 
-    /// Loads the next page of every computer with more.
+    /// Loads the next page of every connection with more.
     func loadMoreSessions() async {
         await withTaskGroup(of: Void.self) { group in
-            for computer in computers where computer.moreSessions != nil {
-                group.addTask { await self.loadMoreSessions(of: computer) }
+            for connection in connections where connection.moreSessions != nil {
+                group.addTask { await self.loadMoreSessions(of: connection) }
             }
         }
     }
 
-    private func loadMoreSessions(of computer: ProjectsComputer) async {
-        guard let cursor = computer.moreSessions else { return }
+    private func loadMoreSessions(of connection: LiveConnection) async {
+        guard let cursor = connection.moreSessions else { return }
         do {
-            let page = try await client(for: computer).sessions(cursor: cursor)
-            guard computer.moreSessions == cursor else { return }
-            let known = Set(computer.sessions.map(\.id))
-            computer.sessions += page.sessions.filter { !known.contains($0.id) }
-            computer.moreSessions = page.next
+            let page = try await client(for: connection).sessions(cursor: cursor)
+            guard connection.moreSessions == cursor else { return }
+            let known = Set(connection.sessions.map(\.id))
+            connection.sessions += page.sessions.filter { !known.contains($0.id) }
+            connection.moreSessions = page.next
         } catch {
             guard !Task.isCancelled else { return }
             log.error("Loading more sessions failed: \(error)")
             // Pulling to refresh starts over.
-            computer.moreSessions = nil
+            connection.moreSessions = nil
         }
     }
 
     // MARK: Requests
 
-    func client(for computer: ProjectsComputer) throws -> ProjectsClient {
-        guard let token = computer.token else { throw ProjectsClient.Unauthorized() }
-        return ProjectsClient(base: computer.connection.base, token: token)
+    func client(for connection: LiveConnection) throws -> ProjectsClient {
+        guard let token = connection.token else { throw ProjectsClient.Unauthorized() }
+        return ProjectsClient(base: connection.info.base, token: token)
     }
 
     /// The connections as the agent's `computers` tool sees them.
-    var directory: any ComputerDirectory { Directory(store: self) }
+    var directory: any ConnectionDirectory { Directory(store: self) }
 
-    private struct Directory: ComputerDirectory {
+    private struct Directory: ConnectionDirectory {
         let store: ProjectsStore
 
-        @MainActor var computers: [ConnectedComputer] {
-            store.computers.map { computer in
-                ConnectedComputer(connection: computer.connection, client: computer.isSignedIn ? try? store.client(for: computer) : nil)
+        @MainActor var connections: [Connection] {
+            store.connections.map { connection in
+                Connection(info: connection.info, client: connection.isSignedIn ? try? store.client(for: connection) : nil)
             }
         }
     }
 
     /// Whether another computer can wake this one: an online one, which must be on its network.
-    func canWake(_ computer: ProjectsComputer) -> Bool {
-        computer.status == .offline && computer.connection.wakeMAC != nil && computers.contains { $0.status == .live }
+    func canWake(_ connection: LiveConnection) -> Bool {
+        connection.status == .offline && connection.info.wakeMAC != nil && connections.contains { $0.status == .live }
     }
 
-    /// Asks every online computer, since the app doesn't know which shares the sleeping one's network.
-    func wake(_ computer: ProjectsComputer) async throws {
-        guard let mac = computer.connection.wakeMAC else { return }
+    /// Asks every online connection, since the app doesn't know which shares the sleeping one's network.
+    func wake(_ connection: LiveConnection) async throws {
+        guard let mac = connection.info.wakeMAC else { return }
         var sent = false
         var failure: Error?
-        for other in computers where other.status == .live {
+        for other in connections where other.status == .live {
             do {
                 try await client(for: other).wake(mac: mac)
                 sent = true

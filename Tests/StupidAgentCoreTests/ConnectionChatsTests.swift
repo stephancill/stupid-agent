@@ -5,21 +5,21 @@ import PiTools
 @testable import StupidAgentCore
 import Testing
 
-private struct FixedComputers: ComputerDirectory {
-    let list: [ConnectedComputer]
-    @MainActor var computers: [ConnectedComputer] { list }
+private struct FixedConnections: ConnectionDirectory {
+    let list: [Connection]
+    @MainActor var connections: [Connection] { list }
 }
 
-private func computer(_ host: String, name: String, signedIn: Bool = true) -> ConnectedComputer {
+private func computer(_ host: String, name: String, signedIn: Bool = true) -> Connection {
     var connection = ProjectsConnection(base: URL(string: "https://\(host)")!, name: name)
     connection.agents = ["claude", "opencode"]
-    return ConnectedComputer(
-        connection: connection,
+    return Connection(
+        info: connection,
         client: signedIn ? ProjectsClient(base: connection.base, token: "t", session: OAuthMockProtocol.session()) : nil)
 }
 
-private func run(_ computers: [ConnectedComputer], _ arguments: JSONObject) async throws -> String {
-    let result = try await computersTool(directory: FixedComputers(list: computers)).execute("call", arguments, { _ in })
+private func run(_ computers: [Connection], _ arguments: JSONObject) async throws -> String {
+    let result = try await computersTool(directory: FixedConnections(list: computers)).execute("call", arguments, { _ in })
     return result.content.compactMap { if case let .text(text) = $0 { text.text } else { nil } }.joined()
 }
 
@@ -118,10 +118,10 @@ private func requests(_ host: String) -> [URLRequest] {
     @Test func onlyWithAComputerConnected() async {
         let workspace = Workspace(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         let store = ConversationStore(directory: workspace.root.appendingPathComponent("c"))
-        func names(_ list: [ConnectedComputer]) async -> Bool {
+        func names(_ list: [Connection]) async -> Bool {
             await MainActor.run {
                 AgentSession.toolSet(
-                    workspace: workspace, settings: ModelSettings(), scriptRuntime: nil, computers: FixedComputers(list: list),
+                    workspace: workspace, settings: ModelSettings(), scriptRuntime: nil, connections: FixedConnections(list: list),
                     store: store, conversation: UUID()
                 ).tools.contains { $0.name == computersToolName }
             }
@@ -142,14 +142,14 @@ private func requests(_ host: String) -> [URLRequest] {
         let base = try #require(URL(string: Self.environment["COMPUTERS_LIVE_URL"] ?? "http://127.0.0.1:7449"))
         var connection = ProjectsConnection(base: base, name: "Mock")
         connection.agents = ["claude"]
-        let computers = FixedComputers(list: [ConnectedComputer(connection: connection, client: ProjectsClient(base: base, token: "t"))])
+        let computers = FixedConnections(list: [Connection(info: connection, client: ProjectsClient(base: base, token: "t"))])
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("computers-live-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         var settings = ModelSettings(account: .openRouter, modelId: Self.environment["COMPUTERS_LIVE_MODEL"] ?? KeyboardAssistant.defaultOpenRouterModel)
         settings.assistantModelId = settings.modelId
         let session = AgentSession(
             conversation: Conversation(), settings: settings, workspace: Workspace(root: root),
-            store: ConversationStore(directory: root.appendingPathComponent(".conversations")), computers: computers,
+            store: ConversationStore(directory: root.appendingPathComponent(".conversations")), connections: computers,
             streamFunction: { model, context, options in
                 var options = options
                 options.apiKey = key

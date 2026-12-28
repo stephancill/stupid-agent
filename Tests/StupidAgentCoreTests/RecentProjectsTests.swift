@@ -12,7 +12,7 @@ import Testing
     }
 
     @Test func mergesComputersNewestFirst() {
-        let recents = recentProjects(computers: [
+        let recents = recentProjects(connections: [
             (id: "a", projects: [project("/a/one", at: 10), project("/a/never", at: nil)], sessions: [session(.opencode, path: "/a/one", at: 5)]),
             (id: "b", projects: [], sessions: [session(.claude, path: "/b/two", at: 20), session(.claude, path: "", at: 30), session(.hermes, path: "/b/h", at: 40)]),
         ])
@@ -23,7 +23,7 @@ import Testing
     }
 
     @Test func latestSessionPicksTheAgent() {
-        let recents = recentProjects(computers: [
+        let recents = recentProjects(connections: [
             (id: "a", projects: [], sessions: [session(.claude, path: "/p", at: 1), session(.opencode, path: "/p", at: 2)]),
         ])
         #expect(recents.first?.lastAgent == .opencode)

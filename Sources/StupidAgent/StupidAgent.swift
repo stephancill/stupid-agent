@@ -87,11 +87,11 @@ final class AppModel {
     let backgroundRuns = BackgroundRuns()
     /// The downloadable on-device model, for conversations and the Action Button.
     let onDeviceModel = OnDeviceModelStore()
-    /// The computers running stupid projects that the user connected.
+    /// The stupid projects instances the user connected.
     let projects = ProjectsStore()
     /// A tapped link to an agent that the chat on screen started, until it's opened.
     var openedSubagentLink: URL?
-    /// Chats moved out of the list, here and on computers. Kept on this iPhone: computers don't hear of it.
+    /// Chats moved out of the list, here and on connections. Kept on this iPhone: connections don't hear of it.
     private(set) var archived: ArchivedChats = AppModel.loadArchived()
 
     private static let archivedKey = "archivedChats"
@@ -105,7 +105,7 @@ final class AppModel {
         }
     }
 
-    /// The chats here and on connected computers that aren't archived, or the archived ones.
+    /// The chats here and on connections that aren't archived, or the archived ones.
     func chatItems(
         query: String = "",
         inArchive: Bool = false,
@@ -113,8 +113,8 @@ final class AppModel {
     ) -> [ChatListItem] {
         chatListItems(
             conversations: conversations,
-            computers: projects.computers.map { computer in
-                (computer.sessions.map { RemoteChat(computerId: computer.id, computerName: computer.connection.displayName, session: $0) }, computer.moreSessions != nil)
+            connections: projects.connections.map { connection in
+                (connection.sessions.map { RemoteChat(connectionId: connection.id, connectionName: connection.info.displayName, session: $0) }, connection.moreSessions != nil)
             },
             query: query,
             archived: archived,
@@ -167,7 +167,7 @@ final class AppModel {
         settings = settingsStore.load()
         credentials = Credentials(store: settingsStore)
         conversations = store.list()
-        // A show_view card links to stupidagent://view/<name>, and a step that started an agent on a computer to the
+        // A show_view card links to stupidagent://view/<name>, and a step that started an agent on a connection to the
         // agent's chat; the chat kit hands app links here.
         let viewHost = viewHost
         ChatKit.openAppLink = { [weak self] url, _ in
@@ -501,8 +501,8 @@ final class AppModel {
             secrets: .standard,
             // Reminders, the calendar and alarms, as the Action Button's assistant has them.
             deviceActions: DeviceActions(insert: nil, alarms: { request in try await AlarmScheduler.shared.runNow(request) }),
-            // Sessions on the computers connected in Settings → Connections.
-            computers: projects.directory,
+            // Sessions on the connections in Settings → Connections.
+            connections: projects.directory,
             // The account and the on-device setting are read per request, so a session follows its model, Settings and
             // the connection as they change.
             requestSettings: requestSettings,

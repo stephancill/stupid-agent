@@ -6,7 +6,7 @@ import Testing
 
 @Suite struct ChatListTests {
     private func chat(_ id: String, at seconds: Double, preview: String = "") -> RemoteChat {
-        RemoteChat(computerId: "c", computerName: "my-pc", session: ProjectsPastSession(agent: .claude, id: id, title: "Remote \(id)", preview: preview, path: "/p", project: "app", updatedAt: seconds * 1000))
+        RemoteChat(connectionId: "c", connectionName: "my-pc", session: ProjectsPastSession(agent: .claude, id: id, title: "Remote \(id)", preview: preview, path: "/p", project: "app", updatedAt: seconds * 1000))
     }
 
     private func conversation(_ title: String, at seconds: Double) -> ConversationSummary {
@@ -23,21 +23,21 @@ import Testing
     }
 
     @Test func mergesByDate() {
-        let items = chatListItems(conversations: [conversation("A", at: 30), conversation("B", at: 10)], computers: [([chat("1", at: 20)], false)], query: "")
+        let items = chatListItems(conversations: [conversation("A", at: 30), conversation("B", at: 10)], connections: [([chat("1", at: 20)], false)], query: "")
         #expect(titles(items) == ["A", "Remote 1", "B"])
     }
 
     @Test func holdsBackRowsOlderThanAnUnfinishedPage() {
         let conversations = [conversation("A", at: 30), conversation("B", at: 10)]
         let first = [chat("1", at: 20)]
-        #expect(titles(chatListItems(conversations: conversations, computers: [(first, true)], query: "")) == ["A", "Remote 1"])
-        #expect(titles(chatListItems(conversations: conversations, computers: [(first + [chat("2", at: 15)], false)], query: "")) == ["A", "Remote 1", "Remote 2", "B"])
+        #expect(titles(chatListItems(conversations: conversations, connections: [(first, true)], query: "")) == ["A", "Remote 1"])
+        #expect(titles(chatListItems(conversations: conversations, connections: [(first + [chat("2", at: 15)], false)], query: "")) == ["A", "Remote 1", "Remote 2", "B"])
     }
 
     @MainActor @Test func workingChatsKeepTheirPlace() {
         let order = ChatListOrder()
         func list(_ first: Double, _ second: Double, working: Set<String>) -> [String] {
-            titles(chatListItems(conversations: [], computers: [([chat("1", at: first), chat("2", at: second)], false)], query: "") { items in
+            titles(chatListItems(conversations: [], connections: [([chat("1", at: first), chat("2", at: second)], false)], query: "") { items in
                 order.sort(items) { if case let .remote(chat) = $0 { working.contains(chat.session.id) } else { false } }
             })
         }
@@ -51,8 +51,8 @@ import Testing
 
     @Test func searchesTitlesAndPlaces() {
         let conversations = [conversation("A", at: 30), conversation("B", at: 10)]
-        #expect(titles(chatListItems(conversations: conversations, computers: [([chat("1", at: 20)], true)], query: " b")) == ["B"])
-        #expect(titles(chatListItems(conversations: conversations, computers: [([chat("1", at: 20)], true)], query: "MY-PC")) == ["Remote 1"])
+        #expect(titles(chatListItems(conversations: conversations, connections: [([chat("1", at: 20)], true)], query: " b")) == ["B"])
+        #expect(titles(chatListItems(conversations: conversations, connections: [([chat("1", at: 20)], true)], query: "MY-PC")) == ["Remote 1"])
     }
 
     @Test func archivedChatsLeaveTheListUntilTheyChange() {
@@ -61,7 +61,7 @@ import Testing
         archived.archive(.remote(chat("1", at: 20)), now: Date(timeIntervalSince1970: 25))
         archived.archive(.conversation(a), now: Date(timeIntervalSince1970: 25))
         let list = { (remoteAt: Double, inArchive: Bool, query: String) in
-            titles(chatListItems(conversations: [a], computers: [([chat("1", at: remoteAt)], false)], query: query, archived: archived, inArchive: inArchive))
+            titles(chatListItems(conversations: [a], connections: [([chat("1", at: remoteAt)], false)], query: query, archived: archived, inArchive: inArchive))
         }
         // Archived before its last change, the conversation was archived as of that change.
         #expect(list(20, false, "") == [])
@@ -77,7 +77,7 @@ import Testing
     @Test func previews() {
         #expect(chat("1", at: 1).titlePrefix == "app")
         let untitled = ProjectsPastSession(agent: .claude, id: "1", title: "app", preview: "", path: "/p", project: "app", updatedAt: 1)
-        #expect(RemoteChat(computerId: "c", computerName: "my-pc", session: untitled).titlePrefix == nil)
+        #expect(RemoteChat(connectionId: "c", connectionName: "my-pc", session: untitled).titlePrefix == nil)
         #expect(chat("1", at: 1).preview.isEmpty)
         #expect(chat("1", at: 1, preview: "**done**").preview == "done")
     }

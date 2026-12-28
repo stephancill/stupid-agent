@@ -6,7 +6,7 @@ import StupidChatKit
 import SwiftUI
 
 struct RemoteChatRoute: Hashable {
-    let computerId: String
+    let connectionId: String
     let agent: ProjectsAgent
     /// Nil for a new chat.
     let sessionId: String?
@@ -18,17 +18,17 @@ struct RemoteChatRoute: Hashable {
     /// The chat is with an agent that a chat's agent started, which can only be read.
     var isSubagent = false
 
-    static func existing(_ session: ProjectsPastSession, on computerId: String) -> RemoteChatRoute {
-        RemoteChatRoute(computerId: computerId, agent: session.agent, sessionId: session.id, title: session.title, project: session.path.isEmpty ? .none : .existing(path: session.path, name: session.project))
+    static func existing(_ session: ProjectsPastSession, on connectionId: String) -> RemoteChatRoute {
+        RemoteChatRoute(connectionId: connectionId, agent: session.agent, sessionId: session.id, title: session.title, project: session.path.isEmpty ? .none : .existing(path: session.path, name: session.project))
     }
 
     /// A chat that starts with its first message.
-    static func new(on computer: ProjectsComputer, agent: ProjectsAgent, project: ProjectChoice = .none) -> RemoteChatRoute {
-        RemoteChatRoute(computerId: computer.id, agent: agent, sessionId: nil, title: project.name ?? "New chat", project: project)
+    static func new(on connection: LiveConnection, agent: ProjectsAgent, project: ProjectChoice = .none) -> RemoteChatRoute {
+        RemoteChatRoute(connectionId: connection.id, agent: agent, sessionId: nil, title: project.name ?? "New chat", project: project)
     }
 
     func subagent(id: String, title: String) -> RemoteChatRoute {
-        RemoteChatRoute(computerId: computerId, agent: agent, sessionId: id, title: title, project: project, isSubagent: true)
+        RemoteChatRoute(connectionId: connectionId, agent: agent, sessionId: id, title: title, project: project, isSubagent: true)
     }
 
     /// What a step that started an agent links to, from the chat it's in.
@@ -56,7 +56,7 @@ struct RemoteChatRoute: Hashable {
     static func isSubagentLink(_ url: URL) -> Bool { url.scheme == "stupidagent" && url.host() == "subagent" }
 }
 
-/// A chat with an agent on a computer.
+/// A chat with an agent on a connection.
 struct RemoteChatView: View {
     let store: ProjectsStore
     let route: RemoteChatRoute
@@ -69,7 +69,7 @@ struct RemoteChatView: View {
     var body: some View {
         Group {
             if let chat, let messages {
-                NetworkChatView(viewModel: AdapterChatViewModel(adapter: chat, accountId: route.computerId, store: messages))
+                NetworkChatView(viewModel: AdapterChatViewModel(adapter: chat, accountId: route.connectionId, store: messages))
                     .toolbar {
                         if chat.offersModels {
                             ToolbarItem(placement: .topBarTrailing) {
@@ -114,11 +114,11 @@ struct RemoteChatView: View {
     }
 
     private func open() {
-        guard chat == nil, let computer = store.computers.first(where: { $0.id == route.computerId }) else { return }
+        guard chat == nil, let connection = store.connections.first(where: { $0.id == route.connectionId }) else { return }
         do {
-            let client = try store.client(for: computer)
+            let client = try store.client(for: connection)
             messages = try RemoteChatAdapter.temporaryStore()
-            chat = RemoteChatAdapter(client: client, connection: computer.connection, route: route)
+            chat = RemoteChatAdapter(client: client, connection: connection.info, route: route)
             chat?.loadModels()
         } catch {
             self.error = error.localizedDescription
@@ -136,7 +136,7 @@ struct RemoteChatView: View {
     }
 }
 
-/// An agent's chat on a computer as a stupid chatkit chat. The computer has the messages; while the agent works, the
+/// An agent's chat on a connection as a stupid chatkit chat. The connection has the messages; while the agent works, the
 /// rows of its turn come with the state and are replaced by the stored ones when it ends.
 @MainActor @Observable
 final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatVoiceSending, ChatReadOnlyAccess {
@@ -170,7 +170,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
 
     @ObservationIgnored private let client: ProjectsClient
     @ObservationIgnored private let agent: ProjectsAgent
-    @ObservationIgnored private let computerId: String
+    @ObservationIgnored private let connectionId: String
     @ObservationIgnored private let avatarURL: URL
     @ObservationIgnored private let title: String
     @ObservationIgnored private let project: ProjectChoice
@@ -191,7 +191,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
 
     init(client: ProjectsClient, connection: ProjectsConnection, route: RemoteChatRoute) {
         self.client = client
-        computerId = route.computerId
+        connectionId = route.connectionId
         agent = route.agent
         title = route.title
         project = route.project
@@ -217,7 +217,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     }
 
     /// A new chat is titled with its project and says the agent under it; a chat with a title of its own says both.
-    /// The avatar's color says which computer.
+    /// The avatar's color says which connection.
     var info: ChatInfo {
         let working = workingSubagents
         let about = isNew ? agent.name : [project.name, agent.name].compactMap(\.self).joined(separator: " \u{00B7} ")
@@ -414,10 +414,10 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         UserDefaults.standard.set(Array(recent.prefix(5)), forKey: recentModelsKey)
     }
 
-    /// The models last chosen for the agent on this computer, newest first.
+    /// The models last chosen for the agent on this connection, newest first.
     var recentModels: [String] { UserDefaults.standard.stringArray(forKey: recentModelsKey) ?? [] }
 
-    private var recentModelsKey: String { "remoteRecentModels.\(computerId).\(agent.rawValue)" }
+    private var recentModelsKey: String { "remoteRecentModels.\(connectionId).\(agent.rawValue)" }
 
     // MARK: Following
 

@@ -3,7 +3,7 @@
 import StupidAgentCore
 import SwiftUI
 
-/// An agent that a chat's agent started, on this device or on a computer.
+/// An agent that a chat's agent started, on this device or on a connection.
 struct SubagentItem: Identifiable {
     let id: String
     let title: String

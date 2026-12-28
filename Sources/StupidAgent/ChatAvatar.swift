@@ -4,8 +4,8 @@ import StupidAgentCore
 import StupidChatKit
 import SwiftUI
 
-/// Who a chat is with: gray for the agent on this device, and a connection's own color with a computer badge for one
-/// on a computer.
+/// Who a chat is with: gray for the agent on this device, and a connection's own color with a computer badge for a
+/// chat there.
 struct ChatAvatar: View {
     /// Nil for this device.
     var connection: ProjectsConnection?
