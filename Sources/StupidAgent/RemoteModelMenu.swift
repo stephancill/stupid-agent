@@ -15,6 +15,10 @@ struct RemoteModelMenu: View {
 
     var body: some View {
         Menu {
+            // Above the models, which can be more than fit on screen.
+            if let contextText {
+                Section { Text(contextText) }
+            }
             if let models = chat.models {
                 Section {
                     ForEach(menuModels(models)) { model in
@@ -46,9 +50,6 @@ struct RemoteModelMenu: View {
                 }
             } else {
                 Text("Loading Models…")
-            }
-            if let contextText {
-                Section { Text(contextText) }
             }
         } label: {
             Image(systemName: "brain")
