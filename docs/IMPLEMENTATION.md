@@ -335,7 +335,7 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 ## Browser
 
 - **What:** a `browser` tool that drives the conversation's tabs in the in-app browser, a `WKWebView` each: open, snapshot, click, type,
-  press_key, upload, select, scroll, back/forward/reload, wait, evaluate, screenshot, read_clipboard, write_clipboard and the tab actions (see Tabs). Chosen over a Safari Web Extension: on iOS the app can't push
+  press_key, upload, download, select, scroll, back/forward/reload, wait, evaluate, screenshot, read_clipboard, write_clipboard and the tab actions (see Tabs). Chosen over a Safari Web Extension: on iOS the app can't push
   messages to an extension, an extension's background script is unloaded about 30 s after its last message, and only
   one app runs in the foreground, so the agent couldn't run while it drove Safari. The cost is a separate cookie store:
   the user signs in to sites in the in-app browser once.
@@ -370,7 +370,9 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 - **Downloads:** what WebKit can't show, what a site sends as an attachment and links with a `download` attribute
   (`blob:` and `data:` ones included) are saved in the workspace's `downloads/` through `WKDownload`, so with the
   browser's logins. A name that's taken gets a number; nothing is replaced. PDFs, images and text without an
-  attachment header still open in the tab and aren't saved. An action waits for the download it started (20 s at most);
+  attachment header still open in the tab and aren't saved; `download` saves them: a `url`, what the link or image `ref`
+  points to, or without either the file the tab shows, fetched again with the browser's logins (`startDownload`). It
+  takes http and https addresses only; a `blob:` link is clicked instead. An action waits for the download it started (20 s at most);
   results list the ones in progress with how far they are, and each that ended once, with its path or why it failed (a
   failed one's part is deleted). A tab a page opened only for a download closes. Closing the browser cancels them;
   closing a tab doesn't. The user isn't asked and sees no progress: the file is in the workspace, in the Files app.
@@ -379,8 +381,11 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 - **Verified, downloads:** on the x86Sim simulator (iOS 27.2) through the test link with a local page: an attachment, a
   binary, `download` links (http, `blob:`, `data:`), one in a new tab and one in a frame, taken names, a 404, a
   connection cut halfway, a 30 s file reported in progress and then saved, a 204, and text still opening in the tab.
-  Not verified: a real device, a signed-in site, and closing the browser or leaving the app during a download. The core
-  tests were run outside the package, with a stand-in `Workspace`.
+  With `download`: a PDF behind a session cookie by link and while open in the tab, the same one refused (403) before
+  the cookie, an address, and the errors for an empty tab, a button and a `blob:` link.
+  Not verified: a real device, a real signed-in site, and closing the browser or leaving the app during a download. The core
+  tests for naming and reporting were run outside the package, with a stand-in `Workspace`; those for `download`'s
+  arguments weren't run.
 - **Known problem:** closing a tab a page opened (`close_tab`) crashed the page that opened it on that simulator, which
   then loads again. Not tried on a device.
 - **Clipboard:** `read_clipboard` and `write_clipboard` use the iPhone's. iOS asks the user before the app reads what

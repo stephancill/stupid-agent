@@ -422,6 +422,14 @@ public enum BrowserScripts {
         return "";
       };
 
+      // The address of the file a link or an image points to.
+      const source = (ref) => {
+        const el = element(ref);
+        const link = el.closest("a[href], area[href]");
+        const address = link ? link.href : el.currentSrc || el.src;
+        if (!address) throw new Error(`[${ref}] doesn't point to a file. If it starts a download, click it.`);
+        return address;
+      };
       const scrollTo = (ref) => { element(ref).scrollIntoView({ block: "center" }); return ""; };
       const scroll = (direction) => {
         // Of the page and its frames, the largest that scrolls: app-like pages keep everything in a frame.
@@ -433,7 +441,7 @@ public enum BrowserScripts {
       };
       const hasText = (text) => documents().some((doc) => !!doc.body && doc.body.innerText.toLowerCase().includes(text.toLowerCase()));
 
-      return { snapshot, click, type, press, upload, select, scroll, scrollTo, hasText };
+      return { snapshot, click, type, press, upload, select, scroll, scrollTo, source, hasText };
     })();
     """#
 

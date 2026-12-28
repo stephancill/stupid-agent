@@ -6,6 +6,7 @@ import PiTools
 /// One thing the agent does in the in-app browser.
 public enum BrowserAction: Sendable, Equatable {
     public enum ScrollDirection: String, Sendable { case up, down }
+    public enum DownloadSource: Sendable, Equatable { case url(URL), ref(Int), page }
 
     case open(URL)
     case snapshot
@@ -16,6 +17,8 @@ public enum BrowserAction: Sendable, Equatable {
     case press(ref: Int?, key: String)
     /// Gives a file input a file: the one `ref` is or belongs to, or the page's only one.
     case upload(ref: Int?, file: URL)
+    /// Saves a file in the workspace: an address, what a link or image points to, or the page the tab is on.
+    case download(DownloadSource)
     case readClipboard
     case writeClipboard(String)
     case select(ref: Int, option: String)
@@ -166,6 +169,8 @@ public func browserTool(driver: any BrowserDriver, workspace: Workspace, accepts
         Backspace, ArrowDown and so on, with modifiers as in Control+c or Shift+Tab
         - upload {path, ref}: give the page's file field a workspace file; ref is the field or its button, needed \
         when there's more than one
+        - download {url}, {ref} or neither: save a file in the workspace's \(browserDownloadsFolder)/ folder with the \
+        browser's logins: an address, what a link points to, or without either the file the tab shows, such as a PDF
         - read_clipboard, write_clipboard {text}: the iPhone's clipboard. Reading may ask the user; writing replaces \
         what they copied, so only when it helps them
         - select {ref, option}: choose a dropdown option by its text or value
@@ -186,9 +191,9 @@ public func browserTool(driver: any BrowserDriver, workspace: Workspace, accepts
         is the number before the colon. Tabs belong to this conversation: other conversations have their own and \
         only share logins. Close the ones you're done with.
 
-        A file a page downloads is saved in the workspace's \(browserDownloadsFolder)/ folder, with the browser's \
-        logins, and results say its path once it's there. PDFs, images and text open in the tab instead, unless the \
-        site sends them as downloads.
+        A file a page downloads by itself, as when you click its Download button, is saved in \
+        \(browserDownloadsFolder)/ too. Results say a file's path once it's there. PDFs, images and text open in the tab \
+        instead, unless the site sends them as downloads: save them with download.
 
         If a page needs the user to sign in, solve a CAPTCHA or confirm something, ask them to do it in the browser \
         and tell you when they're done. Before buying, booking, sending, posting or deleting anything, describe it \
@@ -197,7 +202,7 @@ public func browserTool(driver: any BrowserDriver, workspace: Workspace, accepts
         parameters: ["type": "object", "properties": [
             "action": ["type": "string", "enum": [
                 "open", "snapshot", "click", "type", "select", "scroll", "back", "forward", "reload", "wait", "evaluate", "screenshot",
-                "press_key", "upload", "read_clipboard", "write_clipboard", "tabs", "new_tab", "switch_tab", "close_tab",
+                "press_key", "upload", "download", "read_clipboard", "write_clipboard", "tabs", "new_tab", "switch_tab", "close_tab",
             ]],
             "url": ["type": "string"],
             "ref": ["type": "integer", "description": "A control's number from the latest snapshot"],
@@ -280,6 +285,9 @@ func browserAction(from arguments: JSONObject, workspace: Workspace, acceptsImag
             throw AssistantError("\(path) is too large: the browser uploads files up to \(browserUploadLimit / 1_000_000) MB.")
         }
         return .upload(ref: try optionalRef(), file: file)
+    case "download":
+        if let raw = arguments["url"]?.stringValue, !raw.trimmingCharacters(in: .whitespaces).isEmpty { return .download(.url(try url())) }
+        return .download(try optionalRef().map { .ref($0) } ?? .page)
     case "read_clipboard": return .readClipboard
     case "write_clipboard":
         guard let text = arguments["text"]?.stringValue else { throw AssistantError("write_clipboard needs text.") }
@@ -307,7 +315,7 @@ func browserAction(from arguments: JSONObject, workspace: Workspace, acceptsImag
         }
         return .screenshot
     default:
-        throw AssistantError("Unknown action \(name). Use open, snapshot, click, type, press_key, upload, read_clipboard, write_clipboard, select, scroll, back, forward, reload, wait, evaluate, screenshot, tabs, new_tab, switch_tab or close_tab.")
+        throw AssistantError("Unknown action \(name). Use open, snapshot, click, type, press_key, upload, download, read_clipboard, write_clipboard, select, scroll, back, forward, reload, wait, evaluate, screenshot, tabs, new_tab, switch_tab or close_tab.")
     }
 }
 

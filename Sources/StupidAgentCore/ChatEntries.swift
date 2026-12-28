@@ -355,7 +355,7 @@ func browserSummary(_ arguments: JSONObject) -> String {
         let line = purpose.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         if !line.isEmpty { return line }
     }
-    if action == "open" || action == "new tab", let raw = arguments["url"]?.stringValue, !raw.isEmpty {
+    if ["open", "new tab", "download"].contains(action), let raw = arguments["url"]?.stringValue, !raw.isEmpty {
         guard let url = URL(string: raw.contains("://") ? raw : "https://" + raw), let host = url.host() else { return "\(action) \(raw)" }
         return "\(action) " + host + (url.path() == "/" ? "" : url.path())
     }

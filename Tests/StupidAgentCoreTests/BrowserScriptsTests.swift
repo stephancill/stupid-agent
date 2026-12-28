@@ -149,6 +149,10 @@ import WebKit
         #expect(try action(["action": "press_key", "key": "Control+c"]) == .press(ref: nil, key: "Control+c"))
         #expect(try action(["action": "press_key", "key": "Enter", "ref": 4]) == .press(ref: 4, key: "Enter"))
         #expect(try action(["action": "upload", "path": "id.pub"]) == .upload(ref: nil, file: workspace.resolve("id.pub")))
+        #expect(try action(["action": "download", "url": "example.com/a.pdf"]) == .download(.url(URL(string: "https://example.com/a.pdf")!)))
+        #expect(try action(["action": "download", "ref": 4]) == .download(.ref(4)))
+        #expect(try action(["action": "download", "url": ""]) == .download(.page))
+        #expect(throws: AssistantError.self) { try action(["action": "download", "url": "file:///etc/passwd"]) }
         #expect(try action(["action": "read_clipboard"]) == .readClipboard)
         #expect(try action(["action": "write_clipboard", "text": "hi"]) == .writeClipboard("hi"))
         #expect(throws: AssistantError.self) { try action(["action": "press_key"]) }
@@ -248,6 +252,7 @@ import WebKit
         #expect(toolSummary(name: browserToolName, arguments: ["action": "snapshot"]) == "snapshot")
         #expect(toolSummary(name: browserToolName, arguments: ["action": "new_tab", "url": "example.com/menu"]) == "new tab example.com/menu")
         #expect(toolSummary(name: browserToolName, arguments: ["action": "new_tab"]) == "new tab")
+        #expect(toolSummary(name: browserToolName, arguments: ["action": "download", "url": "example.com/a.pdf"]) == "download example.com/a.pdf")
         #expect(toolSummary(name: browserToolName, arguments: ["action": "switch_tab", "tab": 2]) == "switch tab 2")
         #expect(toolSummary(name: browserToolName, arguments: ["action": "close_tab"]) == "close tab")
         #expect(toolSummary(name: browserToolName, arguments: ["action": "evaluate", "script": "1", "purpose": "list the\nfields"]) == "list the fields")
