@@ -355,13 +355,14 @@ public final class AgentSession {
         chats: (any ChatDirectory)? = nil, chatCaller: ChatCaller? = nil, type: SubagentType? = nil
     ) -> ToolSet {
         let device = deviceActions.map { KeyboardAssistant.tools(actions: $0, surface: .actionButton) } ?? []
+        let web = [searchTool(provider: settings.webSearchProvider, secrets: secrets), webFetchTool()]
         if settings.usesOnDeviceModel {
-            let small = fileTools(workspace: workspace) + webTools(searchProvider: settings.webSearchProvider) + [javaScriptTool(workspace: workspace)] + device
+            let small = fileTools(workspace: workspace) + web + [javaScriptTool(workspace: workspace)] + device
             return ToolSet(tools: small.filter { type?.allows($0.name) ?? true })
         }
         let shell = ShellHost(workspace: workspace, remote: remoteShell, linux: linux, runtime: scriptRuntime, secrets: secrets).programs()
         var tools = fileTools(workspace: workspace) + [sqliteTool(workspace: workspace)]
-            + webTools(searchProvider: settings.webSearchProvider)
+            + web
             + [javaScriptTool(workspace: workspace), shellTool(workspace: workspace, programs: shell.programs)]
         if let browser { tools.append(browserTool(driver: browser, workspace: workspace, acceptsImages: settings.acceptsImages)) }
         if let scriptRuntime {

@@ -80,6 +80,7 @@ Sources/
     ShellPrograms.swift   # Built-in programs: curl, ssh, scp, secret, echo, true, false; RemoteShell
     LinuxProgram.swift    # The shell's linux command; LinuxMachine, LinuxFolder (projects/, what Linux sees of the workspace)
     Secrets.swift         # Credentials saved in the Keychain, {{secret:name}} references, capturing and hiding values
+    WebSearch.swift       # web_search with the user's Exa key (a secret), failing on Exa's limit and error notices
     SavedCommands.swift   # Saved commands (commands/*.js) and the host functions scripts call (host.ssh, host.download, host.exec)
     ChatList.swift        # The chat list's rows: conversations here merged with sessions on connected computers; ChatWork, what a working one is doing
     ChatListOrder.swift   # Keeps a working chat's place in the list

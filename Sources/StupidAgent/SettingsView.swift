@@ -20,6 +20,9 @@ struct SettingsView: View {
     @State private var confirmDeleteModel = false
     @State private var confirmClearBrowser = false
     @State private var browserCleared = false
+    @State private var editingExaKey = false
+    @State private var exaKey = ""
+    @State private var hasExaKey = false
     /// The fast model saves when its field is left, so a half-typed id never reaches the Action Button.
     @FocusState private var editingFastModel: Bool
 
@@ -56,10 +59,23 @@ struct SettingsView: View {
                             Text(provider.name).tag(provider)
                         }
                     }
+                    if model.settings.webSearchProvider == .exa {
+                        Button { editingExaKey = true } label: {
+                            LabeledContent {
+                                Text(hasExaKey ? "Saved" : "None").foregroundStyle(Color.secondary)
+                            } label: {
+                                Text("Exa API Key").foregroundStyle(Color.primary)
+                            }
+                        }
+                    }
                 } header: {
                     Text("Tools")
                 } footer: {
-                    Text("The agent's searches go to this provider. No API key needed.")
+                    if model.settings.webSearchProvider == .exa {
+                        Text("The agent's searches go to this provider. Exa works without an API key up to a limit. For more, get a free key at [dashboard.exa.ai](https://dashboard.exa.ai/api-keys).")
+                    } else {
+                        Text("The agent's searches go to this provider. No API key needed.")
+                    }
                 }
 
                 Section {
@@ -126,7 +142,10 @@ struct SettingsView: View {
                     }
                 }
             }
-            .onAppear { fastModel = model.settings.assistantModelId }
+            .onAppear {
+                fastModel = model.settings.assistantModelId
+                reloadExaKey()
+            }
             // Toggles and pickers save at once; the fast model when its field is left.
             .onChange(of: editingFastModel) { _, editing in
                 if !editing { saveFastModel() }
@@ -144,6 +163,16 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $addingAccount) {
                 AddAccountView()
+            }
+            .alert("Exa API Key", isPresented: $editingExaKey) {
+                SecureField(hasExaKey ? "New Key" : "Key", text: $exaKey)
+                Button("Save", action: saveExaKey)
+                if hasExaKey {
+                    Button("Remove", role: .destructive, action: removeExaKey)
+                }
+                Button("Cancel", role: .cancel) { exaKey = "" }
+            } message: {
+                Text("Searches use your Exa account's limits. The key is kept in Settings → Secrets.")
             }
             .alert("Delete the On-Device Model?", isPresented: $confirmDeleteModel) {
                 Button("Cancel", role: .cancel) {}
@@ -288,6 +317,36 @@ struct SettingsView: View {
                 saveError = "Couldn't save: \(error.localizedDescription)"
             }
         })
+    }
+
+    private func reloadExaKey() {
+        do {
+            hasExaKey = try ExaKey.isSaved(in: .standard)
+        } catch {
+            saveError = "Couldn't read the Exa key: \(error.localizedDescription)"
+        }
+    }
+
+    private func saveExaKey() {
+        let key = exaKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        exaKey = ""
+        guard !key.isEmpty else { return }
+        changeExaKey { try ExaKey.save(key, in: .standard) }
+    }
+
+    private func removeExaKey() {
+        exaKey = ""
+        changeExaKey { try SecretStore.standard.delete(name: ExaKey.secretName) }
+    }
+
+    private func changeExaKey(_ change: () throws -> Void) {
+        do {
+            try change()
+            saveError = nil
+            reloadExaKey()
+        } catch {
+            saveError = "Couldn't save: \(error.localizedDescription)"
+        }
     }
 
     private func saveFastModel() {
