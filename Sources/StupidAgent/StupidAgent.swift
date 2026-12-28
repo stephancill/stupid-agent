@@ -105,6 +105,24 @@ final class AppModel {
         }
     }
 
+    /// The chats here and on connected computers that aren't archived, or the archived ones.
+    func chatItems(
+        query: String = "",
+        inArchive: Bool = false,
+        sort: ([ChatListItem]) -> [ChatListItem] = { $0.sorted { $0.updatedAt > $1.updatedAt } }
+    ) -> [ChatListItem] {
+        chatListItems(
+            conversations: conversations,
+            computers: projects.computers.map { computer in
+                (computer.sessions.map { RemoteChat(computerId: computer.id, computerName: computer.connection.displayName, session: $0) }, computer.moreSessions != nil)
+            },
+            query: query,
+            archived: archived,
+            inArchive: inArchive,
+            sort: sort
+        )
+    }
+
     func archive(_ item: ChatListItem) {
         archived.archive(item)
         saveArchived()

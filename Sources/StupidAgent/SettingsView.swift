@@ -10,6 +10,7 @@ import SwiftUI
 struct SettingsView: View {
     /// Opens a chat on a computer, from Computers.
     let openChat: (RemoteChatRoute) -> Void
+    let openArchived: (ChatListItem) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var fastModel = ""
@@ -29,6 +30,7 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink("Connections", value: ConnectionsRoute.list)
+                    NavigationLink("Archived Chats") { ArchivedChatsView(open: openArchived) }
                 }
 
                 onDeviceSection

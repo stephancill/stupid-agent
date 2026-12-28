@@ -9,7 +9,6 @@ private enum ChatRoute: Hashable {
     /// An agent that a conversation's agent started.
     case subagent(UUID, in: UUID)
     case remote(RemoteChatRoute)
-    case archived
 }
 
 struct ConversationsView: View {
@@ -19,7 +18,6 @@ struct ConversationsView: View {
     @State private var choosingModel = false
     @State private var startingSession = false
     @State private var pendingDelete: ChatListItem?
-    @State private var deleteError: String?
     @State private var query = ""
     @State private var order = ChatListOrder()
 
@@ -30,24 +28,12 @@ struct ConversationsView: View {
     private var hasMore: Bool { model.projects.computers.contains { $0.moreSessions != nil } }
 
     /// The chats, with the sessions on connected computers, that have the search text.
-    private var items: [ChatListItem] { listItems(inArchive: false, query: query) }
-
-    /// The chats not archived, or the archived ones.
-    private func listItems(inArchive: Bool, query: String) -> [ChatListItem] {
-        chatListItems(
-            conversations: model.conversations,
-            computers: model.projects.computers.map { computer in
-                (computer.sessions.map { RemoteChat(computerId: computer.id, computerName: computer.connection.displayName, session: $0) }, computer.moreSessions != nil)
-            },
-            query: query,
-            archived: model.archived,
-            inArchive: inArchive,
-            sort: { order.sort($0, isWorking: isWorking) }
-        )
+    private var items: [ChatListItem] {
+        model.chatItems(query: query) { order.sort($0, isWorking: isWorking) }
     }
 
-    /// Whether the chat list, or the archived chats, is on screen.
-    private var isOnList: Bool { path.isEmpty || path == [.archived] }
+    /// Whether the chat list is on screen.
+    private var isOnList: Bool { path.isEmpty }
 
     /// Whether an agent is at work in the chat, or may be.
     private func isWorking(_ item: ChatListItem) -> Bool {
@@ -64,7 +50,6 @@ struct ConversationsView: View {
 
     var body: some View {
         let items = items
-        let archivedCount = query.isEmpty ? listItems(inArchive: true, query: "").count : 0
         NavigationStack(path: $path) {
             List {
                 // With no chats yet, the overlay below asks for the account or model instead.
@@ -83,18 +68,11 @@ struct ConversationsView: View {
                         }
                     }
                 }
-                if archivedCount > 0 {
-                    NavigationLink(value: ChatRoute.archived) {
-                        Label("Archived", systemImage: "archivebox")
-                    }
-                    .badge(archivedCount)
-                    .listRowSeparator(.hidden, edges: .top)
-                }
                 ForEach(items) { item in
                     row(item)
                         .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + ConversationRow.textInset }
                         // Messages has no line above the first row.
-                        .listRowSeparator(item.id == items.first?.id && archivedCount == 0 ? .hidden : .automatic, edges: .top)
+                        .listRowSeparator(item.id == items.first?.id ? .hidden : .automatic, edges: .top)
                 }
                 if hasMore {
                     ProgressView()
@@ -112,7 +90,7 @@ struct ConversationsView: View {
             .overlay {
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty, items.isEmpty, !hasMore {
                     ContentUnavailableView.search(text: query)
-                } else if query.isEmpty, items.isEmpty, archivedCount == 0, !hasMore {
+                } else if query.isEmpty, items.isEmpty, !hasMore {
                     if model.isConfigured {
                         ContentUnavailableView {
                             Label("No Chats", systemImage: "bubble.left.and.text.bubble.right")
@@ -173,8 +151,6 @@ struct ConversationsView: View {
                 case let .remote(route):
                     RemoteChatView(store: model.projects, route: route) { path.append(.remote($0)) }
                         .id(route)
-                case .archived:
-                    ArchivedChatsView(items: { listItems(inArchive: true, query: "") }, row: row)
                 }
             }
             .toolbar {
@@ -194,6 +170,12 @@ struct ConversationsView: View {
                 SettingsView { route in
                     showSettings = false
                     path = [.remote(route)]
+                } openArchived: { item in
+                    showSettings = false
+                    switch item {
+                    case let .conversation(conversation): path = [.conversation(conversation.id)]
+                    case let .remote(chat): path = [.remote(.existing(chat.session, on: chat.computerId))]
+                    }
                 }
             }
             .sheet(isPresented: $startingSession, onDismiss: { Task { await model.projects.refreshSessions() } }) {
@@ -202,30 +184,7 @@ struct ConversationsView: View {
             .sheet(isPresented: $choosingModel) {
                 ModelPickerView()
             }
-            .alert(
-                "Delete \u{201C}\(pendingDelete.map(title) ?? "")\u{201D}?",
-                isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-                presenting: pendingDelete
-            ) { item in
-                Button("Cancel", role: .cancel) {}
-                Button("Delete Chat", role: .destructive) { delete(item) }
-            } message: { item in
-                switch item {
-                case .conversation:
-                    Text("This deletes the conversation. Files the agent made stay in your workspace.")
-                case let .remote(chat):
-                    Text("This deletes the conversation on \(chat.computerName). Files the agent made stay there.")
-                }
-            }
-            .alert(
-                "Couldn\u{2019}t Delete the Chat",
-                isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } }),
-                presenting: deleteError
-            ) { _ in
-                Button("OK", role: .cancel) {}
-            } message: { message in
-                Text(message)
-            }
+            .deletingChat($pendingDelete)
             .onChange(of: path) { model.refresh() }
             .onChange(of: model.openedSubagentLink) { _, link in
                 guard let link else { return }
@@ -252,65 +211,14 @@ struct ConversationsView: View {
     @ViewBuilder private func row(_ item: ChatListItem) -> some View {
         switch item {
         case let .conversation(conversation):
-            LocalConversationRow(conversation: conversation, session: model.openSession(for: conversation.id)) { model.refresh() }
+            ChatItemRow(item: item)
                 // The link without its chevron: the row draws one beside the time, as Messages does.
                 .background(NavigationLink(value: ChatRoute.conversation(conversation.id)) { EmptyView() }.opacity(0))
-                .swipeActions {
-                    archiveButton(item)
-                    deleteButton(item)
-                }
+                .swipeActions { ChatSwipeActions(item: item, pendingDelete: $pendingDelete) }
         case let .remote(chat):
-            let computer = model.projects.computers.first { $0.id == chat.computerId }
-            Button { open(chat) } label: {
-                ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: chat.preview, work: computer?.work(in: chat.session), date: chat.session.updated, connection: computer?.connection)
-            }
-            .buttonStyle(.plain)
-            .swipeActions {
-                archiveButton(item)
-                if chat.session.agent.canDelete { deleteButton(item) }
-            }
-        }
-    }
-
-    private func deleteButton(_ item: ChatListItem) -> some View {
-        Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = item }
-    }
-
-    private func title(_ item: ChatListItem) -> String {
-        switch item {
-        case let .conversation(conversation): conversation.title
-        case let .remote(chat): chat.session.title
-        }
-    }
-
-    private func delete(_ item: ChatListItem) {
-        switch item {
-        case let .conversation(conversation):
-            model.delete(conversation.id)
-        case let .remote(chat):
-            Task {
-                do {
-                    try await model.projects.delete(chat.session, on: chat.computerId)
-                    model.unarchive(item)
-                } catch {
-                    deleteError = error.localizedDescription
-                }
-            }
-        }
-    }
-
-    /// First, so a full swipe archives: it can be undone, unlike Delete.
-    @ViewBuilder private func archiveButton(_ item: ChatListItem) -> some View {
-        if model.archived.contains(item) {
-            Button("Unarchive", systemImage: "tray.and.arrow.up") {
-                withAnimation { model.unarchive(item) }
-            }
-            .tint(.indigo)
-        } else {
-            Button("Archive", systemImage: "archivebox") {
-                withAnimation { model.archive(item) }
-            }
-            .tint(.indigo)
+            Button { open(chat) } label: { ChatItemRow(item: item) }
+                .buttonStyle(.plain)
+                .swipeActions { ChatSwipeActions(item: item, pendingDelete: $pendingDelete) }
         }
     }
 
@@ -356,19 +264,20 @@ struct ConversationsView: View {
     }
 }
 
-/// The chats the user archived. Swiping one back returns it to the list.
-private struct ArchivedChatsView<Row: View>: View {
-    /// Read here, so the list follows the model's changes.
-    let items: () -> [ChatListItem]
-    let row: (ChatListItem) -> Row
+/// The chats the user archived, from Settings. Swiping one back returns it to the list.
+struct ArchivedChatsView: View {
+    let open: (ChatListItem) -> Void
+    @Environment(AppModel.self) private var model
+    @State private var pendingDelete: ChatListItem?
 
     var body: some View {
-        let items = items()
-        let inset = ConversationRow.textInset
+        let items = model.chatItems(inArchive: true)
         List {
             ForEach(items) { item in
-                row(item)
-                    .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + inset }
+                Button { open(item) } label: { ChatItemRow(item: item) }
+                    .buttonStyle(.plain)
+                    .swipeActions { ChatSwipeActions(item: item, pendingDelete: $pendingDelete) }
+                    .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + ConversationRow.textInset }
                     .listRowSeparator(item.id == items.first?.id ? .hidden : .automatic, edges: .top)
             }
         }
@@ -379,7 +288,121 @@ private struct ArchivedChatsView<Row: View>: View {
                 ContentUnavailableView("No Archived Chats", systemImage: "archivebox")
             }
         }
-        .navigationTitle("Archived")
+        .navigationTitle("Archived Chats")
+        .navigationBarTitleDisplayMode(.inline)
+        .deletingChat($pendingDelete)
+    }
+}
+
+/// A chat's row, here or on a computer, without what tapping it does.
+private struct ChatItemRow: View {
+    let item: ChatListItem
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        switch item {
+        case let .conversation(conversation):
+            LocalConversationRow(conversation: conversation, session: model.openSession(for: conversation.id)) { model.refresh() }
+        case let .remote(chat):
+            let computer = model.projects.computers.first { $0.id == chat.computerId }
+            ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: chat.preview, work: computer?.work(in: chat.session), date: chat.session.updated, connection: computer?.connection)
+        }
+    }
+}
+
+/// Archive or Unarchive, and Delete where the chat can be deleted.
+private struct ChatSwipeActions: View {
+    let item: ChatListItem
+    @Binding var pendingDelete: ChatListItem?
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        // First, so a full swipe archives: it can be undone, unlike Delete.
+        if model.archived.contains(item) {
+            Button("Unarchive", systemImage: "tray.and.arrow.up") {
+                withAnimation { model.unarchive(item) }
+            }
+            .tint(.indigo)
+        } else {
+            Button("Archive", systemImage: "archivebox") {
+                withAnimation { model.archive(item) }
+            }
+            .tint(.indigo)
+        }
+        if canDelete {
+            Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = item }
+        }
+    }
+
+    private var canDelete: Bool {
+        switch item {
+        case .conversation: true
+        case let .remote(chat): chat.session.agent.canDelete
+        }
+    }
+}
+
+/// Asks before deleting the pending chat, and says so when a computer can't.
+private struct ChatDeletion: ViewModifier {
+    @Binding var pendingDelete: ChatListItem?
+    @Environment(AppModel.self) private var model
+    @State private var deleteError: String?
+
+    func body(content: Content) -> some View {
+        content
+        .alert(
+            "Delete \u{201C}\(pendingDelete.map(title) ?? "")\u{201D}?",
+            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+            presenting: pendingDelete
+        ) { item in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete Chat", role: .destructive) { delete(item) }
+        } message: { item in
+            switch item {
+            case .conversation:
+                Text("This deletes the conversation. Files the agent made stay in your workspace.")
+            case let .remote(chat):
+                Text("This deletes the conversation on \(chat.computerName). Files the agent made stay there.")
+            }
+        }
+        .alert(
+            "Couldn\u{2019}t Delete the Chat",
+            isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } }),
+            presenting: deleteError
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(message)
+        }
+    }
+
+    private func title(_ item: ChatListItem) -> String {
+        switch item {
+        case let .conversation(conversation): conversation.title
+        case let .remote(chat): chat.session.title
+        }
+    }
+
+    private func delete(_ item: ChatListItem) {
+        switch item {
+        case let .conversation(conversation):
+            model.delete(conversation.id)
+        case let .remote(chat):
+            Task {
+                do {
+                    try await model.projects.delete(chat.session, on: chat.computerId)
+                    model.unarchive(item)
+                } catch {
+                    deleteError = error.localizedDescription
+                }
+            }
+        }
+    }
+}
+
+private extension View {
+    func deletingChat(_ pendingDelete: Binding<ChatListItem?>) -> some View {
+        modifier(ChatDeletion(pendingDelete: pendingDelete))
     }
 }
 
