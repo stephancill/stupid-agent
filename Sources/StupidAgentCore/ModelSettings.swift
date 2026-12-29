@@ -241,7 +241,7 @@ public struct ModelSettings: Codable, Hashable, Sendable {
 
     /// Who decides whether the agent's code, commands and changes to what steers it run.
     public var actionReview: ActionReviewMode
-    /// The model that decides in automatic review, on any account; nil uses the fast model, then the chat's.
+    /// The model that decides in automatic review, on any account; nil uses the chat's.
     public var reviewModel: ModelChoice?
     /// The model of chats saved before each kept its own: the one chosen when the app was updated.
     public var olderChatsModel: ChatModel?
@@ -608,11 +608,14 @@ public struct ModelSettings: Codable, Hashable, Sendable {
         makeModel(id: resolvedAssistantModelId, reasoning: isOpenRouter, input: [.text])
     }
 
-    /// These settings with the review model as both the chosen and the fast model, for the requests that review
-    /// actions; unchanged when none is set.
+    /// These settings for the requests that review actions: the review model, or the chat's when none is set, as both
+    /// the chosen and the fast model.
     public var reviewSettings: ModelSettings {
-        guard let reviewModel else { return self }
         var settings = self
+        guard let reviewModel else {
+            settings.assistantModelId = modelId
+            return settings
+        }
         settings.account = reviewModel.account
         settings.modelId = reviewModel.modelId
         settings.reasoning = reviewModel.reasoning

@@ -27,15 +27,15 @@ public enum ReviewVerdict: Sendable, Equatable {
 }
 
 /// Decides whether an action is safe to run, in place of asking the user (manual review does that), the way Claude Code's auto mode does
-/// (anthropic.com/engineering/claude-code-auto-mode): the fast model clears what is plainly fine, and the
-/// conversation's model thinks about the rest.
+/// (anthropic.com/engineering/claude-code-auto-mode): a quick check clears what is plainly fine, and a
+/// careful one thinks about the rest. Both use the conversation's model unless the user chose another for reviews.
 ///
 /// It reads what the user wrote and what the agent did, never what the agent said about it or what its tools returned:
 /// the agent can't argue for an action, and a web page can't address the reviewer.
 public struct ActionReviewer: Sendable {
     /// Clears ordinary actions in one word.
     public var quickModel: Model
-    /// Decides about the ones the quick model didn't clear.
+    /// Decides about the ones the quick check didn't clear.
     public var carefulModel: Model
     public var carefulReasoning: ThinkingLevel?
     public var headers: [String: String]?

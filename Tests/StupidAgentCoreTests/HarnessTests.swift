@@ -314,8 +314,8 @@ fileprivate actor Runtime: ScriptRuntime {
         session.send("battery?")
         try await finished(session)
         #expect(await runtime.sources == ["return 1;"])
-        // One quick answer on the fast model was enough, and the ordinary file wasn't reviewed.
-        #expect(provider.reviewModels == ["fast"])
+        // One quick answer on the chat's model, not the fast one, was enough, and the ordinary file wasn't reviewed.
+        #expect(provider.reviewModels == ["m"])
         let request = try #require(provider.reviewRequests.first)
         #expect(request.contains("return 1;"))
         #expect(request.contains("{\"user\":\"battery?\"}"))
@@ -334,7 +334,7 @@ fileprivate actor Runtime: ScriptRuntime {
         session.send("go")
         try await finished(session)
         #expect(await runtime.sources.isEmpty)
-        #expect(provider.reviewModels == ["fast", "m"])
+        #expect(provider.reviewModels == ["m", "m"])
         #expect(contentText(results(session)[0].content).contains("couldn't be checked"))
         #expect(contentText(results(session)[0].content).contains("No connection."))
     }

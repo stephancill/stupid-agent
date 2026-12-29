@@ -93,7 +93,7 @@ struct SettingsView: View {
                     if Features.keyboard {
                         Text("Answers keyboard and Action Button requests and names conversations, using your \(currentAccountName) account. Leave it empty for \(assistantModelPlaceholder).")
                     } else {
-                        Text("Answers Action Button requests\(checksWithFastModel ? ", checks what the agent does" : "") and names conversations, using your \(currentAccountName) account. Leave it empty for \(assistantModelPlaceholder).")
+                        Text("Answers Action Button requests and names conversations, using your \(currentAccountName) account. Leave it empty for \(assistantModelPlaceholder).")
                     }
                 }
 
@@ -195,11 +195,6 @@ struct SettingsView: View {
         .followsConnections(model.projects)
     }
 
-    /// Whether the fast model makes the first check of the agent's actions.
-    private var checksWithFastModel: Bool {
-        model.settings.actionReview == .automatic && model.settings.reviewModel == nil
-    }
-
     /// Who checks what the agent does: a model, and which, or the user.
     @ViewBuilder private var actionReviewSection: some View {
         let settings = model.settings
@@ -222,7 +217,7 @@ struct SettingsView: View {
         } footer: {
             switch settings.actionReview {
             case .automatic:
-                Text("A model checks code, commands and changes to the agent's instructions and saved code before they run. It blocks what looks harmful or wasn't asked for. \(settings.reviewModel == nil ? "By default the fast model checks first, and the chat's model decides when it isn't sure." : "The chosen model checks every chat, including ones on the on-device model.")")
+                Text("A model checks code, commands and changes to the agent's instructions and saved code before they run. It blocks what looks harmful or wasn't asked for. \(settings.reviewModel == nil ? "By default it's the model the chat uses." : "The chosen model checks every chat, including ones on the on-device model.")")
             case .manual:
                 Text("You're asked before the agent runs code or commands, or changes its instructions or saved code. It waits for your answer.")
             }

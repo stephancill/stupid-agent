@@ -219,7 +219,7 @@ struct ModelPickerView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Default").foregroundStyle(Color.primary)
-                        Text("The fast model, then the chat's model when it isn't sure")
+                        Text("The model each chat uses")
                             .font(.footnote)
                             .foregroundStyle(Color.secondary)
                     }

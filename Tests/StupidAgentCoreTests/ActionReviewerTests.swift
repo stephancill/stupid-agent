@@ -61,12 +61,21 @@ import Testing
         let old = try JSONDecoder().decode(ModelSettings.self, from: Data(#"{"account":"openRouter","servers":[],"recentModels":[]}"#.utf8))
         #expect(old.actionReview == .automatic)
         #expect(old.reviewModel == nil)
-        #expect(old.reviewSettings == old)
 
         var settings = old
         settings.actionReview = .manual
         settings.reviewModel = ModelChoice(account: .chatGPT, modelId: "judge", reasoning: true, acceptsImages: false)
         #expect(try JSONDecoder().decode(ModelSettings.self, from: JSONEncoder().encode(settings)) == settings)
+    }
+
+    @Test func reviewsUseTheChatsModelByDefault() {
+        // OpenRouter has a fast model of its own, and one can be set: neither reviews.
+        var settings = ModelSettings(account: .openRouter, modelId: "chat", reasoning: true)
+        #expect(settings.reviewSettings.model == settings.model)
+        #expect(settings.reviewSettings.assistantModel.id == "chat")
+        settings.assistantModelId = "fast"
+        #expect(settings.reviewSettings.assistantModel.id == "chat")
+        #expect(settings.assistantModel.id == "fast")
     }
 
     @Test func theReviewModelKeepsItsAccountAndGoesWithIt() {
