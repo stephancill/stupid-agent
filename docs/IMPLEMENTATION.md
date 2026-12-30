@@ -875,3 +875,6 @@ API key.
 - Build 38 (1.0.0, 2026-12-27) is the first with Linux in the shell (the workflow's `linux` input). A secret works there
   only with `linux` among its hosts, which later builds don't need. Shipped by the TestFlight workflow; `VALID` and in
   internal TestFlight (`IN_BETA_TESTING`).
+- Build 48 (1.0.0, 2026-12-31) syncs accounts, connections, secrets and the SSH key with iCloud Keychain, fixes search
+  and alarms in the app on a Mac, and includes Linux in every build. Shipped locally; `VALID` and in internal TestFlight
+  (`IN_BETA_TESTING`).
