@@ -146,7 +146,7 @@ struct RemoteModelPicker: View {
                     ContentUnavailableView.search(text: query)
                 }
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+            .searchField(text: $query, prompt: "Search", alwaysShown: true)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .navigationTitle("Model")

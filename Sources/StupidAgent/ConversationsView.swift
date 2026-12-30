@@ -75,7 +75,7 @@ struct ConversationsView: View {
             .listSectionSeparator(.hidden, edges: .top)
             // Rows that move, arrive or leave slide into place instead of jumping.
             .animation(.default, value: items.map(\.id))
-            .searchable(text: $query, prompt: "Search")
+            .searchField(text: $query, prompt: "Search")
             .overlay {
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty, items.isEmpty, !hasMore {
                     ContentUnavailableView.search(text: query)
@@ -154,7 +154,7 @@ struct ConversationsView: View {
                     .accessibilityValue(model.needsAccount ? "Account needed" : "")
                 }
                 // As in Messages on iOS 26: the search field and the compose button share the bottom bar.
-                if #available(iOS 26.0, *) {
+                if #available(iOS 26.0, *), !isOnMac {
                     DefaultToolbarItem(kind: .search, placement: .bottomBar)
                     ToolbarSpacer(.fixed, placement: .bottomBar)
                     ToolbarItem(placement: .bottomBar) { newChatButton }

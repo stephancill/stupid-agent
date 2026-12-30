@@ -727,6 +727,8 @@ API key.
 ## On a Mac
 
 - `stupid-app run --mac` builds the iOS app and runs it on an Apple silicon Mac as an iPad app. The Mac's provisioning UDID (System Information, or `system_profiler SPHardwareDataType`) has to be in the development profiles: `stupid-app signing setup --kind development --udid <udid>`.
+- AlarmKit doesn't work there (every call fails with `com.apple.AlarmKit.Alarm` error 3), so the app doesn't call it: setting an alarm tells the agent to offer a reminder instead.
+- UIKit's search crashes the app there as it opens (its presentation asks for `UIScreen`'s bounds, which an iPhone app on a Mac doesn't have), so every search uses `searchField`: `.searchable` on the iPhone, a text field above the list on a Mac. The chat list's compose button moves to the top right there, as before iOS 26.
 - Synced Keychain items work there, in the App Group's and the app's own access group (checked 2026-12-30).
 
 ## Connections (stupid projects)

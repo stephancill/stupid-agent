@@ -209,7 +209,7 @@ private struct ProjectPicker: View {
         }
         .navigationTitle("Project")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "Search Projects")
+        .searchField(text: $query, prompt: "Search Projects")
         .alert("New Project", isPresented: $naming) {
             TextField("Folder name", text: $name)
                 .textInputAutocapitalization(.never)

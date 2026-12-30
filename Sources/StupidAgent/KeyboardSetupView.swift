@@ -28,7 +28,7 @@ struct KeyboardSetupView: View {
                 permissionRow("Speech Recognition", granted: statuses.speech) { await Permissions.requestSpeech() }
                 permissionRow("Reminders", granted: statuses.reminders) { try await Permissions.requestReminders() }
                 permissionRow("Calendars", granted: statuses.calendars) { try await Permissions.requestCalendars() }
-                if #available(iOS 26.0, *) {
+                if AlarmScheduler.isAvailable, #available(iOS 26.0, *) {
                     permissionRow("Alarms", granted: statuses.alarms) { try await Permissions.requestAlarms() }
                 }
             } header: {

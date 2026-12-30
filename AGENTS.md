@@ -37,6 +37,7 @@ Sources/
     SecretsView.swift     # Settings → Secrets: credentials the agent uses without seeing them, and their hosts
     AccountsView.swift    # Account rows, Add Account (sign in or a server and key), an account's settings
     ModelPickerView.swift # Choose Model…: every account's models, with what each supports
+    SearchField.swift     # Search: .searchable on the iPhone, a field above the list on a Mac, where UIKit's search crashes
     FilterPills.swift     # Filter pills under a search field (from stupid social), for Choose Model…
     BrowserSignIn.swift   # Loopback callback server and web sign-in sheet for ChatGPT and OpenRouter
     KeyboardSetupView.swift # Keyboard assistant permissions and setup steps

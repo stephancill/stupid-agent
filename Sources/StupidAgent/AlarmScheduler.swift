@@ -15,9 +15,11 @@ final class AlarmScheduler {
     /// What the last run did, shown in an alert so the user knows to go back.
     var outcome: String?
     private var isRunning = false
+    /// AlarmKit fails every call in an iPhone app on a Mac (`com.apple.AlarmKit.Alarm` error 3).
+    static let isAvailable = !ProcessInfo.processInfo.isiOSAppOnMac
 
     func runPending() async {
-        guard !isRunning else { return }
+        guard Self.isAvailable, !isRunning else { return }
         isRunning = true
         defer { isRunning = false }
         do {
@@ -53,6 +55,7 @@ final class AlarmScheduler {
     /// Runs one request in the app's process (the Action Button's assistant) and says what happened. It can't prompt
     /// from the background, so alarms must already be allowed.
     func runNow(_ request: AlarmHandoff.Request) async throws -> String {
+        guard Self.isAvailable else { throw AssistantError("Alarms and timers can't be set on a Mac. A reminder with a due time can notify the user instead.") }
         guard #available(iOS 26.0, *) else { throw AssistantError("Alarms need iOS 26 or later.") }
         guard AlarmManager.shared.authorizationState == .authorized else {
             throw AssistantError("Alarms aren't allowed. Ask the user to allow them in stupid agent → Settings → Permissions.")

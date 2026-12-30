@@ -288,7 +288,7 @@ private struct ProjectSearch: ViewModifier {
 
     func body(content: Content) -> some View {
         if isShown {
-            content.searchable(text: $query, prompt: "Search Projects")
+            content.searchField(text: $query, prompt: "Search Projects")
         } else {
             content
         }
