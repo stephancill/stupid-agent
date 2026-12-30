@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import PiAI
 import PiAgent
@@ -659,7 +660,8 @@ public func shortModelName(_ id: String) -> String {
 /// The App Group the app shares with its keyboard.
 public let appGroupIdentifier = "group.net.stupidtech.StupidAgent"
 
-/// Settings persisted in user defaults, keys and tokens in the Keychain.
+/// Settings persisted in user defaults, keys and tokens in the Keychain. The keys, tokens and servers sync with iCloud
+/// Keychain; the other settings, such as the chosen model, are each device's own.
 public struct SettingsStore: Sendable {
     private static let settingsKey = "modelSettings"
     /// The legacy server's key. Its name predates accounts, so existing keys stay where they are; other servers' keys
@@ -680,11 +682,18 @@ public struct SettingsStore: Sendable {
     /// Keychain access (errSecMissingEntitlement), and tests keep them out of the Mac's login Keychain. Device builds
     /// only ever use the Keychain.
     private let secretsInDefaults: Bool
+    /// The servers, one synced item each by id, so their keys have something to go with on another device. The list in
+    /// the settings is this device's copy, brought up to date by `refreshServers`.
+    private let servers: Keychain
+    /// Whether this device's servers from before they synced were added to the synced ones.
+    private static let serversSyncedKey = "serversSynced"
 
-    public init(defaults: UserDefaults, keychain: Keychain, secretsInDefaults: Bool = SettingsStore.isSimulator) {
+    public init(defaults: UserDefaults, keychain: Keychain, secretsInDefaults: Bool = SettingsStore.isSimulator, servers: Keychain? = nil) {
         self.defaults = defaults
         self.keychain = keychain
         self.secretsInDefaults = secretsInDefaults
+        self.servers = servers ?? Keychain(
+            service: "\(keychain.service).servers", accessGroup: keychain.accessGroup, inDefaults: secretsInDefaults ? defaults : nil)
     }
 
     public static var isSimulator: Bool {
@@ -705,7 +714,7 @@ public struct SettingsStore: Sendable {
 
     /// Moves settings and the key saved before they were shared (standard defaults, the app's own Keychain group) into
     /// this store. Does nothing once this store has settings.
-    public func migrate(from legacyDefaults: UserDefaults = .standard, legacyKeychain: Keychain = Keychain(service: keychainService)) throws {
+    public func migrate(from legacyDefaults: UserDefaults = .standard, legacyKeychain: Keychain = Keychain(service: keychainService, synced: false)) throws {
         guard defaults.data(forKey: Self.settingsKey) == nil, let data = legacyDefaults.data(forKey: Self.settingsKey) else { return }
         if secretsInDefaults {
             if let key = legacyDefaults.string(forKey: Self.simulatorKey(Self.apiKeyAccount)) {
@@ -730,8 +739,66 @@ public struct SettingsStore: Sendable {
     }
 
     public func save(_ settings: ModelSettings) throws {
+        // Only what changed here: another device may have changed the others since.
+        let before = load().servers
+        for server in settings.servers where !before.contains(server) { try saveServer(server) }
+        for server in before where !settings.servers.contains(where: { $0.id == server.id }) { try servers.delete(account: server.id) }
+        try saveHere(settings)
+    }
+
+    private func saveHere(_ settings: ModelSettings) throws {
         defaults.set(try JSONEncoder().encode(settings), forKey: Self.settingsKey)
     }
+
+    private func saveServer(_ server: ServerAccount) throws {
+        try servers.write(String(decoding: try JSONEncoder().encode(server), as: UTF8.self), account: server.id)
+    }
+
+    // MARK: Syncing
+
+    /// Moves the keys and tokens that earlier builds kept on this device only to the synced Keychain.
+    public func syncSecrets() throws {
+        guard !secretsInDefaults else { return }
+        try keychain.adoptItemsOnThisDevice()
+    }
+
+    /// Brings the saved settings up to date with servers added, changed and removed on the user's other devices, and
+    /// returns them. The first time, it adds this device's servers to the synced ones.
+    public func refreshServers() throws -> ModelSettings {
+        var settings = load()
+        var synced = try servers.items().mapValues { try JSONDecoder().decode(ServerAccount.self, from: Data($0.utf8)) }
+        if !defaults.bool(forKey: Self.serversSyncedKey) {
+            for server in settings.servers where synced[server.id] == nil {
+                try saveServer(server)
+                synced[server.id] = server
+            }
+            defaults.set(true, forKey: Self.serversSyncedKey)
+        }
+        let before = settings
+        for server in settings.servers where synced[server.id] == nil { settings.remove(account: server.account) }
+        settings.servers = settings.servers.compactMap { synced[$0.id] }
+        let known = Set(settings.servers.map(\.id))
+        settings.servers += synced.values.filter { !known.contains($0.id) }.sorted { $0.id < $1.id }
+        if settings != before { try saveHere(settings) }
+        return settings
+    }
+
+    /// Whether this device was refused with this refresh token. Kept here rather than deleting the synced tokens:
+    /// another device may have refreshed them, and its new ones arrive later.
+    private func isRejected(_ refreshToken: String, account: String) -> Bool {
+        defaults.string(forKey: "rejected.\(account)") == Self.digest(refreshToken)
+    }
+
+    private func reject(_ refreshToken: String, account: String) {
+        defaults.set(Self.digest(refreshToken), forKey: "rejected.\(account)")
+    }
+
+    private static func digest(_ token: String) -> String {
+        Data(SHA256.hash(data: Data(token.utf8))).base64EncodedString()
+    }
+
+    func rejectChatGPTTokens(_ tokens: ChatGPTTokens) { reject(tokens.refreshToken, account: Self.chatGPTTokensAccount) }
+    func rejectOpenCodeTokens(_ tokens: OpenCodeTokens) { reject(tokens.refreshToken, account: Self.openCodeTokensAccount) }
 
     // MARK: Keys and tokens
 
@@ -749,11 +816,14 @@ public struct SettingsStore: Sendable {
 
     public func setOpenRouterKey(_ key: String?) throws { try setSecret(key, account: Self.openRouterKeyAccount) }
 
+    /// Nil also when this device was refused with the saved ones.
     public func chatGPTTokens() -> ChatGPTTokens? {
         guard let json = secret(Self.chatGPTTokensAccount) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
-        return try? decoder.decode(ChatGPTTokens.self, from: Data(json.utf8))
+        guard let tokens = try? decoder.decode(ChatGPTTokens.self, from: Data(json.utf8)),
+              !isRejected(tokens.refreshToken, account: Self.chatGPTTokensAccount) else { return nil }
+        return tokens
     }
 
     public func setChatGPTTokens(_ tokens: ChatGPTTokens?) throws {
@@ -769,7 +839,9 @@ public struct SettingsStore: Sendable {
         guard let json = secret(Self.openCodeTokensAccount) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
-        return try? decoder.decode(OpenCodeTokens.self, from: Data(json.utf8))
+        guard let tokens = try? decoder.decode(OpenCodeTokens.self, from: Data(json.utf8)),
+              !isRejected(tokens.refreshToken, account: Self.openCodeTokensAccount) else { return nil }
+        return tokens
     }
 
     public func setOpenCodeTokens(_ tokens: OpenCodeTokens?) throws {
@@ -863,7 +935,9 @@ public actor Credentials {
                 try store.setOpenCodeTokens(fresh)
                 return fresh
             } catch let error as OAuthError where error.code.map(OpenCodeAuth.signInAgainCodes.contains) == true {
-                try? store.setOpenCodeTokens(nil)
+                // Another device may have refreshed them first, which ends the ones sent here.
+                if let newer = store.openCodeTokens(), newer.refreshToken != tokens.refreshToken, !newer.needsRefresh() { return newer }
+                store.rejectOpenCodeTokens(tokens)
                 throw AssistantError("Your OpenCode sign-in ended. Sign in to OpenCode Go again in Settings.")
             }
         }
@@ -885,8 +959,10 @@ public actor Credentials {
                 try store.setChatGPTTokens(fresh)
                 return fresh
             } catch let error as OAuthError where error.code.map(ChatGPTAuth.signInAgainCodes.contains) == true {
-                // The session is over: the saved tokens are useless, and keeping them would hide that.
-                try? store.setChatGPTTokens(nil)
+                // Another device may have refreshed them first, which ends the ones sent here.
+                if let newer = store.chatGPTTokens(), newer.refreshToken != tokens.refreshToken, !newer.needsRefresh() { return newer }
+                // The saved tokens are useless here, and using them again would hide that.
+                store.rejectChatGPTTokens(tokens)
                 throw AssistantError("Your ChatGPT session ended. Sign in with ChatGPT again in Settings.")
             }
         }

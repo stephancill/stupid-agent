@@ -99,7 +99,7 @@ struct ConnectionsView: View {
                 if let removing { perform { try await store.remove(removing) } }
             }
         } message: {
-            Text("Its sessions keep running.")
+            Text("It's removed from all your devices. Its sessions keep running.")
         }
         .projectsErrorAlert($error)
     }

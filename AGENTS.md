@@ -32,7 +32,7 @@ Sources/
     ProjectSessionsView.swift # A project's sessions on a computer, paged; opening one opens its chat
     RemoteChatView.swift  # A chat with an agent on a computer (Claude Code, OpenCode, Hermes): the screen, the agents it started and its chatkit adapter
     RemoteModelMenu.swift # The model menu and Choose Model… list in a computer's Claude Code and OpenCode chats
-    ProjectsStore.swift   # Their connections and live state; tokens in the Keychain
+    ProjectsStore.swift   # Their live state; connections and tokens from ConnectionStore
     SSHSettingsView.swift # Settings → SSH: the app's public key, a new key, known computers
     SecretsView.swift     # Settings → Secrets: credentials the agent uses without seeing them, and their hosts
     AccountsView.swift    # Account rows, Add Account (sign in or a server and key), an account's settings
@@ -68,7 +68,8 @@ Sources/
     KeyboardAssistant.swift # The keyboard assistant's prompt, tools and run; LocalTime
     DeviceActions.swift   # AssistantActions with EventKit; alarms and typing supplied by the keyboard or the app
     AlarmHandoff.swift    # Alarm requests and the alarm list shared by the keyboard and the app
-    Keychain.swift
+    Keychain.swift        # Keychain items, synced with iCloud Keychain unless kept on this device
+    ConnectionStore.swift # The stupid projects connections and their tokens, one synced item each
     ConversationStore.swift
     ChatEntries.swift     # Transcript → chat entries (user, agent response with thinking and tools, notices)
     ChatGallery.swift     # A chat's images and views, for its info screen

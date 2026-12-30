@@ -30,7 +30,7 @@ struct SSHSettingsView: View {
             } header: {
                 Text("App Key")
             } footer: {
-                Text("The agent logs in to computers with this key. To let it in, add the key as a line in ~/.ssh/authorized_keys on the computer. The private key stays in this iPhone's Keychain.")
+                Text("The agent logs in to computers with this key. To let it in, add the key as a line in ~/.ssh/authorized_keys on the computer. The key is stored in iCloud Keychain, so your other devices use the same one.")
             }
 
             Section {
@@ -80,7 +80,7 @@ struct SSHSettingsView: View {
                 }
             }
         } message: {
-            Text("Computers that have the current key stop accepting the agent until you add the new one.")
+            Text("Computers that have the current key stop accepting the agent, from all your devices, until you add the new one.")
         }
         .alert("Couldn't Change SSH", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}

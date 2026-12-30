@@ -125,7 +125,7 @@ struct SettingsView: View {
                     NavigationLink("Archived Chats") { ArchivedChatsView(open: openArchived) }
                 }
 
-                if let error = saveError ?? model.settingsStorageError {
+                if let error = saveError ?? model.settingsStorageError ?? model.accountsError {
                     Section {
                         Text(error).foregroundStyle(.red)
                     }

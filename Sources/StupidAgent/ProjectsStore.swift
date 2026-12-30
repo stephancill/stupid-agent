@@ -3,63 +3,35 @@
 import Foundation
 import Observation
 import OSLog
-import Security
 import StupidAgentCore
 
 private let log = Logger(subsystem: "net.stupidtech.StupidAgent", category: "projects")
 
-/// The connections' tokens, as one Keychain item, read without asking, after the iPhone's first unlock since it
-/// started.
-enum ProjectsTokens {
-    private static let service = "net.stupidtech.StupidAgent.projects"
-    private static var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "connection-tokens"]
-    }
+/// Connections as builds before syncing saved them: a list in user defaults, and their tokens as one Keychain item on
+/// this device.
+private enum UnsyncedConnections {
+    private static let key = "projectsConnections"
+    private static let tokensAccount = "connection-tokens"
+    private static let keychain = Keychain(service: "net.stupidtech.StupidAgent.projects", synced: false)
 
-    static func load() throws -> [String: String] {
-        #if targetEnvironment(simulator)
-        // The simulator's builds have no Keychain access (see "Settings" in docs/IMPLEMENTATION.md).
-        return UserDefaults.standard.dictionary(forKey: "simulator.projectsTokens") as? [String: String] ?? [:]
-        #else
-        var query = Self.query
-        query[kSecReturnData as String] = true
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return [:] }
-        guard status == errSecSuccess, let data = result as? Data else {
-            log.error("Reading the tokens failed: \(status)")
-            throw ProjectsError("Couldn\u{2019}t read your connections\u{2019} sign-ins.")
-        }
-        return try JSONDecoder().decode([String: String].self, from: data)
-        #endif
-    }
-
-    static func save(_ tokens: [String: String]) throws {
-        #if targetEnvironment(simulator)
-        UserDefaults.standard.set(tokens, forKey: "simulator.projectsTokens")
-        #else
-        let deleted = SecItemDelete(query as CFDictionary)
-        guard deleted == errSecSuccess || deleted == errSecItemNotFound else {
-            log.error("Replacing the tokens failed: \(deleted)")
-            throw ProjectsError("Couldn't save the change. Try again.")
-        }
-        guard !tokens.isEmpty else { return }
-        var item = query
-        item[kSecValueData as String] = try JSONEncoder().encode(tokens)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(item as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            log.error("Saving the tokens failed: \(status)")
-            throw ProjectsError("Couldn't save the change. Try again.")
-        }
-        #endif
-    }
-
-    /// Removes the item that took Face ID to read, which builds before 19 kept. Its connections sign in again.
-    static func removeFaceIDItem() {
+    /// Moves them to the synced store, once. They go only after they're saved there.
+    static func move(to store: ConnectionStore) throws {
+        // The item that took Face ID to read, which builds before 19 kept. Its connections sign in again.
         #if !targetEnvironment(simulator)
-        let status = SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "tokens"] as CFDictionary)
-        if status != errSecSuccess, status != errSecItemNotFound { log.error("Removing the Face ID tokens failed: \(status)") }
+        do { try keychain.delete(account: "tokens") } catch { log.error("Removing the Face ID tokens failed: \(error)") }
+        #endif
+        guard let data = UserDefaults.standard.data(forKey: key) else { return }
+        #if targetEnvironment(simulator)
+        let tokens = UserDefaults.standard.dictionary(forKey: "simulator.projectsTokens") as? [String: String] ?? [:]
+        #else
+        let tokens = try keychain.items()[tokensAccount].map { try JSONDecoder().decode([String: String].self, from: Data($0.utf8)) } ?? [:]
+        #endif
+        try store.adopt(try JSONDecoder().decode([ProjectsConnection].self, from: data), tokens: tokens)
+        UserDefaults.standard.removeObject(forKey: key)
+        #if targetEnvironment(simulator)
+        UserDefaults.standard.removeObject(forKey: "simulator.projectsTokens")
+        #else
+        try keychain.delete(account: tokensAccount)
         #endif
     }
 }
@@ -124,24 +96,44 @@ final class ProjectsStore {
     /// The screens showing the connections' state.
     private var followers: Set<UUID> = []
 
-    private static let key = "projectsConnections"
+    /// The connections and their tokens. The simulator's builds have no Keychain access (see "Settings" in
+    /// docs/IMPLEMENTATION.md).
+    private let saved = ConnectionStore(keychain: Keychain(
+        service: "net.stupidtech.StupidAgent.connections", inDefaults: SettingsStore.isSimulator ? .standard : nil))
     private static let signIn = BrowserSignIn()
 
     init() {
-        var saved = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([ProjectsConnection].self, from: $0) } ?? []
-        saved.assignColors(count: ChatAvatar.colors.count)
-        connections = saved.map(LiveConnection.init)
-        ProjectsTokens.removeFaceIDItem()
-        do {
-            let tokens = try ProjectsTokens.load()
-            for connection in connections { connection.token = tokens[connection.id] }
-        } catch {
-            tokensError = error.localizedDescription
-        }
+        connections = []
+        refreshConnections()
     }
 
-    private var tokens: [String: String] {
-        Dictionary(uniqueKeysWithValues: connections.compactMap { connection in connection.token.map { (connection.id, $0) } })
+    /// Brings the list up to date with connections added, signed in and removed on the user's other devices.
+    func refreshConnections() {
+        do {
+            try UnsyncedConnections.move(to: saved)
+            let loaded = try saved.load()
+            tokensError = nil
+            for connection in connections where !loaded.contains(where: { $0.connection.id == connection.id }) { connection.task?.cancel() }
+            var infos = loaded.map(\.connection)
+            infos.assignColors(count: ChatAvatar.colors.count)
+            var refollow: [LiveConnection] = []
+            let updated = zip(loaded, infos).map { item, info in
+                let connection = connections.first { $0.id == info.id } ?? LiveConnection(info)
+                if connection.info != info { connection.info = info }
+                if connection.token != item.token {
+                    connection.token = item.token
+                    refollow.append(connection)
+                }
+                return connection
+            }
+            if updated.map(\.id) != connections.map(\.id) { connections = updated }
+            guard !followers.isEmpty else { return }
+            for connection in refollow { follow(connection) }
+            follow()
+        } catch {
+            log.error("Reading the connections failed: \(error)")
+            tokensError = "Couldn\u{2019}t read your connections\u{2019} sign-ins."
+        }
     }
 
     // MARK: Connecting
@@ -213,19 +205,15 @@ final class ProjectsStore {
         info.wakeMAC = state.host.wakeMACs?.first ?? info.wakeMAC
         guard info != connection.info else { return }
         connection.info = info
-        saveConnections()
+        do {
+            try saved.update(info)
+        } catch {
+            log.error("Saving a connection failed: \(error)")
+        }
     }
 
     private static func running(_ working: [ProjectsState.Working]) -> Set<String> {
         Set(working.filter { $0.status == .running }.map(\.id))
-    }
-
-    private func saveConnections() {
-        do {
-            UserDefaults.standard.set(try JSONEncoder().encode(connections.map(\.info)), forKey: Self.key)
-        } catch {
-            preconditionFailure("Encoding the connections failed: \(error)")
-        }
     }
 
     // MARK: Connections
@@ -239,30 +227,32 @@ final class ProjectsStore {
 
     /// Opens the connection's page to sign in and approve, for a new connection or one that was signed out.
     func signIn(base: URL) async throws {
-        // Saving writes every token, so the others must have been read.
         if let tokensError { throw ProjectsError(tokensError) }
         let token = try ProjectsSignIn.token(from: await Self.signIn.run(url: ProjectsSignIn.url(base: base)))
         let existing = connections.first { $0.info.base == base }
         var infos = connections.map(\.info) + [ProjectsConnection(base: base)]
         infos.assignColors(count: ChatAvatar.colors.count)
         let connection = existing ?? LiveConnection(infos[infos.count - 1])
-        var saved = tokens
-        saved[connection.id] = token
-        try ProjectsTokens.save(saved)
+        try save { try saved.save(SavedConnection(connection: connection.info, token: token)) }
         connection.token = token
         if existing == nil { connections.append(connection) }
-        saveConnections()
         if !followers.isEmpty { follow(connection) }
     }
 
     func remove(_ connection: LiveConnection) async throws {
         if let tokensError { throw ProjectsError(tokensError) }
-        var saved = tokens
-        saved[connection.id] = nil
-        try ProjectsTokens.save(saved)
+        try save { try saved.remove(id: connection.id) }
         connection.task?.cancel()
         connections.removeAll { $0.id == connection.id }
-        saveConnections()
+    }
+
+    private func save(_ change: () throws -> Void) throws {
+        do {
+            try change()
+        } catch {
+            log.error("Saving a connection failed: \(error)")
+            throw ProjectsError("Couldn't save the change. Try again.")
+        }
     }
 
     // MARK: Sessions

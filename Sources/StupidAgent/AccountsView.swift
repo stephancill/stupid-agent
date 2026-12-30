@@ -230,11 +230,11 @@ private struct ServerFooter: View {
         case .ollama, .lmStudio:
             Text("On a phone, replace localhost with your computer's address on the local network.")
         case .anthropic:
-            Text("Claude through the Anthropic API, with a key from platform.claude.com. The key is stored in the Keychain on this device.")
+            Text("Claude through the Anthropic API, with a key from platform.claude.com. The key is stored in iCloud Keychain and works on your other devices.")
         case .openCodeGo:
-            Text("Uses your OpenCode Go subscription, with a personal API key from opencode.ai/console/account. The key is stored in the Keychain on this device.")
+            Text("Uses your OpenCode Go subscription, with a personal API key from opencode.ai/console/account. The key is stored in iCloud Keychain and works on your other devices.")
         default:
-            Text("Any server that speaks the OpenAI Chat Completions API. The key is stored in the Keychain on this device.")
+            Text("Any server that speaks the OpenAI Chat Completions API. The key is stored in iCloud Keychain and works on your other devices.")
         }
     }
 }
@@ -309,13 +309,13 @@ struct AccountDetailView: View {
         let models = "Its models leave the model menu."
         switch account {
         case .chatGPT:
-            return "stupid agent stops using your ChatGPT plan on this iPhone\(Features.keyboard ? ", including in the keyboard" : ""). \(models)"
+            return "stupid agent stops using your ChatGPT plan on all your devices\(Features.keyboard ? ", including in the keyboard" : ""). \(models)"
         case .openRouter:
-            return "stupid agent forgets its OpenRouter key on this iPhone. Delete the key at openrouter.ai/settings/keys to revoke it. \(models)"
+            return "stupid agent forgets its OpenRouter key on all your devices. Delete the key at openrouter.ai/settings/keys to revoke it. \(models)"
         case .openCodeGo:
-            return "stupid agent stops using your OpenCode Go subscription on this iPhone. \(models)"
+            return "stupid agent stops using your OpenCode Go subscription on all your devices. \(models)"
         case .server:
-            return "stupid agent forgets the server and its key on this iPhone. \(models)"
+            return "stupid agent forgets the server and its key on all your devices. \(models)"
         }
     }
 

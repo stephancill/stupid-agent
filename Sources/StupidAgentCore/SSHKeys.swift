@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// The app's SSH key: one Ed25519 key, made on first use and kept in the Keychain on this device. The user adds its
-/// public key to `~/.ssh/authorized_keys` on the computers the agent may reach.
+/// The app's SSH key: one Ed25519 key, made on first use and kept in the Keychain, which syncs it to the user's
+/// other devices. The user adds its public key to `~/.ssh/authorized_keys` on the computers the agent may reach.
 public struct SSHIdentity: Sendable {
     public let privateKey: Curve25519.Signing.PrivateKey
 
@@ -23,6 +23,12 @@ public struct SSHIdentity: Sendable {
             return SSHIdentity(privateKey: try Curve25519.Signing.PrivateKey(rawRepresentation: data))
         }
         return try replace(keychain: keychain)
+    }
+
+    /// Syncs the key that earlier builds kept on this device only. It replaces a synced one, which a device without a
+    /// key may have made: this one is on the computers the user added it to.
+    public static func syncKey(keychain: Keychain = keychain) throws {
+        try keychain.adoptItemsOnThisDevice(replacing: true)
     }
 
     /// Makes and saves a new key: computers that had the old one's public key no longer accept the app.

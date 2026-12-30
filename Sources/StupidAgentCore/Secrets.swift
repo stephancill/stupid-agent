@@ -72,64 +72,81 @@ enum SecretReference {
     }
 }
 
-/// The secrets, as one Keychain item on this device. In the simulator, whose builds have no Keychain access, they're
+/// The secrets, one synced Keychain item each by name, so changes on two devices don't overwrite each other. In the simulator, whose builds have no Keychain access, they're
 /// in user defaults (see "Settings" in docs/IMPLEMENTATION.md).
 public struct SecretStore: Sendable {
-    private let read: @Sendable () throws -> String?
-    private let write: @Sendable (String) throws -> Void
+    private let read: @Sendable () throws -> [StoredSecret]
+    private let put: @Sendable (StoredSecret) throws -> Void
+    private let remove: @Sendable (String) throws -> Void
     /// Saving reads the item first, and commands of several chats run at once.
     private static let lock = NSLock()
 
     public init(read: @escaping @Sendable () throws -> String?, write: @escaping @Sendable (String) throws -> Void) {
-        self.read = read
-        self.write = write
+        let load: @Sendable () throws -> [StoredSecret] = {
+            guard let json = try read() else { return [] }
+            return try JSONDecoder().decode([StoredSecret].self, from: Data(json.utf8))
+        }
+        let save: @Sendable ([StoredSecret]) throws -> Void = { try write(String(decoding: try JSONEncoder().encode($0), as: UTF8.self)) }
+        self.read = load
+        put = { secret in try save(try load().filter { $0.name != secret.name } + [secret]) }
+        remove = { name in try save(try load().filter { $0.name != name }) }
+    }
+
+    public init(keychain: Keychain) {
+        let put: @Sendable (StoredSecret) throws -> Void = { secret in
+            try keychain.write(String(decoding: try JSONEncoder().encode(secret), as: UTF8.self), account: secret.name)
+        }
+        self.put = put
+        remove = { try keychain.delete(account: $0) }
+        read = {
+            var secrets = try keychain.items().values.map { try JSONDecoder().decode(StoredSecret.self, from: Data($0.utf8)) }
+            // Builds before syncing kept them all in one item on this device. Taken in on any read, so there's never a
+            // time when they're missing from what's hidden in output; it goes once they're saved.
+            let old = "secrets"
+            if let json = try keychain.onThisDevice.items()[old] {
+                for secret in try JSONDecoder().decode([StoredSecret].self, from: Data(json.utf8)) where !secrets.contains(where: { $0.name == secret.name }) {
+                    try put(secret)
+                    secrets.append(secret)
+                }
+                try keychain.onThisDevice.delete(account: old)
+            }
+            return secrets
+        }
     }
 
     public static let standard: SecretStore = {
-        let account = "secrets"
         if SettingsStore.isSimulator {
-            let key = "simulator.\(account)"
+            let key = "simulator.secrets"
             return SecretStore(
                 read: { UserDefaults.standard.string(forKey: key) },
                 write: { UserDefaults.standard.set($0, forKey: key) })
         }
-        let keychain = Keychain(service: "net.stupidtech.StupidAgent.secrets")
-        return SecretStore(
-            read: { try keychain.load(account: account) },
-            write: { try keychain.write($0, account: account) })
+        return SecretStore(keychain: Keychain(service: "net.stupidtech.StupidAgent.secrets"))
     }()
 
-    /// By name. Throws when the Keychain can't be read, rather than passing for empty: the next save would then
-    /// replace every secret, and output would go unchecked.
+    /// By name. Throws when the Keychain can't be read, rather than passing for empty: output would then go
+    /// unchecked.
     public func all() throws -> [StoredSecret] {
         try Self.lock.withLock { try load() }
     }
 
     private func load() throws -> [StoredSecret] {
-        guard let json = try read() else { return [] }
-        return try JSONDecoder().decode([StoredSecret].self, from: Data(json.utf8)).sorted { $0.name < $1.name }
-    }
-
-    private func change(_ body: (inout [StoredSecret]) throws -> Void) throws {
-        try Self.lock.withLock {
-            var secrets = try load()
-            try body(&secrets)
-            try write(String(decoding: try JSONEncoder().encode(secrets), as: UTF8.self))
-        }
+        try read().sorted { $0.name < $1.name }
     }
 
     /// Adds a secret, or replaces the one with its name. The user's own change; the agent's go through `capture`.
     public func save(_ secret: StoredSecret) throws {
-        try change { secrets in
-            secrets.removeAll { $0.name == secret.name }
-            secrets.append(secret)
+        try Self.lock.withLock {
+            // Fails when the others can't be read.
+            _ = try load()
+            try put(secret)
         }
     }
 
     public func delete(name: String) throws {
-        try change { secrets in
-            guard secrets.contains(where: { $0.name == name }) else { throw ShellError("There's no secret named \(name).") }
-            secrets.removeAll { $0.name == name }
+        try Self.lock.withLock {
+            guard try load().contains(where: { $0.name == name }) else { throw ShellError("There's no secret named \(name).") }
+            try remove(name)
         }
     }
 
@@ -137,15 +154,13 @@ public struct SecretStore: Sendable {
     /// one of them can replace its value: another site can't put its own in place of it.
     func capture(name: String, value: String, host: String) throws {
         let new = try StoredSecret(name: name, value: value, hosts: [host])
-        try change { secrets in
-            if let index = secrets.firstIndex(where: { $0.name == name }) {
-                guard secrets[index].hosts.contains(new.hosts[0]) else {
-                    throw ShellError("There's already a secret named \(name), for \(secrets[index].hosts.joined(separator: ", ")). Save this one under another name.")
-                }
-                secrets[index].value = new.value
-            } else {
-                secrets.append(new)
+        try Self.lock.withLock {
+            guard var existing = try load().first(where: { $0.name == name }) else { return try put(new) }
+            guard existing.hosts.contains(new.hosts[0]) else {
+                throw ShellError("There's already a secret named \(name), for \(existing.hosts.joined(separator: ", ")). Save this one under another name.")
             }
+            existing.value = new.value
+            try put(existing)
         }
     }
 

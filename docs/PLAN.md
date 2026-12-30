@@ -10,7 +10,7 @@ device. The tool set grows over time.
 
 - Bring your own model:
   - provider presets (OpenAI, OpenRouter, Groq, DeepSeek, Ollama, LM Studio) or a custom base URL
-  - an API key, stored in the Keychain
+  - an API key, stored in the Keychain and synced to the user's other devices with iCloud Keychain
   - a model id, which can be picked from the server's model list
   - reasoning level and image input
 - File tools on the app's workspace folder: read, write, edit, ls, find, grep. The workspace is visible in the Files app.

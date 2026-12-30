@@ -585,13 +585,13 @@ private func makeDatabase(in directory: URL) throws -> URL {
         let legacy = try #require(UserDefaults(suiteName: "legacy-\(UUID().uuidString)"))
         let shared = try #require(UserDefaults(suiteName: "shared-\(UUID().uuidString)"))
         let service = "test-\(UUID().uuidString)"
-        try SettingsStore(defaults: legacy, keychain: Keychain(service: service)).save(ModelSettings.onServer(.groq, modelId: "llama"))
-        let store = SettingsStore(defaults: shared, keychain: Keychain(service: service, accessGroup: "group.test"))
+        try SettingsStore(defaults: legacy, keychain: Keychain(service: service), servers: Keychain(service: service, inDefaults: legacy)).save(ModelSettings.onServer(.groq, modelId: "llama"))
+        let store = SettingsStore(defaults: shared, keychain: Keychain(service: service, accessGroup: "group.test"), servers: Keychain(service: service, inDefaults: shared))
         try store.migrate(from: legacy, legacyKeychain: Keychain(service: service))
         #expect(store.load().modelId == "llama")
         #expect(legacy.data(forKey: "modelSettings") == nil)
         // Settings already in the shared store are kept.
-        try SettingsStore(defaults: legacy, keychain: Keychain(service: service)).save(ModelSettings.onServer(.groq, modelId: "other"))
+        try SettingsStore(defaults: legacy, keychain: Keychain(service: service), servers: Keychain(service: service, inDefaults: legacy)).save(ModelSettings.onServer(.groq, modelId: "other"))
         try store.migrate(from: legacy, legacyKeychain: Keychain(service: service))
         #expect(store.load().modelId == "llama")
     }

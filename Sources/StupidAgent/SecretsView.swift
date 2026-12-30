@@ -30,7 +30,7 @@ struct SecretsView: View {
                         }
                     }
                 } footer: {
-                    Text("The agent uses these by name and doesn't see their values. Each is only sent to its hosts\(LinuxHost.isIncluded ? ", except by programs in Linux, which can send it anywhere" : ""). They're stored in this iPhone's Keychain.")
+                    Text("The agent uses these by name and doesn't see their values. Each is only sent to its hosts\(LinuxHost.isIncluded ? ", except by programs in Linux, which can send it anywhere" : ""). They're stored in iCloud Keychain and work on your other devices.")
                 }
             }
         }
@@ -62,7 +62,7 @@ struct SecretsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Commands that use it stop working. The credential itself stays valid until you revoke it where it was made.")
+            Text("It's deleted from all your devices, and commands that use it stop working. The credential itself stays valid until you revoke it where it was made.")
         }
         .alert("Couldn't Change Secrets", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}

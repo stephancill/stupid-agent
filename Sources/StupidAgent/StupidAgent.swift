@@ -38,6 +38,7 @@ struct StupidAgentApp: App {
                     // The agent or the Files app may have changed a widget; the Home Screen shows next.
                     if phase != .inactive { model.widgetHost.sync() }
                     guard phase == .active else { return }
+                    model.refreshAccounts()
                     Task { await alarms.runPending() }
                 }
                 .alert("Alarms", isPresented: Binding(get: { alarms.outcome != nil }, set: { if !$0 { alarms.outcome = nil } })) {
@@ -73,6 +74,8 @@ final class AppModel {
     private let settingsStore: SettingsStore
     /// Why settings saved by an earlier version couldn't move to the shared store, shown in Settings.
     private(set) var settingsStorageError: String?
+    /// Why the accounts couldn't be read or synced, when they couldn't.
+    private(set) var accountsError: String?
     /// Open sessions, so a running conversation keeps going while the user looks elsewhere.
     private var sessions: [UUID: AgentSession] = [:]
     /// The NativeScript runtime behind the ios tool and saved script tools, shared by every conversation.
@@ -165,7 +168,12 @@ final class AppModel {
         } catch {
             settingsStorageError = "Couldn't move saved settings to the keyboard's shared storage: \(error.localizedDescription)"
         }
-        settings = settingsStore.load()
+        do {
+            settings = try Self.syncedSettings(settingsStore)
+        } catch {
+            settings = settingsStore.load()
+            accountsError = "Couldn't read your saved accounts: \(error.localizedDescription)"
+        }
         credentials = Credentials(store: settingsStore)
         conversations = store.list()
         // Chats here never miss an update: each adapter writes the whole session as its chat opens. Without this, closing
@@ -246,10 +254,40 @@ final class AppModel {
         openCodeSignedIn = settingsStore.hasCredential(for: .openCodeGo)
     }
 
+    /// The settings with the synced servers, once what earlier builds kept on this device only is synced too.
+    private static func syncedSettings(_ store: SettingsStore) throws -> ModelSettings {
+        try store.syncSecrets()
+        // The simulator's builds have no Keychain access.
+        if !SettingsStore.isSimulator { try SSHIdentity.syncKey() }
+        return try store.refreshServers()
+    }
+
+    /// Brings accounts and connections up to date with changes made on the user's other devices.
+    func refreshAccounts() {
+        projects.refreshConnections()
+        do {
+            let refreshed = try Self.syncedSettings(settingsStore)
+            for server in refreshed.servers where !settings.servers.contains(server) { listedModels[server.account] = nil }
+            let removed = Set(settings.servers.map(\.account)).subtracting(refreshed.servers.map(\.account))
+            if refreshed != settings { apply(refreshed) }
+            for session in sessions.values where removed.contains(session.settings.account) && !session.settings.usesOnDeviceModel {
+                session.use(nil, settings: refreshed)
+            }
+            accountsError = nil
+        } catch {
+            accountsError = "Couldn't read your saved accounts: \(error.localizedDescription)"
+        }
+        reloadCredentials()
+    }
+
     /// Saves the settings and applies them to the open conversations, which keep their own models.
     func save(settings: ModelSettings) throws {
         guard settings != self.settings else { return }
         try settingsStore.save(settings)
+        apply(settings)
+    }
+
+    private func apply(_ settings: ModelSettings) {
         self.settings = settings
         for session in sessions.values {
             session.update(settings: settings)
