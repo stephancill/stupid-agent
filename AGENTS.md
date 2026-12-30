@@ -59,7 +59,7 @@ Sources/
   StupidAgentActivity/    # The voice Live Activity's attributes, shared by the app and the widget extension
   StupidAgentNative/      # iOS only, app only: NativeScriptRuntime (the ios tool's runtime) and ViewLibrary (views' ui helpers); empty on macOS
   StupidAgentSSH/         # App only: CitadelRemoteShell, ssh and scp for the shell tool (Citadel on SwiftNIO SSH)
-  StupidAgentLinux/       # App only: LinuxHost and AlpineMachine, Alpine Linux in SwiptermKit for the shell's linux command. Empty unless built with STUPID_AGENT_LINUX=1
+  StupidAgentLinux/       # App only: LinuxHost and AlpineMachine, Alpine Linux in SwiptermKit for the shell's linux command
   StupidAgentLocalModel/  # iOS only, app only: LlamaRunner (llama.cpp) and the on-device stream function; empty on macOS
   NativeScriptShim/       # Objective-C shim exposing NativeScript's header to Swift (no module map upstream)
   StupidAgentCore/        # No UI; tested with `swift test` on macOS
@@ -136,10 +136,8 @@ Keep this section in sync when files are added, moved or renamed.
   - llama.cpp (the `llama` binary target): a dynamic XCFramework with iOS device (dot product, A13 and later) and
     simulator slices, built by `scripts/build-llama-xcframework.sh` and attached to a `llama-<tag>-dotprod` release of
     this repo (upstream's has no simulator slice and no dot product). App only, like NativeScript: the keyboard must never depend on `StupidAgentLocalModel`
-  - SwiptermKit (`https://github.com/swipt-automation/SwiptermKit`, exact version): only in builds made with
-    `STUPID_AGENT_LINUX=1`, for personal use. It's GPLv3 or later: internal TestFlight builds include it (the workflow's
-    `linux` input, on by default), but never an external TestFlight or App Store one (turn the input off), and don't commit the
-    pins it adds to `Package.resolved`
+  - SwiptermKit (`https://github.com/swipt-automation/SwiptermKit`, exact version): always included, for the shell's
+    linux command; its pins are committed in `Package.resolved`
 - The chat screen is chatkit's: extend it through the adapter, and change chatkit itself in `../stupid-chatkit` (see its
   AGENTS.md). While working on a dependency, point at a local checkout with `.package(path:)`, but never commit that.
 - Follow the stupid iOS design rules: native components, no monospaced fonts, at most two font sizes per group,

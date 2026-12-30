@@ -1,5 +1,5 @@
 {
-  "originHash" : "2d58af66d0c18b0f7d37140ba6eb0f04c9e1428dc85ed7c79fcd0d0a8082657d",
+  "originHash" : "6e5c3e0c04ebea18e742f2410825558c124ce8fef317b4373cc4a2566ceaaa90",
   "pins" : [
     {
       "identity" : "bigint",
@@ -125,6 +125,24 @@
       "state" : {
         "revision" : "640e5755b5826f4437eaeedd366fd776737db62c",
         "version" : "1.9.0"
+      }
+    },
+    {
+      "identity" : "swipterm-darwin-system",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swipt-automation/swipterm-darwin-system",
+      "state" : {
+        "revision" : "cde3bfef555c9c4e2f2ed03399bd3a62d3ff62ce",
+        "version" : "0.1.2026122602"
+      }
+    },
+    {
+      "identity" : "swiptermkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swipt-automation/SwiptermKit",
+      "state" : {
+        "revision" : "41634cd2571ace5a4d97f868bfe35ad1a938dc88",
+        "version" : "0.2.2026122604"
       }
     }
   ],

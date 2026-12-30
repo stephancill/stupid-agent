@@ -86,19 +86,14 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
 
 - **What:** the shell's `linux 'command'`, which runs a command as root in an Alpine Linux machine inside the app, for
   what the iPhone has no programs for: git, Node, Python, compilers, pipes. `linux --reset` deletes the machine.
-- **Only in builds made with `STUPID_AGENT_LINUX=1`**, such as `STUPID_AGENT_LINUX=1 stupid-app run`. Other builds don't
-  depend on SwiptermKit and have no `linux` command. SwiptermKit is GPLv3 or later and this repo is MIT, and Swipterm, the
-  app it comes from, was removed from the App Store, so this is for personal builds, never external TestFlight or App Store ones.
-- **On internal TestFlight:** the TestFlight workflow's `linux` input is on by default, so its builds have Linux. It keeps
-  the pins the build adds to `Package.resolved` out of the build number's commit. Every internal tester gets that build.
-  Turn the input off for a build that goes to external testers or the App Store. Builds 40 to 42 shipped without Linux,
-  when the input was off by default.
+- **In every build:** `Package.swift` depends on SwiptermKit, whose pins are committed in `Package.resolved`, so every
+  build has the `linux` command.
 - **`AlpineMachine` (`StupidAgentLinux`):** SwiptermKit's ARM64 emulator, without JIT. One machine for the app, started by
   the first command and kept until the app closes. The first start downloads Alpine 3.24's minirootfs (checked against a
   pinned SHA-256) and the newest `linux-virt` kernel (over HTTPS only; about 45 MB together) and writes a disk in
   Application Support, left out of backups. It runs in SwiptermKit's managed mode, so there is no OpenRC, and services
   aren't started. Stopping a command, or its timeout, kills its process group. Output over 16 MB stops it.
-- **The kernel is Alpine's,** not SwiptermKit's faster native one: that links Linux (GPLv2 only) into the app, and LLVM's
+- **The kernel is Alpine's,** not SwiptermKit's faster native one: that links Linux into the app, and LLVM's
   linker, which builds on Linux use, fails on its symbol aliases.
 - **Files:** Linux sees the workspace's `projects/` folder, at `/root/projects`, and nothing else of the app's. The whole
   workspace would let programs there change `AGENTS.md`, `skills/` and `commands/` without review. The folder's files
@@ -115,7 +110,7 @@ Shaped after pi and the assistants built from it (OpenClaw, pi's Slack bot): a s
   packages kept after a restart, reset, `apk add git nodejs npm`, git clones, `npm install` on Linux's own disk, and a
   Node server fetched by the app. The core tests passed there too, except `closesARunTheAppClosedDuring`, which compares
   two messages made at different times and fails when the simulator is slow. The app builds for a device and starts in
-  the simulator both with and without the flag.
+  the simulator.
   With secrets added, all 217 core tests passed, and a program in Linux got a secret whose value the output hid.
 - **On an iPhone** (2026-12-27, build 38 from TestFlight): the app downloaded and set up Alpine and ran `uname -a` (about
   7 s to start), cloned a repository into `projects/`, installed Node 24 and npm, ran a command from an npm package in

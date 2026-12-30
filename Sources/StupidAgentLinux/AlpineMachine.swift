@@ -1,4 +1,4 @@
-#if LINUX_MACHINE
+#if os(iOS)
 import CryptoKit
 import Foundation
 import StupidAgentCore
@@ -7,8 +7,8 @@ import SwiptermKit
 /// Alpine Linux in SwiptermKit's emulator, inside the app's process. One machine for the app, started by the first
 /// `linux` command and kept until the app closes; its disk stays between launches.
 ///
-/// It boots Alpine's own kernel. SwiptermKit's native one (`SwiptermKernel`) is faster but links Linux, which is GPLv2
-/// only, into the app, and LLVM's linker, which builds on Linux use, can't link its symbol aliases.
+/// It boots Alpine's own kernel. SwiptermKit's native one (`SwiptermKernel`) is faster but links Linux into the app,
+/// and LLVM's linker, which builds on Linux use, can't link its symbol aliases.
 actor AlpineMachine: LinuxMachine {
     private static let archive = URL(string: "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/alpine-minirootfs-3.24.4-aarch64.tar.gz")!
     /// The packages of the same release. The kernel isn't pinned: Alpine keeps only the newest build.
