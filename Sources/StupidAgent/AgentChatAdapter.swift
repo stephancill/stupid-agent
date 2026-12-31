@@ -20,7 +20,7 @@ extension ChatNetwork {
 /// message's id, and `render` looks it up. Messages that no longer exist (a streaming placeholder, a queued message
 /// the agent took in) leave the catalog and so aren't drawn, though their records stay stored.
 @MainActor
-final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatVoiceSending, ChatReadOnlyAccess, ChatEditing, ChatForking, ChatMessageActing {
+final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatButtonPressing, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatVoiceSending, ChatReadOnlyAccess, ChatEditing, ChatForking, ChatMessageActing, ChatSendActing, ChatDeleting {
     let session: AgentSession
     let app: AppModel
     let network = ChatNetwork.agent
@@ -54,6 +54,7 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     static let user = ChatUser(id: "you", name: "You", avatarURL: nil)
     static let system = ChatUser(id: "system", name: nil, avatarURL: nil, isSystem: true)
     static let sendNowAction = ChatMessageAction(id: "send-now", title: "Send Now", systemImage: "arrow.up.circle")
+    static let sendNowChoice = ChatSendAction(id: "send-now", title: "Send Now", systemImage: "arrow.up.circle")
     static let retryButton = ChatMessageButton(id: "retry", title: "Retry", action: .press)
 
     init(session: AgentSession, app: AppModel, isReadOnly: Bool = false, openFork: @escaping (UUID) -> Void = { _ in }) {
@@ -161,6 +162,31 @@ final class AgentChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatBut
     /// A message waiting for the agent can interrupt it.
     func actions(on message: ChatMessage) -> [ChatMessageAction] {
         session.canSendNow(message.id) ? [Self.sendNowAction] : []
+    }
+
+    /// Holding the send button while the agent works offers sending the message at once, as Send Now on it would once
+    /// sent.
+    var sendActions: [ChatSendAction] {
+        isBusy ? [Self.sendNowChoice] : []
+    }
+
+    func send(_ message: ChatOutgoing, with choice: ChatSendChoice) async throws -> String? {
+        let id = try await send(message)
+        if choice.action == Self.sendNowChoice, let id {
+            session.sendNow(id)
+            refresh()
+        }
+        return id
+    }
+
+    /// A message waiting for the agent can be taken back before the agent reads it.
+    func canDelete(_ message: ChatMessage) -> Bool {
+        session.canDeleteQueued(message.id)
+    }
+
+    func delete(_ messageId: String) async throws {
+        session.deleteQueued(messageId)
+        refresh()
     }
 
     func perform(_ action: ChatMessageAction, on messageId: String) async throws {

@@ -659,6 +659,24 @@ public final class AgentSession {
         return message.id != startingId && message.id != interruption?.id
     }
 
+    /// Whether a queued message can be taken back: one the agent hasn't taken in, the same ones as `canSendNow`.
+    public func canDeleteQueued(_ entryId: String) -> Bool {
+        canSendNow(entryId)
+    }
+
+    /// Takes back a message waiting for the agent. The agent's own queue is made again from what's still queued; a
+    /// run being interrupted makes it from `queued` as it starts.
+    public func deleteQueued(_ entryId: String) {
+        guard canDeleteQueued(entryId) else { return }
+        queued.removeAll { $0.entryId == entryId }
+        guard interruption == nil else { return }
+        let waiting = queued.filter { $0.id != startingId }.map(\.prompt)
+        changeQueue { agent in
+            agent.clearQueues()
+            for prompt in waiting { agent.steer(prompt) }
+        }
+    }
+
     /// Stops what the agent is doing and gives it a queued message at once, ahead of the others still queued.
     public func sendNow(_ entryId: String) {
         guard canSendNow(entryId), let index = queued.firstIndex(where: { $0.entryId == entryId }) else { return }

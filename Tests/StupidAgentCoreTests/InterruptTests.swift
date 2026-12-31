@@ -122,6 +122,23 @@ private final class Provider: Sendable {
         #expect(session.queued.isEmpty)
     }
 
+    @Test func aWaitingMessageCanBeDeleted() async throws {
+        let provider = Provider(stalls: ["agent"], callsAgent: ["one"])
+        let (session, _) = try makeSession(provider)
+        let first = try #require(session.send("one"))
+        #expect(!session.canDeleteQueued(first))
+        try await waitUntil { provider.requests.contains(["agent"]) }
+        let second = try #require(session.send("two"))
+        session.send("three")
+        #expect(session.canDeleteQueued(second))
+        session.deleteQueued(second)
+        #expect(!session.entries.contains { $0.id == second })
+        session.stop()
+        try await waitUntil { !session.isRunning && session.queued.isEmpty }
+        #expect(texts(session) == ["one", "three", "re: three"])
+        #expect(!provider.requests.joined().contains("two"))
+    }
+
     @Test func messagesWaitingWhenToolsAreStoppedAreAnswered() async throws {
         let provider = Provider(stalls: ["agent"], callsAgent: ["one"])
         let (session, _) = try makeSession(provider)
