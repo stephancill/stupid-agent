@@ -879,3 +879,6 @@ API key.
 - Build 48 (1.0.0, 2026-12-31) syncs accounts, connections, secrets and the SSH key with iCloud Keychain, fixes search
   and alarms in the app on a Mac, and includes Linux in every build. Shipped locally; `VALID` and in internal TestFlight
   (`IN_BETA_TESTING`).
+- Build 49 (1.0.0, 2026-12-31) lets the agent send files with its messages to other chats and save files from a computer
+  chat's replies (Claude Code and OpenCode attach them with stupid projects 0.8.0). Shipped locally; `VALID` and in
+  internal TestFlight (`IN_BETA_TESTING`).
