@@ -43,10 +43,14 @@ import Testing
         }
         // Both were working when first seen.
         #expect(list(20, 10, working: ["1", "2"]) == ["Remote 1", "Remote 2"])
-        #expect(list(20, 30, working: ["1", "2"]) == ["Remote 1", "Remote 2"])
-        #expect(list(40, 30, working: ["1"]) == ["Remote 2", "Remote 1"])
-        #expect(list(50, 30, working: ["1"]) == ["Remote 2", "Remote 1"])
-        #expect(list(50, 30, working: []) == ["Remote 1", "Remote 2"])
+        // The message that started 2's work arrives after the work: it moves up once.
+        #expect(list(20, 30, working: ["1", "2"]) == ["Remote 2", "Remote 1"])
+        #expect(list(35, 40, working: ["1", "2"]) == ["Remote 1", "Remote 2"])
+        // After that, whatever they say, they keep their place.
+        #expect(list(50, 60, working: ["1", "2"]) == ["Remote 1", "Remote 2"])
+        #expect(list(50, 60, working: ["1"]) == ["Remote 2", "Remote 1"])
+        #expect(list(70, 60, working: ["1"]) == ["Remote 2", "Remote 1"])
+        #expect(list(70, 60, working: []) == ["Remote 1", "Remote 2"])
     }
 
     @Test func searchesTitlesAndPlaces() {
