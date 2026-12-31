@@ -18,8 +18,15 @@ private func connection(_ host: String, name: String, signedIn: Bool = true) -> 
         client: signedIn ? ProjectsClient(base: connection.base, token: "t", session: OAuthMockProtocol.session()) : nil)
 }
 
-private func run(_ connections: [Connection], _ arguments: JSONObject) async throws -> String {
-    let result = try await chatsTool(directory: nil, caller: nil, connections: FixedConnections(list: connections)).execute("call", arguments, { _ in })
+private func temporaryWorkspace() throws -> Workspace {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("connection-chats-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    return Workspace(root: root)
+}
+
+private func run(_ connections: [Connection], _ arguments: JSONObject, workspace: Workspace? = nil) async throws -> String {
+    let workspace = try workspace ?? temporaryWorkspace()
+    let result = try await chatsTool(directory: nil, caller: nil, connections: FixedConnections(list: connections), workspace: workspace).execute("call", arguments, { _ in })
     return result.content.compactMap { if case let .text(text) = $0 { text.text } else { nil } }.joined()
 }
 
@@ -139,6 +146,48 @@ private func requests(_ host: String) -> [URLRequest] {
         await #expect(throws: ProjectsError("Claude is working on this on Mac. Ask the user whether to go ahead, and only if they agree, send again with take_over: true.")) {
             try await run([connection(host, name: "Mac")], ["action": "send", "id": .string("\(host)/claude/s1"), "message": "Hi"])
         }
+    }
+
+    @Test func sendsFilesAndSavesTheReplysFiles() async throws {
+        let host = "chat-files.example.com"
+        let workspace = try temporaryWorkspace()
+        try FileManager.default.createDirectory(at: workspace.root.appending(path: "notes"), withIntermediateDirectories: true)
+        try Data("plan".utf8).write(to: workspace.root.appending(path: "notes/plan.md"))
+        OAuthMockProtocol.enqueue(host, [
+            (200, #"{"id":"0123456789abcdef/plan.md","name":"plan.md"}"#),
+            (200, #"{"id":"s1","entry":{"id":"live-1","order":1,"kind":"user","text":"Read it","at":1}}"#),
+            (200, "{}"),
+            (200, "data: {\"status\":\"idle\",\"turn\":\"t\",\"entries\":null}\n\n"),
+            (200, #"{"entries":[{"id":"1","order":1,"kind":"user","text":"Read it","files":[{"id":"0123456789abcdef/plan.md","name":"plan.md"}],"at":1},{"id":"2","order":2,"kind":"agent","text":"Here's the chart.","at":2},{"id":"3","order":3,"kind":"agent","files":[{"id":"disk-ab/chart.png","name":"chart.png"}],"at":3}],"next":null}"#),
+        ])
+        let text = try await run([connection(host, name: "Mac")], [
+            "action": "send", "id": .string("\(host)/claude/s1"), "message": "Read it", "files": ["notes/plan.md"],
+        ], workspace: workspace)
+        #expect(text.contains("[Claude Code]:  (files: chart.png [disk-ab/chart.png])"))
+        let sent = requests(host)
+        #expect(sent[0].url?.path == "/api/chats/claude/upload")
+        #expect(sent[0].url?.query == "name=plan.md")
+        #expect(sent[0].httpBody == Data("plan".utf8))
+        let body = try #require(JSONSerialization.jsonObject(with: sent[1].httpBody ?? Data()) as? [String: Any])
+        #expect(body["files"] as? [String] == ["0123456789abcdef/plan.md"])
+
+        OAuthMockProtocol.enqueue(host, [(200, "PNG")])
+        let saved = try await run([connection(host, name: "Mac")], [
+            "action": "save_file", "id": .string("\(host)/claude/s1"), "file": "disk-ab/chart.png",
+        ], workspace: workspace)
+        #expect(saved == "Saved as attachments/chart.png.")
+        #expect(try Data(contentsOf: workspace.root.appending(path: "attachments/chart.png")) == Data("PNG".utf8))
+        #expect(requests(host).last?.url?.query == "file=disk-ab/chart.png")
+
+        await #expect(throws: ChatsError("There's no file at missing.txt.")) {
+            try await run([connection(host, name: "Mac")], [
+                "action": "send", "id": .string("\(host)/claude/s1"), "message": "Hi", "files": ["missing.txt"],
+            ], workspace: workspace)
+        }
+        await #expect { try await run([connection(host, name: "Mac")], [
+                "action": "send", "id": .string("\(host)/claude/s1"), "message": "Hi", "files": ["/etc/hosts"],
+            ], workspace: workspace)
+        } throws: { $0 is WorkspaceError }
     }
 
     @Test func onlyWithSomewhereToChat() async {

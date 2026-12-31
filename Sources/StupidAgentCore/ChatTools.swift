@@ -22,12 +22,14 @@ protocol ChatHost: Sendable {
     func read(_ chat: String, cursor: String?) async throws -> String
     /// Starts a chat, returning its id and what was started.
     func start(_ request: ChatStart) async throws -> (chat: String, about: String)
-    func send(_ message: String, to chat: String, model: String?, takeOver: Bool) async throws
+    func send(_ message: String, files: [ChatFile], to chat: String, model: String?, takeOver: Bool) async throws
     /// Waits for the chat's turn to end, for it to need an answer or for the time to run out, and says how it stands.
     func result(of chat: String, seconds: Int) async throws -> String
     func answer(_ chat: String, request: String, choice: String) async throws
     func stop(_ chat: String) async throws
     func models(agent: String?, chat: String?) async throws -> String
+    /// A file a chat's message lists, saved in the workspace; returns its path there.
+    func saveFile(_ file: String, from chat: String, in workspace: Workspace) async throws -> String
     /// An error in words for the agent.
     func explain(_ error: any Error) -> any Error
 }
@@ -35,11 +37,24 @@ protocol ChatHost: Sendable {
 /// What a new chat starts with. Only connections have agents, projects and models to choose.
 struct ChatStart: Sendable {
     var message: String
+    var files: [ChatFile] = []
     var agent: String?
     var project: String?
     var newProject: String?
     var model: String?
 }
+
+/// A workspace file an agent sends with its message to another chat.
+struct ChatFile: Sendable, Equatable {
+    /// As the agent named it, relative to the workspace.
+    var path: String
+    var url: URL
+
+    var name: String { url.lastPathComponent }
+}
+
+/// At most this many files go with a message, as stupid projects takes them.
+let maxChatFiles = 20
 
 struct ChatsError: LocalizedError, Equatable {
     var errorDescription: String?
@@ -51,7 +66,7 @@ struct ChatsError: LocalizedError, Equatable {
 
 /// `chats`: works with the user's other live chats, the ones in the app's chat list: with this agent on the iPhone, and
 /// with Claude Code, OpenCode and Hermes on connections. `conversations` searches what was said in earlier ones.
-func chatsTool(directory: (any ChatDirectory)?, caller: ChatCaller?, connections: (any ConnectionDirectory)?) -> AgentTool {
+func chatsTool(directory: (any ChatDirectory)?, caller: ChatCaller?, connections: (any ConnectionDirectory)?, workspace: Workspace) -> AgentTool {
     AgentTool(
         name: chatsToolName,
         label: "Chats",
@@ -68,22 +83,28 @@ func chatsTool(directory: (any ChatDirectory)?, caller: ChatCaller?, connections
         project (an existing project's path), new_project (a folder name to create) or neither (a scratch folder). \
         Hermes has no projects.
         - send: a message to chat id. One that is working reads it between steps.
+        start and send take files: workspace paths of files to send with the message. A chat on this iPhone shares \
+        your workspace and gets the paths; a chat on a connection gets copies on that computer.
         - wait: wait for chat id to finish its turn, or for the first of ids to.
         - answer: answer the permission request a chat on a connection waits on, with request (its id) and one of its \
         choices. On this iPhone only the user can.
         - stop: stop what chat id is doing.
         - models: the models an agent on a connection can use (Claude Code and OpenCode); pass one as model to start or send.
+        - save_file: save a file a message in chat id lists (file: its id, shown after its name) in the workspace's \
+        attachments folder, to open or send on. Chats on this iPhone name workspace paths instead.
         start, send and answer wait for the turn to end, up to timeout seconds (default 300, at most 1800), and return \
         the reply; pass wait: false to return at once, then use wait or read. To have several chats work at the same \
         time, start them with wait: false and wait with ids. The chat sees only your message, so say everything it needs.
         """,
         parameters: ["type": "object", "properties": [
-            "action": ["type": "string", "enum": ["list", "read", "start", "send", "wait", "answer", "stop", "models"]],
+            "action": ["type": "string", "enum": ["list", "read", "start", "send", "wait", "answer", "stop", "models", "save_file"]],
             "id": ["type": "string", "description": "A chat's id"],
             "ids": ["type": "array", "items": ["type": "string"], "description": "For wait: several chats' ids"],
             "connection": ["type": "string", "description": "A connection's name from list, or iPhone"],
             "agent": ["type": "string", "enum": .array(ProjectsAgent.allCases.map { .string($0.rawValue) })],
             "message": ["type": "string"],
+            "files": ["type": "array", "items": ["type": "string"], "description": "Workspace paths of files to send with the message"],
+            "file": ["type": "string", "description": "For save_file: a file's id from a message"],
             "project": ["type": "string", "description": "An existing project's path"],
             "new_project": ["type": "string", "description": "A new project's folder name"],
             "model": ["type": "string", "description": "A model id from models"],
@@ -97,7 +118,7 @@ func chatsTool(directory: (any ChatDirectory)?, caller: ChatCaller?, connections
     ) { _, arguments, _ in
         let local = directory.flatMap { directory in caller.map { LocalChatHost(directory: directory, caller: $0) } }
         let connected = await connections?.connections ?? []
-        let action = ChatAction(local: local, connections: connected.map(ConnectionChatHost.init), arguments: arguments)
+        let action = ChatAction(local: local, connections: connected.map(ConnectionChatHost.init), arguments: arguments, workspace: workspace)
         return AgentToolResult(text: truncateForModel(try await action.run()).text)
     }
 }
@@ -107,6 +128,7 @@ private struct ChatAction {
     let local: LocalChatHost?
     let connections: [ConnectionChatHost]
     let arguments: JSONObject
+    let workspace: Workspace
 
     private var hosts: [any ChatHost] { (local.map { [$0] } ?? []) + connections }
 
@@ -117,6 +139,21 @@ private struct ChatAction {
     private func required(_ name: String) throws -> String {
         guard let value = string(name) else { throw ChatsError("\(string("action") ?? "This") needs \(name).") }
         return value
+    }
+
+    /// The files to send, each one that's there in the workspace.
+    private func files() throws -> [ChatFile] {
+        let paths = arguments["files"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        guard paths.count <= maxChatFiles else { throw ChatsError("Send at most \(maxChatFiles) files with a message.") }
+        return try paths.map { path in
+            let url = try workspace.resolve(path)
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) else {
+                throw ChatsError("There's no file at \(path).")
+            }
+            guard !isFolder.boolValue else { throw ChatsError("\(path) is a folder: send the files in it, or an archive of them.") }
+            return ChatFile(path: workspace.relativePath(url), url: url)
+        }
     }
 
     private var timeout: Int { min(max(1, arguments["timeout"]?.intValue ?? 300), 1800) }
@@ -130,9 +167,9 @@ private struct ChatAction {
             return try await asking(host) { try await host.read(chat, cursor: string("cursor")) }
         case "start": return try await start()
         case "send":
-            let (host, chat) = try chat(try required("id")), message = try required("message")
+            let (host, chat) = try chat(try required("id")), message = try required("message"), files = try files()
             try await asking(host) {
-                try await host.send(message, to: chat, model: string("model"), takeOver: arguments["take_over"]?.boolValue ?? false)
+                try await host.send(message, files: files, to: chat, model: string("model"), takeOver: arguments["take_over"]?.boolValue ?? false)
             }
             return try await afterSending(host, chat: chat, intro: "Sent.")
         case "wait": return try await wait()
@@ -151,8 +188,12 @@ private struct ChatAction {
             }
             let host = try connection(string("connection"))
             return try await asking(host) { try await host.models(agent: string("agent"), chat: nil) }
+        case "save_file":
+            let (host, chat) = try chat(try required("id")), file = try required("file")
+            let path = try await asking(host) { try await host.saveFile(file, from: chat, in: workspace) }
+            return "Saved as \(path)."
         default:
-            throw ChatsError("action is list, read, start, send, wait, answer, stop or models.")
+            throw ChatsError("action is list, read, start, send, wait, answer, stop, models or save_file.")
         }
     }
 
@@ -208,7 +249,7 @@ private struct ChatAction {
 
     private func start() async throws -> String {
         let request = ChatStart(
-            message: try required("message"), agent: string("agent"), project: string("project"), newProject: string("new_project"),
+            message: try required("message"), files: try files(), agent: string("agent"), project: string("project"), newProject: string("new_project"),
             model: string("model"))
         let host: any ChatHost
         if let name = string("connection") {

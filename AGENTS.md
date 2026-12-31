@@ -100,7 +100,7 @@ Sources/
     UntrustedContent.swift # Which tools return other people's text, and the markers the model sees around it
     ConversationTools.swift # The conversations tool: list, search and read earlier conversations
     Subagents.swift       # The subagent tool, the kinds of subagent, their prompt and records; AgentSession runs them
-    ChatTools.swift       # The chats tool: list, read, start, message, wait for and stop the user's other chats; ChatHost
+    ChatTools.swift       # The chats tool: list, read, start, message (with files), wait for and stop the user's other chats; ChatHost, ChatFile
     LocalChats.swift      # chats on this iPhone: ChatDirectory, LocalChatHost, ChatSender (who sent a message when not the user)
     ConnectionChats.swift # chats on connections: ConnectionDirectory, ConnectionChatHost
     AgentMemory.swift     # AgentFiles (AGENTS.md, memory/, skills/, commands/) and WritePolicy

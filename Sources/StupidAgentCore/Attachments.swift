@@ -19,6 +19,17 @@ public struct MessageAttachment: Hashable, Sendable {
 
     /// The image types every provider with image input takes.
     static let modelImageTypes: Set<String> = ["image/jpeg", "image/png", "image/gif", "image/webp"]
+
+    /// One of `modelImageTypes`, by the file's extension; nil for other files.
+    static func imageType(of filename: String) -> String? {
+        switch (filename as NSString).pathExtension.lowercased() {
+        case "jpg", "jpeg": "image/jpeg"
+        case "png": "image/png"
+        case "gif": "image/gif"
+        case "webp": "image/webp"
+        default: nil
+        }
+    }
 }
 
 /// The workspace folder sent files are saved in.
@@ -68,7 +79,8 @@ public struct SentMessage: Hashable, Sendable {
         var content: [UserContent] = sender.map { [.text(TextContent(text: $0.block))] } ?? []
         if !text.isEmpty { content.append(.text(TextContent(text: text))) }
         if !files.isEmpty {
-            let lines = [Self.opening, "Files the user attached, saved in the workspace:"] + files + [Self.closing]
+            let note = sender == nil ? "Files the user attached, saved in the workspace:" : "Files that agent sent, in the workspace:"
+            let lines = [Self.opening, note] + files + [Self.closing]
             content.append(.text(TextContent(text: lines.joined(separator: "\n"))))
         }
         return content + images.map(UserContent.image)

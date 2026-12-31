@@ -377,7 +377,7 @@ public final class AgentSession {
         tools += device
         // Only the main agent works with the user's other chats.
         if type == nil, chats != nil || connections?.connections.isEmpty == false {
-            tools.append(chatsTool(directory: chats, caller: chatCaller, connections: connections))
+            tools.append(chatsTool(directory: chats, caller: chatCaller, connections: connections, workspace: workspace))
         }
         tools.append(conversationsTool(store: store, current: conversation))
         if let launcher { tools.append(subagentTool(launcher: launcher)) }
@@ -529,9 +529,14 @@ public final class AgentSession {
 
     /// Sends a message from another chat's agent. It works like the user's, but says who sent it, so neither this agent
     /// nor the reviewer takes it for the user's.
-    func send(_ text: String, from chat: AgentSession) {
+    /// Its files are in the workspace both chats share; images go to the model too when it accepts them.
+    func send(_ text: String, files: [ChatFile] = [], from chat: AgentSession) throws {
         let sender = ChatSender(id: chat.conversation.id, title: chat.conversation.title)
-        _ = send(SentMessage(text: text, sender: sender), images: [])
+        let images = settings.acceptsImages ? try files.compactMap { file -> ImageContent? in
+            guard let type = MessageAttachment.imageType(of: file.name) else { return nil }
+            return ImageContent(data: try Data(contentsOf: file.url).base64EncodedString(), mimeType: type)
+        } : []
+        _ = send(SentMessage(text: text, files: files.map(\.path), sender: sender), images: images)
         askers[sender.id] = { [weak chat] in chat?.messagesWithQueued ?? [] }
         // What steered that agent may be in its message.
         noteUntrustedResult()

@@ -131,14 +131,18 @@ struct LocalChatHost: ChatHost {
         }
         let caller = try callerSession()
         let session = try directory.newChat()
-        session.send(request.message, from: caller)
+        try session.send(request.message, files: request.files, from: caller)
         directory.chatStarted()
         return (session.conversation.id.uuidString, "Started a chat on this iPhone.")
     }
 
-    @MainActor func send(_ message: String, to chat: String, model: String?, takeOver _: Bool) async throws {
+    @MainActor func send(_ message: String, files: [ChatFile], to chat: String, model: String?, takeOver _: Bool) async throws {
         guard model == nil else { throw ChatsError("The user chooses the model of chats on this iPhone.") }
-        try session(chat).send(message, from: callerSession())
+        try session(chat).send(message, files: files, from: callerSession())
+    }
+
+    func saveFile(_: String, from _: String, in _: Workspace) async throws -> String {
+        throw ChatsError("Chats on this iPhone share your workspace: their files are at the paths they name.")
     }
 
     @MainActor func answer(_: String, request _: String, choice _: String) async throws {

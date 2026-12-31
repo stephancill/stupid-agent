@@ -156,7 +156,8 @@ struct ConnectionChatHost: ChatHost {
         case (nil, nil): project = .none
         }
         if agent == .hermes, project != .none { throw ProjectsError("Hermes doesn't work in projects. Leave out project and new_project.") }
-        let sent = try await client.sendChat(agent, id: nil, text: request.message, project: project, model: request.model)
+        let files = try await upload(request.files, for: agent)
+        let sent = try await client.sendChat(agent, id: nil, text: request.message, files: files, project: project, model: request.model)
         let place = switch project {
         case .none: agent == .hermes ? "" : " in a scratch folder"
         case let .existing(path, _): " in \(path)"
@@ -165,9 +166,34 @@ struct ConnectionChatHost: ChatHost {
         return ("\(agent.rawValue)/\(sent.id)", "Started a \(agent.name) chat on \(name)\(place).")
     }
 
-    func send(_ message: String, to chat: String, model: String?, takeOver: Bool) async throws {
+    func send(_ message: String, files: [ChatFile], to chat: String, model: String?, takeOver: Bool) async throws {
         let (agent, id) = try parse(chat)
-        _ = try await client.sendChat(agent, id: id, text: message, model: model, consented: takeOver)
+        let uploaded = try await upload(files, for: agent)
+        _ = try await client.sendChat(agent, id: id, text: message, files: uploaded, model: model, consented: takeOver)
+    }
+
+    /// Puts the files on the computer, returning their ids there.
+    private func upload(_ files: [ChatFile], for agent: ProjectsAgent) async throws -> [String] {
+        let client = try client
+        var ids: [String] = []
+        for file in files {
+            let data = try Data(contentsOf: file.url)
+            guard data.count <= Self.maxFileSize else {
+                throw ProjectsError("\(file.path) is larger than \(Self.maxFileSize >> 20) MB, the most a computer takes.")
+            }
+            ids.append(try await client.uploadChatFile(agent, name: file.name, data: data).id)
+        }
+        return ids
+    }
+
+    /// What stupid projects takes in one file.
+    static let maxFileSize = 25 << 20
+
+    func saveFile(_ file: String, from chat: String, in workspace: Workspace) async throws -> String {
+        let (agent, _) = try parse(chat)
+        let data = try await client.chatFile(agent, id: file)
+        let name = file.split(separator: "/").last.map(String.init) ?? file
+        return try saveAttachments([MessageAttachment(data: data, mimeType: "", filename: name, isImage: false)], in: workspace)[0]
     }
 
     func answer(_ chat: String, request: String, choice: String) async throws {
@@ -293,7 +319,7 @@ struct ConnectionChatHost: ChatHost {
 
     private func describe(_ entries: [RemoteChatEntry], agent: ProjectsAgent) -> String {
         entries.map { entry in
-            let files = entry.files.flatMap { $0.isEmpty ? nil : " (files: " + $0.map(\.name).joined(separator: ", ") + ")" } ?? ""
+            let files = entry.files.flatMap { $0.isEmpty ? nil : " (files: " + $0.map { "\($0.name) [\($0.id)]" }.joined(separator: ", ") + ")" } ?? ""
             switch entry.kind {
             case .user: return "[User]: \(entry.text ?? "")\(files)"
             case .agent: return "[\(agent.name)]: \(entry.text ?? "")\(files)"

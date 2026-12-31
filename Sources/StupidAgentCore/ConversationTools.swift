@@ -80,7 +80,8 @@ func spokenTurns(_ messages: [AgentMessage], agent: String = "You") -> [(speaker
         switch message {
         case let .llm(.user(user)):
             let sent = SentMessage(user.content)
-            let text = sent.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+            let files = sent.files.isEmpty ? "" : "(files: " + sent.files.joined(separator: ", ") + ")"
+            let text = [sent.text, files].filter { !$0.isEmpty }.joined(separator: " ")
             return text.isEmpty ? nil : (sent.sender.map { "Chat \u{201C}\($0.title)\u{201D}" } ?? "User", text)
         case let .llm(.assistant(assistant)):
             let text = assistant.text.trimmingCharacters(in: .whitespacesAndNewlines)

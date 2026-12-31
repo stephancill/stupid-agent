@@ -175,6 +175,20 @@ fileprivate actor Runtime: ScriptRuntime {
         #expect(seen.contains("source=chats>>>"))
     }
 
+    @Test func sendsFilesInTheSharedWorkspace() async throws {
+        let provider = Provider(["share it": [.calls([chats(["action": "start", "message": "look", "files": ["report.txt"]])])]])
+        let phone = try Phone(provider)
+        try Data("numbers".utf8).write(to: phone.workspace.root.appending(path: "report.txt"))
+        let main = try phone.newChat()
+        try await run(main, "share it")
+        let other = try #require(phone.sessions.values.first { $0.conversation.id != main.conversation.id })
+        let first = try #require(other.messages.compactMap { if case let .llm(.user(user)) = $0 { SentMessage(user.content) } else { nil } }.first)
+        #expect(first.files == ["report.txt"] && first.text == "look" && first.sender?.id == main.conversation.id)
+        let asked = try #require(provider.requests("look").first?.compactMap { if case let .user(user) = $0 { contentText(user.content) } else { nil } }.first)
+        #expect(asked.contains("Files that agent sent, in the workspace:\nreport.txt"))
+        #expect(spokenTurns(other.messages).first?.text == "look (files: report.txt)")
+    }
+
     @Test func listsReadsAndMessagesAChat() async throws {
         let provider = Provider([:])
         let phone = try Phone(provider)
