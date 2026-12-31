@@ -1,5 +1,5 @@
 {
-  "originHash" : "6e5c3e0c04ebea18e742f2410825558c124ce8fef317b4373cc4a2566ceaaa90",
+  "originHash" : "46e6f0a29e39267d0bfca2d129f09289ef09e258862f8c19258d172ce16d0c87",
   "pins" : [
     {
       "identity" : "bigint",
@@ -42,8 +42,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/stephancill/stupid-chatkit",
       "state" : {
-        "revision" : "19931385a8aa7581c352a882d3a7a430bec33a1e",
-        "version" : "0.10.34"
+        "revision" : "6144bae991d343dc84e75941d32d090cf171ab17",
+        "version" : "0.10.37"
       }
     },
     {
