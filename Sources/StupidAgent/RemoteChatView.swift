@@ -69,7 +69,7 @@ struct RemoteChatView: View {
     var body: some View {
         Group {
             if let chat, let messages {
-                NetworkChatView(viewModel: AdapterChatViewModel(adapter: chat, accountId: route.connectionId, store: messages))
+                RemoteChatScreen(chat: chat, store: messages, accountId: route.connectionId, computer: computerName)
                     .toolbar {
                         if chat.offersModels {
                             ToolbarItem(placement: .topBarTrailing) {
@@ -113,12 +113,16 @@ struct RemoteChatView: View {
         .task { open() }
     }
 
+    private var computerName: String {
+        store.connections.first { $0.id == route.connectionId }?.info.name ?? "the computer"
+    }
+
     private func open() {
         guard chat == nil, let connection = store.connections.first(where: { $0.id == route.connectionId }) else { return }
         do {
             let client = try store.client(for: connection)
             messages = try RemoteChatAdapter.temporaryStore()
-            chat = RemoteChatAdapter(client: client, connection: connection.info, route: route)
+            chat = RemoteChatAdapter(client: client, connection: connection.info, route: route, openFork: openChat)
             chat?.loadModels()
         } catch {
             self.error = error.localizedDescription
@@ -136,10 +140,91 @@ struct RemoteChatView: View {
     }
 }
 
+/// The chat, and its info from the title where there's something to show.
+private struct RemoteChatScreen: View {
+    let chat: RemoteChatAdapter
+    let computer: String
+    @StateObject private var viewModel: AdapterChatViewModel<RemoteChatAdapter>
+    @State private var showsInfo = false
+
+    init(chat: RemoteChatAdapter, store: ChatStore, accountId: String, computer: String) {
+        self.chat = chat
+        self.computer = computer
+        _viewModel = StateObject(wrappedValue: AdapterChatViewModel(adapter: chat, accountId: accountId, store: store))
+    }
+
+    var body: some View {
+        ChatView(viewModel: viewModel, onTitleTap: titleTap, keepsConnection: showsInfo)
+            .navigationDestination(isPresented: $showsInfo) {
+                RemoteChatInfoView(chat: chat, computer: computer)
+            }
+    }
+
+    /// Only Claude Code chats have something to show.
+    private var titleTap: (() -> Void)? {
+        guard chat.canMove else { return nil }
+        return { showsInfo = true }
+    }
+}
+
+/// Chat info for a Claude Code chat: whether it's open in another program on the computer, and moving it here.
+private struct RemoteChatInfoView: View {
+    let chat: RemoteChatAdapter
+    let computer: String
+    @State private var confirmsMove = false
+    @State private var moving = false
+    @State private var error: String?
+
+    var body: some View {
+        List {
+            Section {
+                Text(status)
+                if chat.elsewhere != nil {
+                    Button("Move Here") { confirmsMove = true }
+                        .disabled(moving)
+                }
+            } footer: {
+                if let error { Text(error) }
+            }
+        }
+        .navigationTitle("Chat Info")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("Move Chat Here?", isPresented: $confirmsMove) {
+            Button("Cancel", role: .cancel) {}
+            Button("Move Here", role: .destructive) { move() }
+        } message: {
+            Text(chat.elsewhere?.busy == true
+                ? "Claude Code stops what it\u{2019}s doing on \(computer) and your waiting messages are sent from here."
+                : "Claude Code closes this chat on \(computer).")
+        }
+    }
+
+    private var status: String {
+        switch chat.elsewhere?.busy {
+        case true?: "Claude Code is working on this chat on \(computer). Messages you send wait until it\u{2019}s done."
+        case false?: "Claude Code has this chat open on \(computer). Sending a message moves it here."
+        case nil: "This chat isn\u{2019}t open anywhere else on \(computer)."
+        }
+    }
+
+    private func move() {
+        moving = true
+        error = nil
+        Task {
+            do {
+                try await chat.move()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            moving = false
+        }
+    }
+}
+
 /// An agent's chat on a connection as a stupid chatkit chat. The connection has the messages; while the agent works, the
 /// rows of its turn come with the state and are replaced by the stored ones when it ends.
 @MainActor @Observable
-final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatVoiceSending, ChatReadOnlyAccess {
+final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatStoppable, ChatAlbumSending, ChatVideoSending, ChatVoiceSending, ChatReadOnlyAccess, ChatEditing, ChatForking {
     /// What the agent asks permission for.
     private(set) var request: RemoteChatState.Request?
     /// What sending the message would do, for the user to agree to.
@@ -149,6 +234,10 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     var workingSubagents: Int { subagents.count { $0.working } }
     /// How full its model's context is.
     private(set) var context: RemoteChatContext?
+    /// Set while another program on the computer has the chat open.
+    private(set) var elsewhere: RemoteChatState.Elsewhere?
+    /// Claude Code chats can be open in other programs, and moved here from them.
+    var canMove: Bool { agent == .claude && !isSubagent }
     /// The models the agent can work with, once they've loaded.
     private(set) var models: RemoteModels?
     private(set) var modelsError: String?
@@ -190,9 +279,14 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     /// The ids of files being fetched, and of those that couldn't be.
     @ObservationIgnored private var fetching: Set<String> = []
     @ObservationIgnored private var unavailable: Set<String> = []
+    /// The rows on screen, by id.
+    @ObservationIgnored private var shown: [String: RemoteChatEntry] = [:]
+    /// Shows a chat forked from this one.
+    @ObservationIgnored private let openFork: (RemoteChatRoute) -> Void
 
-    init(client: ProjectsClient, connection: ProjectsConnection, route: RemoteChatRoute) {
+    init(client: ProjectsClient, connection: ProjectsConnection, route: RemoteChatRoute, openFork: @escaping (RemoteChatRoute) -> Void) {
         self.client = client
+        self.openFork = openFork
         connectionId = route.connectionId
         agent = route.agent
         title = route.title
@@ -256,7 +350,9 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     }
 
     func render(_ records: [ChatRecord]) -> ChatRendering {
-        ChatRendering(messages: records.compactMap { try? $0.decode(RemoteChatEntry.self) }.map(message))
+        let entries = records.compactMap { try? $0.decode(RemoteChatEntry.self) }
+        shown = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        return ChatRendering(messages: entries.map(message))
     }
 
     private func message(for entry: RemoteChatEntry) -> ChatMessage {
@@ -362,6 +458,55 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         return sent.entry.id
     }
 
+    // MARK: Editing and forking
+
+    /// One of the user's messages the computer has saved; those of the turn in progress aren't yet.
+    private func rewindable(_ id: String) -> RemoteChatEntry? {
+        guard agent.canRewind, !isSubagent, live[id] == nil, let entry = shown[id], entry.kind == .user else { return nil }
+        return entry
+    }
+
+    func editableText(of message: ChatMessage) -> String? {
+        rewindable(message.id).map { $0.text ?? "" }
+    }
+
+    /// Sending a message again as it was gets another answer.
+    let savesUnchangedEdits = true
+
+    /// The message and everything after it make way for the new text, which keeps the message's files.
+    func edit(_ messageId: String, text: String) async throws {
+        guard let sessionId, let entry = rewindable(messageId) else { throw ProjectsError("This message can\u{2019}t be edited.") }
+        let files = (entry.files ?? []).map(\.id)
+        let sent: ProjectsClient.SentChat
+        do {
+            sent = try await client.editChat(agent, id: sessionId, message: messageId, text: text, files: files)
+        } catch let needed as ProjectsClient.NeedsConsent {
+            guard await askConsent(needed.message) else { throw ProjectsError("Not sent.") }
+            sent = try await client.editChat(agent, id: sessionId, message: messageId, text: text, files: files, consented: true)
+        }
+        hasSent = true
+        let dropped = shown.values.filter { $0.order >= entry.order }.map(\.id) + live.keys
+        try history?.delete(ids: dropped)
+        for id in dropped { shown[id] = nil }
+        live = [sent.entry.id: sent.entry]
+        try history?.write([Self.record(sent.entry)])
+    }
+
+    func forkableText(of message: ChatMessage) -> String? {
+        editableText(of: message)
+    }
+
+    func fork(_ messageId: String, text: String) async throws {
+        guard let sessionId, let entry = rewindable(messageId) else { throw ProjectsError("This message can\u{2019}t be forked.") }
+        let sent = try await client.forkChat(agent, id: sessionId, message: messageId, text: text, files: (entry.files ?? []).map(\.id))
+        openFork(RemoteChatRoute(connectionId: connectionId, agent: agent, sessionId: sent.id, title: "Fork of \(title)", project: project))
+    }
+
+    func move() async throws {
+        guard let sessionId else { return }
+        try await client.moveChat(agent, id: sessionId)
+    }
+
     private func askConsent(_ message: String) async -> Bool {
         consent = message
         return await withCheckedContinuation { consentContinuation = $0 }
@@ -461,6 +606,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         if request != asked { request = asked }
         if subagents != new.agents ?? [] { subagents = new.agents ?? [] }
         if context != new.context { context = new.context }
+        if elsewhere != new.elsewhere { elsewhere = new.elsewhere }
         do {
             let entries = new.entries ?? []
             // A turn on messages sent during the last one can start before the last one's end arrives.
@@ -480,9 +626,10 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
             if new.status == .idle || isSubagent, catchingUp || !live.isEmpty || old.map({ $0.status != .idle || $0.turn != new.turn }) == true {
                 let page = try await fetch(.newest)
                 try history?.apply(newest: page)
-                let stored = Set(page.records.map(\.id))
-                try history?.delete(ids: live.keys.filter { !stored.contains($0) })
-                live = [:]
+                // Messages waiting on the computer come with the state until they're sent.
+                let kept = Set(page.records.map(\.id)).union(current)
+                try history?.delete(ids: live.keys.filter { !kept.contains($0) })
+                live = live.filter { current.contains($0.key) }
             }
         } catch {
             if !Task.isCancelled { onError?(error) }

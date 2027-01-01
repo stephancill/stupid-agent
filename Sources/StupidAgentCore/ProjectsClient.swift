@@ -157,6 +157,9 @@ public enum ProjectsAgent: String, CaseIterable, Decodable, Sendable {
     /// Whether its chats can be deleted from here. OpenCode's API has no way to.
     public var canDelete: Bool { self != .opencode }
 
+    /// Whether the user's messages in its chats can be edited and forked from here.
+    public var canRewind: Bool { Self.coding.contains(self) }
+
     public var name: String {
         switch self {
         case .claude: "Claude Code"

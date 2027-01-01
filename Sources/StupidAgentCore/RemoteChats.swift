@@ -86,6 +86,13 @@ public struct RemoteChatState: Decodable, Equatable, Sendable {
     public let agents: [RemoteSubagent]?
     /// Nil before the first answer, and from agents and older computers that don't tell.
     public let context: RemoteChatContext?
+    /// Set while another program on the computer has the chat open, such as Claude Code in a terminal. Messages sent
+    /// while it's busy there wait on the computer, in `entries`, until it's done.
+    public let elsewhere: Elsewhere?
+
+    public struct Elsewhere: Decodable, Equatable, Sendable {
+        public let busy: Bool
+    }
 
     /// The turn's rows without the text the agent is still writing, which shows whole once the agent moves past it or
     /// the turn ends. A message sent meanwhile comes after the text but doesn't end it.
@@ -157,6 +164,8 @@ public extension ProjectsClient {
         var name: String?
         var takeOver: Bool?
         var model: String?
+        /// For edit and fork: the row of the user's message.
+        var message: String?
     }
 
     /// The models the agent can work with, and the chat's, or a new chat's without an id. Claude Code and OpenCode
@@ -179,6 +188,28 @@ public extension ProjectsClient {
         return try await post("/api/chats/\(agent.rawValue)/messages", message)
     }
 
+    /// Sends the text in place of one of the user's messages, dropping it and everything after it, and stopping the
+    /// agent first if it's working. Claude Code and OpenCode chats; needs stupid projects from 2027-01-01 or later.
+    func editChat(_ agent: ProjectsAgent, id: String, message: String, text: String, files: [String] = [], consented: Bool = false) async throws -> SentChat {
+        try await rewindChat("edit", agent, id: id, message: message, text: text, files: files, consented: consented)
+    }
+
+    /// Starts a chat with this one's history before one of the user's messages and sends it the text; `SentChat.id` is
+    /// the new chat's. This chat isn't touched. Claude Code and OpenCode chats; needs stupid projects from 2027-01-01
+    /// or later.
+    func forkChat(_ agent: ProjectsAgent, id: String, message: String, text: String, files: [String] = []) async throws -> SentChat {
+        try await rewindChat("fork", agent, id: id, message: message, text: text, files: files, consented: false)
+    }
+
+    private func rewindChat(_ action: String, _ agent: ProjectsAgent, id: String, message: String, text: String, files: [String], consented: Bool) async throws -> SentChat {
+        do {
+            return try await post("/api/chats/\(agent.rawValue)/\(action)", Message(id: id, text: text, files: files, takeOver: consented ? true : nil, message: message))
+        } catch let error as ProjectsError where error.message == "Not found" {
+            // What stupid projects from before editing answers.
+            throw ProjectsError("Update stupid projects to edit and fork its chats from here.")
+        }
+    }
+
     /// Puts a file on the computer, to send with a message.
     func uploadChatFile(_ agent: ProjectsAgent, name: String, data: Data) async throws -> RemoteChatEntry.File {
         try JSONDecoder().decode(RemoteChatEntry.File.self, from: try await upload(url("/api/chats/\(agent.rawValue)/upload", ["name": name]), data: data))
@@ -199,6 +230,16 @@ public extension ProjectsClient {
         } catch let error as ProjectsError where error.message == "Not found" {
             // What stupid projects from before deleting answers.
             throw ProjectsError("Update stupid projects to delete its chats from here.")
+        }
+    }
+
+    /// Closes the chat wherever else it's open on the computer, stopping what it's doing there, and sends the
+    /// messages waiting for it. Claude Code chats; needs stupid projects from 2027-01-01 or later.
+    func moveChat(_ agent: ProjectsAgent, id: String) async throws {
+        do {
+            let _: Done = try await post("/api/chats/\(agent.rawValue)/move", ["id": id])
+        } catch let error as ProjectsError where error.message == "Not found" {
+            throw ProjectsError("Update stupid projects to move its chats from here.")
         }
     }
 
