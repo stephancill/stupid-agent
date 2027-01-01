@@ -917,3 +917,6 @@ API key.
 - Build 50 (1.0.0, 2027-01-01) offers stupid agent on a Mac beside Claude Code and OpenCode, with stupid projects 0.9.0
   and the host installed there. Shipped locally from a clean worktree; `VALID` and `READY_FOR_BETA_TESTING` for
   internal testers.
+- Build 51 (1.0.0, 2027-01-01) shows the chat list beside the open chat on an iPad and a Mac, names the iPad in copy
+  that named the iPhone, and keeps following computers while a chat is open. Shipped locally from a clean worktree;
+  `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
