@@ -14,6 +14,14 @@ import Testing
         #expect(idle.context == nil)
     }
 
+    @Test func modelsSayWhatTheySupport() throws {
+        let json = #"{"models":[{"id":"openRouter/openai/gpt-5-mini","name":"gpt-5-mini","detail":"openai/gpt-5-mini","group":"OpenRouter","reasoning":true,"images":false},{"id":"opus","name":"Opus 5.5"}],"current":"opus"}"#
+        let models = try JSONDecoder().decode(RemoteModels.self, from: Data(json.utf8))
+        #expect(models.models[0].reasoning == true && models.models[0].images == false)
+        // Claude Code's and OpenCode's lists don't say.
+        #expect(models.models[1].reasoning == nil && models.models[1].images == nil)
+    }
+
     @Test func context() throws {
         func context(_ json: String) throws -> RemoteChatContext? {
             try JSONDecoder().decode(RemoteChatState.self, from: Data(#"{"status":"idle","turn":"t","context":\#(json)}"#.utf8)).context

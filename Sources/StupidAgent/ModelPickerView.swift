@@ -174,33 +174,10 @@ struct ModelPickerView: View {
         return Button {
             select(model, on: account)
         } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    // Explicit colors: inside a button label, `.primary` takes the tint.
-                    Text(shortModelName(model.id))
-                        .foregroundStyle(Color.primary)
-                    if shortModelName(model.id) != model.id {
-                        Text(model.id)
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondary)
-                    }
-                }
-                Spacer()
-                if selecting == model.id {
-                    ProgressView()
-                } else {
-                    // What the model supports, so it's clear before choosing.
-                    if choice.reasoning {
-                        Image(systemName: "brain").foregroundStyle(Color.secondary).accessibilityLabel("Thinks")
-                    }
-                    if choice.acceptsImages {
-                        Image(systemName: "photo").foregroundStyle(Color.secondary).accessibilityLabel("Sees images")
-                    }
-                    if selected {
-                        Image(systemName: "checkmark").foregroundStyle(.tint)
-                    }
-                }
-            }
+            ModelRowLabel(
+                name: shortModelName(model.id), detail: shortModelName(model.id) != model.id ? model.id : nil,
+                reasoning: choice.reasoning, acceptsImages: choice.acceptsImages, selected: selected,
+                busy: selecting == model.id)
         }
         .disabled(selecting != nil)
     }
@@ -302,6 +279,45 @@ struct ModelPickerView: View {
                 dismiss()
             } catch {
                 selectError = "Couldn't check what \(model.id) supports: \(error.localizedDescription)"
+            }
+        }
+    }
+}
+/// A model in a Choose Model… list: its name, the full id or other detail under it, and what it supports, so it's
+/// clear before choosing. Shared by the lists for chats here and on computers.
+struct ModelRowLabel: View {
+    let name: String
+    var detail: String?
+    var reasoning = false
+    var acceptsImages = false
+    var selected = false
+    var busy = false
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                // Explicit colors: inside a button label, `.primary` takes the tint.
+                Text(name)
+                    .foregroundStyle(Color.primary)
+                if let detail {
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                }
+            }
+            Spacer()
+            if busy {
+                ProgressView()
+            } else {
+                if reasoning {
+                    Image(systemName: "brain").foregroundStyle(Color.secondary).accessibilityLabel("Thinks")
+                }
+                if acceptsImages {
+                    Image(systemName: "photo").foregroundStyle(Color.secondary).accessibilityLabel("Sees images")
+                }
+                if selected {
+                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                }
             }
         }
     }

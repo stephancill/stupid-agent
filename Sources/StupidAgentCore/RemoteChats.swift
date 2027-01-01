@@ -112,12 +112,17 @@ public struct RemoteModel: Decodable, Hashable, Identifiable, Sendable {
     public let detail: String?
     /// Its provider, for agents with several.
     public let group: String?
+    /// Whether it thinks and takes images, for agents that say: nil when the computer doesn't.
+    public let reasoning: Bool?
+    public let images: Bool?
 
-    public init(id: String, name: String, detail: String? = nil, group: String? = nil) {
+    public init(id: String, name: String, detail: String? = nil, group: String? = nil, reasoning: Bool? = nil, images: Bool? = nil) {
         self.id = id
         self.name = name
         self.detail = detail
         self.group = group
+        self.reasoning = reasoning
+        self.images = images
     }
 }
 

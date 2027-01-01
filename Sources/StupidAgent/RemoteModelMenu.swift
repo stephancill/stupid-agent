@@ -144,22 +144,9 @@ struct RemoteModelPicker: View {
                                 choose(model)
                                 dismiss()
                             } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        // Explicit colors: inside a button label, `.primary` takes the tint.
-                                        Text(model.name)
-                                            .foregroundStyle(Color.primary)
-                                        if let detail = model.detail {
-                                            Text(detail)
-                                                .font(.footnote)
-                                                .foregroundStyle(Color.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    if model.id == selected {
-                                        Image(systemName: "checkmark").foregroundStyle(.tint)
-                                    }
-                                }
+                                ModelRowLabel(
+                                    name: model.name, detail: model.detail, reasoning: model.reasoning == true,
+                                    acceptsImages: model.images == true, selected: model.id == selected)
                             }
                         }
                     }

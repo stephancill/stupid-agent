@@ -78,7 +78,12 @@ struct ModelList: Encodable {
     struct Model: Encodable {
         let id: String
         let name: String
+        /// The full id under a shortened name.
+        let detail: String?
         let group: String
+        /// What it supports, from the account's list or models.dev's catalog.
+        let reasoning: Bool
+        let images: Bool
     }
 
     let models: [Model]

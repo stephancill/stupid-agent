@@ -399,6 +399,16 @@ final class Host {
     private static let listWait = Duration.seconds(5)
     private static let retryAfter: TimeInterval = 5 * 60
 
+    /// models.dev's catalog, kept on disk for a day; nil when it can't be had, and the lists' own say stands.
+    private func modelCatalog() async -> ModelCatalog? {
+        do {
+            return try await catalogStore.catalog()
+        } catch {
+            log("Couldn't read models.dev's catalog: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     /// Starts fetching every account's list, so the first to ask doesn't wait.
     func prefetchModels() {
         for account in accounts where listedModels[account] == nil { _ = listing(account) }
@@ -434,9 +444,19 @@ final class Host {
             }
             for await (index, list) in group { lists[index] = list }
         }
+        // What a list doesn't say comes from models.dev's catalog, as in Choose Model… on the iPhone.
+        let needsCatalog = lists.values.contains { $0.contains { $0.reasoning == nil || $0.acceptsImages == nil } }
+        let catalog = needsCatalog ? await modelCatalog() : nil
         let models = accounts.enumerated().flatMap { index, account in
             let group = settings.name(of: account)
-            return (lists[index] ?? []).map { ModelList.Model(id: Self.modelId(account: account, model: $0.id), name: $0.id, group: group) }
+            let provider = ModelCatalog.provider(for: account, settings: settings)
+            return (lists[index] ?? []).map { listed in
+                let choice = listed.choice(on: account, catalog: catalog?.entry(provider: provider, modelId: listed.id))
+                let name = shortModelName(listed.id)
+                return ModelList.Model(
+                    id: Self.modelId(account: account, model: listed.id), name: name, detail: name == listed.id ? nil : listed.id,
+                    group: group, reasoning: choice.reasoning, images: choice.acceptsImages)
+            }
         }
         let current = try id.map { try session($0).settings } ?? settings
         return ModelList(models: models, current: current.modelId.isEmpty ? nil : Self.modelId(account: current.account, model: current.modelId))
