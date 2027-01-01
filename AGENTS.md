@@ -80,6 +80,7 @@ Sources/
     Attachments.swift     # Files sent with a message: MessageAttachment, saving to attachments/, SentMessage
     SpokenText.swift      # A recording's text, joined from the stretches the recognizer returns between pauses
     SQLiteTool.swift      # Read-only SQLite query tool
+    ComputerShell.swift   # macOS only: the shell tool on a computer, zsh in the chat's folder
     ShellScript.swift     # The shell tool's command line: words, quoting, ;, &&, ||, redirections; SSHDestination
     ShellTool.swift       # The shell tool, ShellProgram, ShellHost (the programs), ShellRunner
     ShellPrograms.swift   # Built-in programs: curl, ssh, scp, secret, echo, true, false; RemoteShell

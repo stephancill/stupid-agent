@@ -13,14 +13,17 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
     public var subagents: [Subagent]?
     /// The model it uses; nil in conversations saved before each kept its own, and until a model is chosen.
     public var model: ChatModel?
+    /// On a computer, the folder it works in (an absolute path); nil on the iPhone, where every chat has the workspace.
+    public var folder: String?
 
-    public init(id: UUID = UUID(), title: String = "New chat", createdAt: Date = Date(), updatedAt: Date = Date(), messages: [AgentMessage] = [], model: ChatModel? = nil) {
+    public init(id: UUID = UUID(), title: String = "New chat", createdAt: Date = Date(), updatedAt: Date = Date(), messages: [AgentMessage] = [], model: ChatModel? = nil, folder: String? = nil) {
         self.id = id
         self.title = title
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.messages = messages
         self.model = model
+        self.folder = folder
     }
 
     /// The last thing said, on one line, for the conversation list: the agent's last reply, else the user's last
@@ -67,12 +70,15 @@ public struct ConversationSummary: Codable, Hashable, Sendable, Identifiable {
     public var updatedAt: Date
     /// The last message, for the row under the title; nil in indexes saved before previews.
     public var preview: String?
+    /// The conversation's folder, on a computer.
+    public var folder: String?
 
-    public init(id: UUID, title: String, updatedAt: Date, preview: String? = nil) {
+    public init(id: UUID, title: String, updatedAt: Date, preview: String? = nil, folder: String? = nil) {
         self.id = id
         self.title = title
         self.updatedAt = updatedAt
         self.preview = preview
+        self.folder = folder
     }
 }
 
@@ -131,7 +137,9 @@ public struct ConversationStore: Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Self.encoder.encode(conversation).write(to: url(for: conversation.id), options: .atomic)
         var summaries = list().filter { $0.id != conversation.id }
-        summaries.append(ConversationSummary(id: conversation.id, title: conversation.title, updatedAt: conversation.updatedAt, preview: Conversation.preview(for: conversation.messages)))
+        summaries.append(ConversationSummary(
+            id: conversation.id, title: conversation.title, updatedAt: conversation.updatedAt,
+            preview: Conversation.preview(for: conversation.messages), folder: conversation.folder))
         try Self.encoder.encode(summaries).write(to: indexURL, options: .atomic)
     }
 

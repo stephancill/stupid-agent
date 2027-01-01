@@ -24,14 +24,29 @@ public enum AgentFiles {
     /// Home Screen widgets, each one a Scriptable-style script (`WidgetTools.swift`).
     public static let widgetsDirectory = "widgets"
 
+    /// Where the agent's own files are on a computer, in the user's home folder: its workspace there is a project.
+    public static let computerHome = ".stupid-agent"
+    /// How the model names them there, in front of the paths above: `~/.stupid-agent/memory/MEMORY.md`. Empty on the
+    /// iPhone, where they're in the workspace.
+    public static let computerPrefix = "~/\(computerHome)/"
+
     /// The system prompt sections these files become, read again before every request.
-    public static let contextFiles = [
-        ContextFile(section: "instructions", path: instructions, heading: "# Instructions (AGENTS.md)"),
-        ContextFile(section: "memory", path: memoryIndex, heading: "# Memory index (memory/MEMORY.md)"),
-    ]
+    public static let contextFiles = contextFiles(prefix: "")
+
+    /// The same with the files' paths after `prefix`, such as `computerPrefix`.
+    public static func contextFiles(prefix: String) -> [ContextFile] {
+        [
+            ContextFile(section: "instructions", path: prefix + instructions, heading: "# Instructions (\(prefix)\(instructions))"),
+            ContextFile(section: "memory", path: prefix + memoryIndex, heading: "# Memory index (\(prefix)\(memoryIndex))"),
+        ]
+    }
+
+    /// On a computer, the project's own instructions, as coding agents read them.
+    public static let projectInstructions = ContextFile(
+        section: "project-instructions", path: instructions, heading: "# Project instructions (AGENTS.md in the project)")
 
     /// The sections `contextFiles` own; `systemSectionUpdate` leaves every other section alone.
-    public static let sectionNames = Set(contextFiles.map(\.section))
+    public static let sectionNames = Set((contextFiles + [projectInstructions]).map(\.section))
 
     /// What `AGENTS.md` holds when the app creates it.
     public static let starterInstructions = """
@@ -71,6 +86,8 @@ public enum WritePolicy: Equatable, Sendable {
     /// case-insensitive file system.
     private static func normalize(_ path: String) -> String {
         var value = path.trimmingCharacters(in: .whitespaces).lowercased()
+        // On a computer the agent's files are named from its home folder.
+        if value.hasPrefix(AgentFiles.computerPrefix.lowercased()) { value.removeFirst(AgentFiles.computerPrefix.count) }
         while value.hasPrefix("./") { value.removeFirst(2) }
         while value.hasPrefix("/") { value.removeFirst() }
         return value

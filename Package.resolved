@@ -1,5 +1,5 @@
 {
-  "originHash" : "46e6f0a29e39267d0bfca2d129f09289ef09e258862f8c19258d172ce16d0c87",
+  "originHash" : "ce0566acc5f77612c5cd0e704bd4750a36f51f32838da445089d473513a352bb",
   "pins" : [
     {
       "identity" : "bigint",
@@ -114,8 +114,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/stephancill/swift-pi",
       "state" : {
-        "revision" : "31db9a19ea93e77210b7e1ffc5b196dd38e79dd0",
-        "version" : "0.6.1"
+        "revision" : "59cde8eceef0446e8319397259b413b6fc444d79",
+        "version" : "0.7.0"
       }
     },
     {

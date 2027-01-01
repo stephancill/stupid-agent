@@ -51,6 +51,9 @@ import Testing
         #expect(ToolCallItem(id: "1", name: "web_search", summary: toolSummary(name: "web_search", arguments: ["query": "swift 6"]), arguments: [:], status: .succeeded).title == "Search the web for swift 6")
         #expect(toolSummary(name: "web_fetch", arguments: ["url": "https://www.swift.org/blog/?x=1"]) == "www.swift.org/blog/")
         #expect(ToolCallItem(id: "1", name: "javascript", summary: toolSummary(name: "javascript", arguments: ["code": "return 1"]), arguments: [:], status: .succeeded).title == "Run JavaScript")
+        // Memory saves, in the workspace and in a computer's home folder.
+        #expect(ToolCallItem(id: "1", name: "write", summary: "memory/user.md", arguments: [:], status: .succeeded).title == "Save memory user.md")
+        #expect(ToolCallItem(id: "1", name: "edit", summary: "~/.stupid-agent/memory/user.md", arguments: [:], status: .succeeded).title == "Update memory user.md")
     }
 
     @Test func marksUnfinishedToolCalls() {

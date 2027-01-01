@@ -145,7 +145,7 @@ struct SubagentError: LocalizedError {
 }
 
 /// The prompt a subagent starts with, in place of the main agent's.
-func subagentPrompt(type: SubagentType, workspaceName: String) -> String {
+func subagentPrompt(type: SubagentType, workspaceName: String, computer: (name: String, project: String)? = nil) -> String {
     let role = switch type {
     case .general:
         """
@@ -161,9 +161,17 @@ func subagentPrompt(type: SubagentType, workspaceName: String) -> String {
         and make independent calls at the same time.
         """
     }
+    let place = computer.map { computer in
+        """
+        You are an agent that stupid agent, the user's assistant, started to do one task on their computer \
+        "\(computer.name)". You work in \(computer.project): paths you give the tools are relative to it.
+        """
+    } ?? """
+        You are an agent that stupid agent, the assistant on the user's iPhone, started to do one task. You can use the \
+        user's workspace, a folder the user also sees in the Files app as "\(workspaceName)".
+        """
     return """
-    You are an agent that stupid agent, the assistant on the user's iPhone, started to do one task. You can use the \
-    user's workspace, a folder the user also sees in the Files app as "\(workspaceName)".
+    \(place)
 
     \(role)
 

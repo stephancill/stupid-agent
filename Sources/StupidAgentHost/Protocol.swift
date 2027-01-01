@@ -63,6 +63,8 @@ struct SessionSummary: Encodable {
     let id: String
     let title: String
     let preview: String?
+    /// The folder it works in.
+    let folder: String?
     let updatedAt: Int64
     let status: String
 }

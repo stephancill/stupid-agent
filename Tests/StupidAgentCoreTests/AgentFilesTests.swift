@@ -406,6 +406,67 @@ fileprivate final class TurnScript: @unchecked Sendable {
         #expect(!FileManager.default.fileExists(atPath: workspace.root.appendingPathComponent("memory/new.md").path))
     }
 
+    @Test func onAComputerTheAgentsFilesAreInItsHomeBesideTheProject() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("computer-\(UUID().uuidString)")
+        let project = base.appendingPathComponent("project")
+        let userHome = base.appendingPathComponent("home")
+        let agentHome = userHome.appendingPathComponent(AgentFiles.computerHome)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: agentHome.appendingPathComponent("skills/deploy"), withIntermediateDirectories: true)
+        try "Call me Ada.".write(to: agentHome.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+        try "Use tabs.".write(to: project.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+        try "---\nname: deploy\ndescription: Ship it\n---\nRun the deploy."
+            .write(to: agentHome.appendingPathComponent("skills/deploy/SKILL.md"), atomically: true, encoding: .utf8)
+
+        let script = TurnScript([
+            [write("~/.stupid-agent/memory/MEMORY.md", "- [Name](name.md): the user is Ada"), write("notes.md", "x")],
+            [write("~/.stupid-agent/AGENTS.md", "Call me Ada Lovelace.")],
+        ])
+        let workspace = Workspace(root: project, additionalRoots: [agentHome], homeDirectory: userHome)
+        let session = AgentSession(
+            conversation: Conversation(), settings: ModelSettings.onServer(.custom, baseURL: "https://example.test/v1", modelId: "m"),
+            workspace: workspace, store: ConversationStore(directory: base.appendingPathComponent("conversations")),
+            computer: "Studio", streamFunction: script.stream)
+        session.send("remember my name")
+        try await waitUntil { !session.isRunning && session.messages.contains { $0.assistant?.text == "Done" } }
+
+        let prompt = try #require(script.prompts.first)
+        #expect(prompt.contains("here running on their computer \"Studio\". You work in \(workspace.root.path)"))
+        #expect(prompt.contains("# Instructions (~/.stupid-agent/AGENTS.md)\n\nCall me Ada."))
+        #expect(prompt.contains("# Project instructions (AGENTS.md in the project)\n\nUse tabs."))
+        #expect(prompt.contains("- deploy: Ship it"))
+        #expect(prompt.contains("save it as ~/.stupid-agent/skills/<name>/SKILL.md"))
+        #expect(prompt.contains("~/.stupid-agent/memory/ is your memory"))
+        #expect(prompt.contains("- shell: run any command with zsh on this computer"))
+        #expect(!prompt.contains("no other programs on the iPhone"))
+        // Memory goes to the agent's home and the project's file to the project; only the instructions are reviewed.
+        #expect(FileManager.default.fileExists(atPath: agentHome.appendingPathComponent("memory/MEMORY.md").path))
+        #expect(FileManager.default.fileExists(atPath: project.appendingPathComponent("notes.md").path))
+        #expect(!FileManager.default.fileExists(atPath: project.appendingPathComponent("memory").path))
+        #expect(script.prompts[1].contains("# Memory index (~/.stupid-agent/memory/MEMORY.md)\n\n- [Name](name.md): the user is Ada"))
+        #expect(script.reviews == 1)
+    }
+
+    @Test func theIPhonesPromptIsUnchanged() {
+        // Conversations keep the prompt they started with; these must read as they always have.
+        #expect(memoryGuidance(prefix: "") == """
+            # Memory
+            memory/ is your memory across conversations: one fact per file (memory/<short-name>.md) and one line per memory \
+            in memory/MEMORY.md (- [Title](file.md): what it's about). The index is in this prompt; read a memory file when \
+            it's relevant. Save what will help later: who the user is, their preferences and corrections, ongoing plans, with \
+            absolute dates. Don't save secrets, what the workspace already holds, or details of this conversation only. \
+            Update a memory rather than adding a duplicate, and delete one that turned out wrong. Keep them accurate. The \
+            user can see, edit and delete memories in Settings → Memory.
+            """)
+        #expect(memoryOffGuidance(prefix: "") == "# Memory\nMemory is off in Settings: don't read or write memory/, and don't offer to remember things.")
+        #expect(subagentPrompt(type: .explore, workspaceName: "stupid agent").hasPrefix("""
+            You are an agent that stupid agent, the assistant on the user's iPhone, started to do one task. You can use the \
+            user's workspace, a folder the user also sees in the Files app as "stupid agent".
+
+            You only find things out
+            """))
+    }
+
     @Test func withoutARuntimeThereIsNoIosTool() async throws {
         let script = TurnScript([])
         let (session, _) = try makeSession(script: script, runtime: nil)

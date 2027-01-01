@@ -22,21 +22,50 @@ public func systemPrompt(workspaceName: String) -> String {
     """
 }
 
-/// How to use memory, as a prompt section so the Save Memories setting applies mid-conversation.
-let memoryGuidance = """
-    # Memory
-    memory/ is your memory across conversations: one fact per file (memory/<short-name>.md) and one line per memory \
-    in memory/MEMORY.md (- [Title](file.md): what it's about). The index is in this prompt; read a memory file when \
-    it's relevant. Save what will help later: who the user is, their preferences and corrections, ongoing plans, with \
-    absolute dates. Don't save secrets, what the workspace already holds, or details of this conversation only. \
-    Update a memory rather than adding a duplicate, and delete one that turned out wrong. Keep them accurate. The \
-    user can see, edit and delete memories in Settings → Memory.
+/// The instructions every conversation on a computer starts with: the agent works in a project there, and keeps its own
+/// files in `AgentFiles.computerPrefix`.
+public func computerSystemPrompt(computerName: String, project: String) -> String {
     """
+    You are stupid agent, the assistant the user also has on their iPhone, here running on their computer \
+    "\(computerName)". You work in \(project): paths you give the tools are relative to it, and the shell starts there.
 
-let memoryOffGuidance = """
-    # Memory
-    Memory is off in Settings: don't read or write memory/, and don't offer to remember things.
+    Your own files are in \(AgentFiles.computerPrefix): your instructions (AGENTS.md), your memory and your skills. \
+    Name them with that prefix; they're this computer's, not the iPhone's.
+
+    Search the web for anything recent or that you're unsure of. Read a file before you edit it, and prefer edit \
+    over rewriting a whole file. Keep answers short; the user often reads them on a phone.
+
+    Your tools, the date and time, your instructions, the project's AGENTS.md and your memory follow in sections \
+    that are kept up to date. Change your instructions only when the user asks.
+
+    Code, commands and changes to your instructions and skills are checked for safety before they run. Don't ask \
+    the user for permission first when they already asked for the result. When one is blocked, say so plainly and \
+    let the user decide; never work around it.
     """
+}
+
+/// How to use memory, as a prompt section so the Save Memories setting applies mid-conversation. `prefix` is where the
+/// agent's files are: empty on the iPhone, `AgentFiles.computerPrefix` on a computer.
+func memoryGuidance(prefix: String) -> String {
+    let memory = prefix + AgentFiles.memoryDirectory
+    let whereToSee = prefix.isEmpty ? "in Settings → Memory" : "in \(memory)/"
+    return """
+    # Memory
+    \(memory)/ is your memory across conversations: one fact per file (\(memory)/<short-name>.md) and one line per \
+    memory in \(memory)/MEMORY.md (- [Title](file.md): what it's about). The index is in this prompt; read a memory file \
+    when it's relevant. Save what will help later: who the user is, their preferences and corrections, ongoing plans, \
+    with absolute dates. Don't save secrets, what the workspace already holds, or details of this conversation only. \
+    Update a memory rather than adding a duplicate, and delete one that turned out wrong. Keep them accurate. The \
+    user can see, edit and delete memories \(whereToSee).
+    """
+}
+
+func memoryOffGuidance(prefix: String) -> String {
+    """
+    # Memory
+    Memory is off in Settings: don't read or write \(prefix)\(AgentFiles.memoryDirectory)/, and don't offer to remember things.
+    """
+}
 
 /// One line per tool for the prompt's list. The tools' own descriptions say how to call them; this says what each is
 /// for, in the order the model should think of them.
@@ -68,7 +97,7 @@ private let toolSnippets: [(names: [String], snippet: String)] = [
 
 /// The prompt section listing the tools the agent has now, made from the tool set itself so it can't drift from it.
 /// `shellPrograms` are the names the shell tool runs.
-public func toolsSection(tools: [AgentTool], shellPrograms: [String]) -> String {
+public func toolsSection(tools: [AgentTool], shellPrograms: [String], onComputer: Bool = false) -> String {
     let names = Set(tools.map(\.name))
     var listed: Set<String> = []
     var lines: [String] = []
@@ -80,7 +109,10 @@ public func toolsSection(tools: [AgentTool], shellPrograms: [String]) -> String 
     }
     let hasSSH = shellPrograms.contains("ssh")
     let hasLinux = shellPrograms.contains("linux")
-    if names.contains(shellToolName) {
+    if names.contains(shellToolName), onComputer {
+        listed.insert(shellToolName)
+        lines.append("- \(shellToolName): run any command with zsh on this computer, starting in the project folder")
+    } else if names.contains(shellToolName) {
         listed.insert(shellToolName)
         let saved = shellPrograms.filter { !ShellHost.builtInNames.contains($0) }
         var what = "curl to download files into the workspace"
@@ -96,8 +128,8 @@ public func toolsSection(tools: [AgentTool], shellPrograms: [String]) -> String 
         lines.append("- \(tool.name): \(sentence.prefix(160))")
     }
 
-    var notes = ["Paths are relative to the workspace root."]
-    if names.contains(shellToolName) {
+    var notes = [onComputer ? "Paths are relative to the project folder." : "Paths are relative to the workspace root."]
+    if names.contains(shellToolName), !onComputer {
         notes.append(
             "The shell runs only the programs its description lists: there are no other programs on the iPhone"
                 + (hasLinux ? ", and anything else can run in Linux with linux '…'" + (hasSSH ? " or on a computer the user reaches with ssh." : ".")

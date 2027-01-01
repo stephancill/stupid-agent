@@ -1,22 +1,28 @@
 #if os(macOS)
 import Foundation
 import Observation
+import SystemConfiguration
 import PiAI
 import PiTools
 import StupidAgentCore
 
 /// The agent's sessions on this Mac, with the accounts, servers and secrets synced from the user's iPhone through iCloud
-/// Keychain. Sessions stay open, and their runs go on, until the host exits.
+/// Keychain. Each chat works in a folder of its own, such as a project; the agent's instructions, memory and skills are
+/// in `~/.stupid-agent`, the same for every chat. Sessions stay open, and their runs go on, until the host exits.
 @MainActor
 final class Host {
-    /// `~/Library/Application Support/stupid agent`.
+    /// `~/Library/Application Support/stupid agent`: the chats, out of the agent's reach, as on the iPhone.
     static var defaultHome: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("stupid agent", isDirectory: true)
     }
 
     let home: URL
-    let workspace: Workspace
+    let userHome = FileManager.default.homeDirectoryForCurrentUser
+    /// `~/.stupid-agent`: the agent's instructions, memory and skills.
+    var agentHome: URL { userHome.appendingPathComponent(AgentFiles.computerHome, isDirectory: true) }
+    /// This Mac's name, as the agent is told it.
+    let computerName: String
     let store: ConversationStore
     let settingsStore: SettingsStore
     let credentials: Credentials
@@ -31,9 +37,8 @@ final class Host {
 
     init(home: URL) {
         self.home = home
-        let workspaceURL = home.appendingPathComponent("Workspace", isDirectory: true)
+        computerName = SCDynamicStoreCopyComputerName(nil, nil).map { $0 as String } ?? ProcessInfo.processInfo.hostName
         do {
-            try FileManager.default.createDirectory(at: workspaceURL, withIntermediateDirectories: true)
             settingsStore = try SettingsStore.shared()
             try settingsStore.syncSecrets()
             try SSHIdentity.syncKey()
@@ -42,7 +47,6 @@ final class Host {
             log("Couldn't read the synced accounts: \(error.localizedDescription)")
             exit(1)
         }
-        workspace = Workspace(root: workspaceURL)
         store = ConversationStore(directory: home.appendingPathComponent("Conversations", isDirectory: true))
         catalogStore = ModelCatalogStore(file: home.appendingPathComponent("models.dev.json"))
         credentials = Credentials(store: settingsStore)
@@ -51,10 +55,30 @@ final class Host {
 
     /// The instructions file and memory folder, as the app makes them. Never overwrites.
     private func seedAgentFiles() {
-        try? FileManager.default.createDirectory(
-            at: workspace.root.appendingPathComponent(AgentFiles.memoryDirectory), withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(
+                at: agentHome.appendingPathComponent(AgentFiles.memoryDirectory), withIntermediateDirectories: true)
+        } catch {
+            log("Couldn't make \(agentHome.path): \(error.localizedDescription)")
+            exit(1)
+        }
         try? Data(AgentFiles.starterInstructions.utf8)
-            .write(to: workspace.root.appendingPathComponent(AgentFiles.instructions), options: .withoutOverwriting)
+            .write(to: agentHome.appendingPathComponent(AgentFiles.instructions), options: .withoutOverwriting)
+    }
+
+    /// Where a chat works: its folder, which can also reach the agent's own files, with `~` the user's home.
+    private func workspace(for conversation: Conversation) throws -> Workspace {
+        guard let folder = conversation.folder else { throw HostError("This chat has no folder") }
+        return Workspace(root: URL(fileURLWithPath: folder, isDirectory: true), additionalRoots: [agentHome], homeDirectory: userHome)
+    }
+
+    /// A folder for a new chat: an absolute path to a directory that exists.
+    private static func folder(_ path: String) throws -> String {
+        var isDirectory: ObjCBool = false
+        guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw HostError("No folder at \(path)")
+        }
+        return URL(fileURLWithPath: path).standardizedFileURL.path
     }
 
     // MARK: Requests
@@ -125,14 +149,15 @@ final class Host {
         } catch {
             throw HostError("No such chat")
         }
-        return open(conversation)
+        return try open(conversation)
     }
 
-    private func open(_ conversation: Conversation) -> AgentSession {
+    private func open(_ conversation: Conversation) throws -> AgentSession {
         let requestSettings = SessionSettings()
         let credentials = credentials
         let session = AgentSession(
-            conversation: conversation, settings: settings, workspace: workspace, store: store,
+            conversation: conversation, settings: settings, workspace: try workspace(for: conversation), store: store,
+            computer: computerName,
             secrets: .standard,
             requestSettings: requestSettings,
             // The account is read per request, so a session follows its model as it changes.
@@ -176,7 +201,7 @@ final class Host {
     private func sessionList() -> [SessionSummary] {
         store.list().map { summary in
             SessionSummary(
-                id: summary.id.uuidString, title: summary.title, preview: summary.preview,
+                id: summary.id.uuidString, title: summary.title, preview: summary.preview, folder: summary.folder,
                 updatedAt: Int64(summary.updatedAt.timeIntervalSince1970 * 1000),
                 status: sessions[summary.id].map(status) ?? "idle")
         }
@@ -271,7 +296,8 @@ final class Host {
             guard let id = UUID(uuidString: raw) else { throw HostError("Invalid id") }
             session = try self.session(id)
         } else {
-            session = open(Conversation())
+            guard let folder = params["folder"]?.stringValue else { throw HostError("A new chat needs a folder") }
+            session = try open(Conversation(folder: try Self.folder(folder)))
         }
         if let model, !model.isEmpty { try await use(model: model, in: session) }
         guard let entryId = session.send(text) else {
@@ -376,10 +402,12 @@ final class Host {
 
     /// What the host can use, without any secret: for setting up a Mac.
     func check() {
-        print("Home: \(home.path)")
+        print("Computer: \(computerName)")
+        print("Agent's files: \(agentHome.path)")
+        print("Chats: \(home.path)")
         print("Accounts: \(accounts.map { settings.name(of: $0) }.joined(separator: ", "))")
         print("Model for new chats: \(settings.modelId.isEmpty ? "none" : Self.modelId(account: settings.account, model: settings.modelId))")
-        print("Chats: \(store.list().count)")
+        print("Saved chats: \(store.list().count)")
     }
 }
 

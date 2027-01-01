@@ -216,6 +216,10 @@ private final class Outcome<T: Sendable>: @unchecked Sendable {
 func shellWritableURL(_ path: String, in workspace: Workspace) throws -> URL {
     let url = try workspace.resolve(path)
     let relative = workspace.relativePath(url)
+    // Not the agent's own files in another folder, on a computer: those are changed with write and edit too.
+    guard Workspace(root: workspace.root).contains(url) else {
+        throw ShellError("The shell can't write \(relative): it writes only in the workspace.")
+    }
     guard WritePolicy(path: relative) == .ordinary else {
         throw ShellError("The shell can't write \(relative): change AGENTS.md, skills/, commands/, views/ and memory/ with write or edit.")
     }

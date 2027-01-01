@@ -37,9 +37,11 @@ public struct Skill: Sendable, Equatable {
         name.range(of: "^[a-z0-9][a-z0-9_-]{0,63}$", options: .regularExpression) != nil
     }
 
-    /// Reads `skills/<name>/SKILL.md`: front matter with `name` and `description`, then the instructions.
-    public static func parse(name: String, source: String) throws -> Skill {
-        let file = "\(AgentFiles.skillsDirectory)/\(name)/\(AgentFiles.skillFile)"
+    /// Reads `skills/<name>/SKILL.md`: front matter with `name` and `description`, then the instructions. `prefix` is
+    /// where the skills folder is, as the model names it: empty for the workspace's, `AgentFiles.computerPrefix` on a
+    /// computer.
+    public static func parse(name: String, source: String, prefix: String = "") throws -> Skill {
+        let file = "\(prefix)\(AgentFiles.skillsDirectory)/\(name)/\(AgentFiles.skillFile)"
         guard isName(name) else {
             throw WorkspaceError("\(file): skill names are lowercase letters, digits, - and _, starting with a letter or digit")
         }
@@ -56,7 +58,7 @@ public struct Skill: Sendable, Equatable {
             name: name, description: description, body: body,
             compatibility: fields["compatibility"].flatMap { $0.isEmpty ? nil : $0 },
             license: fields["license"].flatMap { $0.isEmpty ? nil : $0 },
-            directory: "\(AgentFiles.skillsDirectory)/\(name)")
+            directory: "\(prefix)\(AgentFiles.skillsDirectory)/\(name)")
     }
 
     /// At most this many of a skill's files are listed.
@@ -179,11 +181,11 @@ public enum Skills {
 
     /// The built-in skills, then the ones saved in the workspace's `skills/` folder, sorted by name. One that doesn't
     /// parse, or that takes a built-in's name, is reported in `problems` so the agent can fix it.
-    public static func load(workspace: Workspace, builtIn: [Skill]) -> (skills: [Skill], problems: [String]) {
+    public static func load(workspace: Workspace, builtIn: [Skill], prefix: String = "") -> (skills: [Skill], problems: [String]) {
         var skills = builtIn
         var problems: [String] = []
         guard
-            let directory = try? workspace.resolve(AgentFiles.skillsDirectory),
+            let directory = try? workspace.resolve(prefix + AgentFiles.skillsDirectory),
             let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path)
         else { return (skills, problems) }
         let reserved = Set(builtIn.map(\.name))
@@ -192,9 +194,9 @@ public enum Skills {
             guard FileManager.default.fileExists(atPath: file.path) else { continue }
             do {
                 guard !reserved.contains(name) else {
-                    throw WorkspaceError("\(AgentFiles.skillsDirectory)/\(name): \(name) is a built-in skill's name; rename the folder")
+                    throw WorkspaceError("\(prefix)\(AgentFiles.skillsDirectory)/\(name): \(name) is a built-in skill's name; rename the folder")
                 }
-                skills.append(try Skill.parse(name: name, source: try String(contentsOf: file, encoding: .utf8)))
+                skills.append(try Skill.parse(name: name, source: try String(contentsOf: file, encoding: .utf8), prefix: prefix))
             } catch {
                 problems.append(error.localizedDescription)
             }
@@ -216,7 +218,7 @@ public enum Skills {
     }
 
     /// The prompt section listing the skills, or nil when there are none.
-    public static func section(_ skills: [Skill], canSave: Bool) -> String? {
+    public static func section(_ skills: [Skill], canSave: Bool, prefix: String = "") -> String? {
         guard !skills.isEmpty || canSave else { return nil }
         var lines = ["# Skills", ""]
         if skills.isEmpty {
@@ -228,7 +230,7 @@ public enum Skills {
         if canSave {
             lines.append("")
             lines.append(
-                "When the user teaches you a procedure worth keeping, save it as \(AgentFiles.skillsDirectory)/<name>/\(AgentFiles.skillFile): "
+                "When the user teaches you a procedure worth keeping, save it as \(prefix)\(AgentFiles.skillsDirectory)/<name>/\(AgentFiles.skillFile): "
                     + "front matter between --- lines with name and description (when to use it), then the steps. For one with scripts or "
                     + "other files, or to test or improve one, load \(skillCreator.name) first. Saving one is checked for safety.")
         }
@@ -283,7 +285,7 @@ public let skillToolName = "skill"
 
 /// `skill`: returns a skill's instructions and lists its other files, or returns one of a built-in's files. Workspace
 /// skills are read when called, so an edit applies at once.
-public func skillTool(workspace: Workspace, builtIn: [Skill]) -> AgentTool {
+public func skillTool(workspace: Workspace, builtIn: [Skill], prefix: String = "") -> AgentTool {
     AgentTool(
         name: skillToolName,
         label: "Load Skill",
@@ -294,7 +296,7 @@ public func skillTool(workspace: Workspace, builtIn: [Skill]) -> AgentTool {
         ], "required": ["name"]]
     ) { _, arguments, _ in
         let name = arguments["name"]?.stringValue ?? ""
-        let (skills, _) = Skills.load(workspace: workspace, builtIn: builtIn)
+        let (skills, _) = Skills.load(workspace: workspace, builtIn: builtIn, prefix: prefix)
         guard let skill = skills.first(where: { $0.name == name }) else {
             let known = skills.map(\.name).joined(separator: ", ")
             throw WorkspaceError("There's no skill named \(name). The skills are: \(known.isEmpty ? "none" : known).")

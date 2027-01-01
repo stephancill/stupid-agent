@@ -97,7 +97,9 @@ public struct ToolCallItem: Hashable, Sendable {
     public var title: String {
         // Nobody confirms a memory save, so their cards say plainly what was remembered.
         if name == "write" || name == "edit", WritePolicy(path: summary) == .memory {
-            return "\(name == "write" ? "Save memory" : "Update memory") \(summary.dropFirst(AgentFiles.memoryDirectory.count + 1))"
+            // On a computer the path starts from the agent's home folder.
+            let path = summary.hasPrefix(AgentFiles.computerPrefix) ? summary.dropFirst(AgentFiles.computerPrefix.count) : Substring(summary)
+            return "\(name == "write" ? "Save memory" : "Update memory") \(path.dropFirst(AgentFiles.memoryDirectory.count + 1))"
         }
         let verb = switch name {
         case "read": "Read"

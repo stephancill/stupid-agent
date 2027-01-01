@@ -73,6 +73,11 @@ public final class AgentSession {
     @ObservationIgnored private let deviceActions: (any AssistantActions)?
     @ObservationIgnored private let connections: (any ConnectionDirectory)?
     @ObservationIgnored private let workspaceName: String
+    /// The computer this session runs on, whose workspace is a project, with the agent's own files in
+    /// `AgentFiles.computerPrefix`; nil on the iPhone, where they're in the workspace.
+    @ObservationIgnored private let computer: String?
+    /// Where the agent's own files are, as the model names them.
+    private var agentFilesPrefix: String { computer == nil ? "" : AgentFiles.computerPrefix }
     /// The other chats on this iPhone.
     @ObservationIgnored private let chats: (any ChatDirectory)?
     @ObservationIgnored private let chatCaller: ChatCaller?
@@ -166,6 +171,7 @@ public final class AgentSession {
         workspace: Workspace,
         store: ConversationStore,
         workspaceName: String = "stupid agent",
+        computer: String? = nil,
         scriptRuntime: (any ScriptRuntime)? = nil,
         viewPresenter: (any ViewPresenter)? = nil,
         widgetPreviewer: (any WidgetPreviewer)? = nil,
@@ -183,14 +189,14 @@ public final class AgentSession {
     ) {
         self.init(
             conversation: conversation, settings: settings, workspace: workspace, store: store, workspaceName: workspaceName,
-            scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, widgetPreviewer: widgetPreviewer, browser: browser,
+            computer: computer, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter, widgetPreviewer: widgetPreviewer, browser: browser,
             remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, connections: connections, chats: chats,
             role: nil, requestSettings: requestSettings, streamFunction: streamFunction, accountStreamFunction: accountStreamFunction, onStop: onStop)
     }
 
     init(
         conversation: Conversation, settings: ModelSettings, workspace: Workspace, store: ConversationStore, workspaceName: String,
-        scriptRuntime: (any ScriptRuntime)?, viewPresenter: (any ViewPresenter)?, widgetPreviewer: (any WidgetPreviewer)?,
+        computer: String?, scriptRuntime: (any ScriptRuntime)?, viewPresenter: (any ViewPresenter)?, widgetPreviewer: (any WidgetPreviewer)?,
         browser: (any BrowserDriver)?, remoteShell: (any RemoteShell)?, linux: (any LinuxMachine)?, secrets: SecretStore?,
         deviceActions: (any AssistantActions)?, connections: (any ConnectionDirectory)?, chats: (any ChatDirectory)?, role: SubagentRole?,
         requestSettings: SessionSettings, streamFunction: @escaping StreamFunction, accountStreamFunction: (@Sendable (ModelAccount) -> StreamFunction)?,
@@ -225,6 +231,7 @@ public final class AgentSession {
         let chatCaller = role == nil ? ChatCaller() : nil
         self.chatCaller = chatCaller
         self.workspaceName = workspaceName
+        self.computer = computer
         self.role = role
         // A subagent doesn't start agents of its own.
         let launcher = role == nil ? SubagentLauncher() : nil
@@ -241,13 +248,16 @@ public final class AgentSession {
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions,
             connections: connections, store: role?.parentStore ?? store, conversation: role?.parent ?? conversation.id,
-            launcher: launcher, chats: chats, chatCaller: chatCaller, type: role?.type
+            launcher: launcher, chats: chats, chatCaller: chatCaller, type: role?.type,
+            agentFilesPrefix: computer == nil ? "" : AgentFiles.computerPrefix
         ).tools
         // The agent's transcript is always the prompt followed by the saved messages. Swift pi adds the prompt only
         // when the transcript doesn't already start with a system message, and a saved one does (the first section
         // update): left to it, a reopened conversation had no prompt, and a compaction's indexes moved by one.
         let prompt = createInitialSystemMessage(
-            systemPrompt: role.map { subagentPrompt(type: $0.type, workspaceName: workspaceName) } ?? systemPrompt(workspaceName: workspaceName),
+            systemPrompt: role.map { subagentPrompt(type: $0.type, workspaceName: workspaceName, computer: computer.map { ($0, workspace.root.path) }) }
+                ?? computer.map { computerSystemPrompt(computerName: $0, project: workspace.root.path) }
+                ?? systemPrompt(workspaceName: workspaceName),
             tools: tools.map(\.declaration))
         promptMessages = prompt.map { [.llm(.system($0))] } ?? []
         agent = Agent(
@@ -352,7 +362,8 @@ public final class AgentSession {
         browser: (any BrowserDriver)? = nil, remoteShell: (any RemoteShell)? = nil, linux: (any LinuxMachine)? = nil,
         secrets: SecretStore? = nil, deviceActions: (any AssistantActions)? = nil, connections: (any ConnectionDirectory)? = nil,
         store: ConversationStore, conversation: UUID, launcher: SubagentLauncher? = nil,
-        chats: (any ChatDirectory)? = nil, chatCaller: ChatCaller? = nil, type: SubagentType? = nil
+        chats: (any ChatDirectory)? = nil, chatCaller: ChatCaller? = nil, type: SubagentType? = nil,
+        agentFilesPrefix: String = ""
     ) -> ToolSet {
         let device = deviceActions.map { KeyboardAssistant.tools(actions: $0, surface: .actionButton) } ?? []
         let web = [searchTool(provider: settings.webSearchProvider, secrets: secrets), webFetchTool()]
@@ -360,10 +371,14 @@ public final class AgentSession {
             let small = fileTools(workspace: workspace) + web + [javaScriptTool(workspace: workspace)] + device
             return ToolSet(tools: small.filter { type?.allows($0.name) ?? true })
         }
-        let shell = ShellHost(workspace: workspace, remote: remoteShell, linux: linux, runtime: scriptRuntime, secrets: secrets).programs()
+        // On a computer the shell is zsh; on the iPhone, the programs the app has.
+        let onComputer = !agentFilesPrefix.isEmpty
+        let shell = onComputer
+            ? (programs: [ShellProgram](), problems: [String]())
+            : ShellHost(workspace: workspace, remote: remoteShell, linux: linux, runtime: scriptRuntime, secrets: secrets).programs()
         var tools = fileTools(workspace: workspace) + [sqliteTool(workspace: workspace)]
             + web
-            + [javaScriptTool(workspace: workspace), shellTool(workspace: workspace, programs: shell.programs)]
+            + [javaScriptTool(workspace: workspace), onComputer ? computerShell(workspace: workspace) : shellTool(workspace: workspace, programs: shell.programs)]
         if let browser { tools.append(browserTool(driver: browser, workspace: workspace, acceptsImages: settings.acceptsImages)) }
         if let scriptRuntime {
             tools += [iosTool(runtime: scriptRuntime), iosAPITool()]
@@ -387,8 +402,8 @@ public final class AgentSession {
         let builtInSkills = Skills.builtIn(
             scripts: scriptRuntime != nil, views: scriptRuntime != nil && viewPresenter != nil, widgets: widgetPreviewer != nil,
             ssh: remoteShell != nil)
-        let skills = Skills.load(workspace: workspace, builtIn: builtInSkills)
-        tools.append(skillTool(workspace: workspace, builtIn: builtInSkills))
+        let skills = Skills.load(workspace: workspace, builtIn: builtInSkills, prefix: agentFilesPrefix)
+        tools.append(skillTool(workspace: workspace, builtIn: builtInSkills, prefix: agentFilesPrefix))
         return ToolSet(
             tools: tools,
             problems: shell.problems + skills.problems + (scriptRuntime == nil ? [] : legacySavedToolProblems(workspace: workspace)),
@@ -402,7 +417,7 @@ public final class AgentSession {
             workspace: workspace, settings: settings, scriptRuntime: scriptRuntime, viewPresenter: viewPresenter,
             widgetPreviewer: widgetPreviewer, browser: browser, remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions,
             connections: connections, store: role?.parentStore ?? store, conversation: role?.parent ?? conversation.id,
-            launcher: launcher, chats: chats, chatCaller: chatCaller, type: role?.type)
+            launcher: launcher, chats: chats, chatCaller: chatCaller, type: role?.type, agentFilesPrefix: agentFilesPrefix)
     }
 
     /// The prompt sections the tools, the workspace files, the settings and the clock give now: the tool list, the
@@ -414,19 +429,21 @@ public final class AgentSession {
             : "# Saved commands and skills that didn't load\n\n" + set.problems.map { "- \($0)" }.joined(separator: "\n")
         // Memory is the main agent's: a subagent is told what it needs, and reports what's worth keeping.
         let usesMemory = settings.saveMemories && role == nil
-        let files = usesMemory
-            ? AgentFiles.contextFiles
-            : AgentFiles.contextFiles.filter { $0.path != AgentFiles.memoryIndex }
+        let prefix = agentFilesPrefix
+        let agentFiles = AgentFiles.contextFiles(prefix: prefix)
+        let files = (usesMemory ? agentFiles : agentFiles.filter { $0.path != prefix + AgentFiles.memoryIndex })
+            // On a computer, the project's own instructions too.
+            + (computer == nil ? [] : [AgentFiles.projectInstructions])
         var sections = [
-            SystemSection(name: Self.toolsSectionName, text: toolsSection(tools: set.tools, shellPrograms: set.shellPrograms)),
-            SystemSection(name: Self.skillsSectionName, text: set.hasSkills ? Skills.section(set.skills, canSave: true) : nil),
+            SystemSection(name: Self.toolsSectionName, text: toolsSection(tools: set.tools, shellPrograms: set.shellPrograms, onComputer: computer != nil)),
+            SystemSection(name: Self.skillsSectionName, text: set.hasSkills ? Skills.section(set.skills, canSave: true, prefix: prefix) : nil),
         ]
         sections += contextSections(workspace: workspace, files: files)
         if !usesMemory {
             sections.append(SystemSection(name: "memory", text: nil))
         }
         return sections + [
-            SystemSection(name: Self.memoryGuidanceSection, text: role != nil ? nil : usesMemory ? memoryGuidance : memoryOffGuidance),
+            SystemSection(name: Self.memoryGuidanceSection, text: role != nil ? nil : usesMemory ? memoryGuidance(prefix: prefix) : memoryOffGuidance(prefix: prefix)),
             SystemSection(name: Self.toolProblemsSection, text: problemsText),
             // Last, so the part of the prompt that changes with every message comes after everything that doesn't.
             SystemSection(name: Self.runtimeSectionName, text: runtimeSection(now: runDate, upcomingDays: settings.usesOnDeviceModel)),
@@ -756,7 +773,7 @@ public final class AgentSession {
     public func fork(at entryId: String) throws -> (conversation: Conversation, entryId: String) {
         guard let index = index(ofUserMessage: entryId), case let .llm(.user(user)) = messages[index] else { throw MessageNotFound() }
         let kept = Array(messages[...index])
-        var fork = Conversation(messages: kept, model: conversation.model)
+        var fork = Conversation(messages: kept, model: conversation.model, folder: conversation.folder)
         // One without anything before the message is named after what's sent.
         if kept.contains(where: { $0.assistant != nil }) {
             fork.title = conversation.title.hasPrefix("Fork of ") ? conversation.title : "Fork of \(conversation.title)"
@@ -875,10 +892,29 @@ public final class AgentSession {
 
     /// A session with what this one has, except what uses the screen: agents working together would take the browser
     /// and views from each other and from the user.
+    /// How a change to the path the model gave is reviewed: by its place among the agent's own files, which on a
+    /// computer are outside the workspace. Elsewhere there, it's an ordinary file of the project.
+    private func writePolicy(_ path: String) -> WritePolicy {
+        guard let url = try? workspace.resolve(path) else { return WritePolicy(path: path) }
+        guard let home = try? workspace.resolve(agentFilesPrefix.isEmpty ? "." : agentFilesPrefix) else { return .reviewed }
+        let agentFiles = Workspace(root: home)
+        guard agentFiles.contains(url) else { return .ordinary }
+        return WritePolicy(path: agentFiles.relativePath(url))
+    }
+
+    /// A computer's shell. Computers are Macs: the iPhone never asks for one.
+    private static func computerShell(workspace: Workspace) -> AgentTool {
+        #if os(macOS)
+        computerShellTool(workspace: workspace)
+        #else
+        preconditionFailure("A computer's shell runs on macOS")
+        #endif
+    }
+
     private func makeSubagentSession(_ conversation: Conversation, type: SubagentType) -> AgentSession {
         let session = AgentSession(
             conversation: conversation, settings: settings, workspace: workspace, store: store.subagents(of: self.conversation.id),
-            workspaceName: workspaceName, scriptRuntime: scriptRuntime, viewPresenter: nil, widgetPreviewer: nil, browser: nil,
+            workspaceName: workspaceName, computer: computer, scriptRuntime: scriptRuntime, viewPresenter: nil, widgetPreviewer: nil, browser: nil,
             remoteShell: remoteShell, linux: linux, secrets: secrets, deviceActions: deviceActions, connections: nil, chats: nil,
             role: SubagentRole(type: type, parent: self.conversation.id, parentStore: store) { [weak self] in
                 guard let self else { return [] }
@@ -908,7 +944,7 @@ public final class AgentSession {
             }
             (session, id) = (found, existing)
         } else {
-            let new = Conversation(title: request.title)
+            let new = Conversation(title: request.title, folder: conversation.folder)
             session = makeSubagentSession(new, type: request.type)
             id = new.id
             subagentSessions[id] = session
@@ -1009,7 +1045,7 @@ public final class AgentSession {
             files = savedCommandSources(command)
         } else if name == "write" || name == "edit" {
             let path = context.arguments["path"]?.stringValue ?? ""
-            switch WritePolicy(path: (try? workspace.resolve(path)).map(workspace.relativePath) ?? path) {
+            switch writePolicy(path) {
             case .ordinary: return nil
             case .memory:
                 guard role == nil else {
