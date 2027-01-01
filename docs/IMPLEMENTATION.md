@@ -923,3 +923,6 @@ API key.
 - Build 52 (1.0.0, 2027-01-02) lists a Mac's models without waiting on a server that doesn't answer (with the host
   from that day) and adds a filter pill per provider to Choose Model… in computer chats. Shipped locally from a clean
   worktree; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
+- Build 53 (1.0.0, 2027-01-02) shows what a computer's models support in Choose Model… (thinking and images, with
+  stupid projects 0.9.1), with the same rows as the list for chats here. Shipped locally from a clean worktree; `VALID`
+  and in internal TestFlight (`IN_BETA_TESTING`).
