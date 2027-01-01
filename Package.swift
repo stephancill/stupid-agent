@@ -112,6 +112,14 @@ let package = Package(
             .product(name: "PiTools", package: "swift-pi"),
             .product(name: "PiJavaScript", package: "swift-pi"),
         ]),
+        // The agent on a Mac, for stupid projects: sessions over JSON lines on stdin and stdout. macOS only, and never
+        // part of the iOS app; scripts/build-host.sh signs it into a bundle that can read the synced Keychain.
+        .executableTarget(name: "StupidAgentHost", dependencies: [
+            "StupidAgentCore",
+            .product(name: "PiAI", package: "swift-pi"),
+            .product(name: "PiAgent", package: "swift-pi"),
+            .product(name: "PiTools", package: "swift-pi"),
+        ]),
         .testTarget(name: "StupidAgentCoreTests", dependencies: [
             "StupidAgentCore",
             .product(name: "PiAI", package: "swift-pi"),

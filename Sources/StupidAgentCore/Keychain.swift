@@ -34,8 +34,21 @@ public struct Keychain: Sendable {
             kSecAttrSynchronizable as String: synced,
         ]
         if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
+        #if os(macOS)
+        if Self.usesDataProtectionKeychain { query[kSecUseDataProtectionKeychain as String] = true }
+        #endif
         return query
     }
+
+    #if os(macOS)
+    /// Whether this process reads the data protection Keychain, the one iCloud Keychain syncs with the iPhone: only
+    /// programs signed with Keychain access groups can, such as the Mac host. Unsigned ones, such as `swift test`, read
+    /// the login Keychain.
+    static let usesDataProtectionKeychain: Bool = {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        return SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) != nil
+    }()
+    #endif
 
     private func query(account: String) -> [String: Any] {
         var query = serviceQuery

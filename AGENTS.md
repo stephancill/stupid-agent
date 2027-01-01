@@ -62,6 +62,9 @@ Sources/
   StupidAgentLinux/       # App only: LinuxHost and AlpineMachine, Alpine Linux in SwiptermKit for the shell's linux command
   StupidAgentLocalModel/  # iOS only, app only: LlamaRunner (llama.cpp) and the on-device stream function; empty on macOS
   NativeScriptShim/       # Objective-C shim exposing NativeScript's header to Swift (no module map upstream)
+  StupidAgentHost/        # macOS only: stupid-agent-host, the agent on a Mac for stupid projects (JSON lines on stdin/stdout)
+    Host.swift            # Sessions, rows, models and the synced accounts
+    Protocol.swift        # Requests, replies, events and the rows stupid projects passes on
   StupidAgentCore/        # No UI; tested with `swift test` on macOS
     ModelSettings.swift   # Accounts, provider presets, ModelSettings, SettingsStore (shared with the keyboard), Credentials
     ModelCapabilities.swift # Model lists, what a model supports (from the list or models.dev's catalog)
@@ -115,6 +118,7 @@ Sources/
 Tests/StupidAgentCoreTests/
 scripts/
   build-llama-xcframework.sh # Builds the llama.cpp XCFramework release the `llama` binary target downloads
+  build-host.sh           # Builds and signs the Mac host into `stupid agent host.app` (Host.entitlements)
 ```
 
 Keep this section in sync when files are added, moved or renamed.
