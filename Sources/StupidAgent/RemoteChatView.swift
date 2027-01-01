@@ -61,6 +61,8 @@ struct RemoteChatView: View {
     let store: ProjectsStore
     let route: RemoteChatRoute
     let openChat: (RemoteChatRoute) -> Void
+    /// Told the session a new chat started, once its first message is sent.
+    var started: (String) -> Void = { _ in }
     @State private var chat: RemoteChatAdapter?
     @State private var messages: ChatStore?
     @State private var error: String?
@@ -111,6 +113,9 @@ struct RemoteChatView: View {
             }
         }
         .task { open() }
+        .onChange(of: chat?.startedSession) { _, session in
+            if let session { started(session) }
+        }
     }
 
     private var computerName: String {
@@ -231,6 +236,8 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     private(set) var consent: String?
     /// The agents it started.
     private(set) var subagents: [RemoteSubagent] = []
+    /// The session a new chat's first message started on the connection.
+    private(set) var startedSession: String?
     var workingSubagents: Int { subagents.count { $0.working } }
     /// How full its model's context is.
     private(set) var context: RemoteChatContext?
@@ -453,6 +460,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
         }
         if sessionId == nil {
             sessionId = sent.id
+            startedSession = sent.id
             follow()
         }
         return sent.entry.id

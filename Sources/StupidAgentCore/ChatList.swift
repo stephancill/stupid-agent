@@ -12,7 +12,10 @@ public struct RemoteChat: Identifiable, Hashable, Sendable {
         self.session = session
     }
 
-    public var id: String { "\(connectionId) \(session.id)" }
+    public var id: String { Self.id(connectionId: connectionId, sessionId: session.id) }
+
+    /// The list's id for a session on a connection.
+    public static func id(connectionId: String, sessionId: String) -> String { "\(connectionId) \(sessionId)" }
 
     /// What comes before the title, as in "project / title"; nil when the title says it.
     public var titlePrefix: String? {
@@ -124,4 +127,47 @@ public struct ArchivedChats: Codable, Hashable, Sendable {
     public mutating func unarchive(id: String) {
         dates[id] = nil
     }
+}
+
+/// When the user last read each chat, by `ChatListItem.id`. A chat is unread when it has changed since: an agent's
+/// reply, or a message sent from elsewhere, such as the computer. Chats that last changed before `since`, when these
+/// started being kept, count as read.
+public struct ReadChats: Codable, Hashable, Sendable {
+    public private(set) var dates: [String: Date]
+    public let since: Date
+
+    public init(dates: [String: Date] = [:], since: Date = Date()) {
+        self.dates = dates
+        self.since = since
+    }
+
+    public func isUnread(_ item: ChatListItem) -> Bool {
+        item.updatedAt > (dates[item.id] ?? since)
+    }
+
+    /// Read as it is now. Never before its last change, whatever the clocks say; a connection's date for a reply that
+    /// came while the chat was open can arrive after the user leaves it, and it is earlier than then.
+    public mutating func read(_ item: ChatListItem, now: Date = Date()) {
+        read(id: item.id, now: max(now, item.updatedAt))
+    }
+
+    /// Read now, for a chat that the list hasn't shown yet.
+    public mutating func read(id: String, now: Date = Date()) {
+        dates[id] = max(now, dates[id] ?? .distantPast)
+    }
+
+    public mutating func forget(id: String) {
+        dates[id] = nil
+    }
+}
+
+/// The chat list in two parts: chats that need a look, because their agent is at work or they have something unread,
+/// and the others, each in the list's order.
+public func chatListSections(_ items: [ChatListItem], isActive: (ChatListItem) -> Bool) -> (active: [ChatListItem], others: [ChatListItem]) {
+    var active: [ChatListItem] = []
+    var others: [ChatListItem] = []
+    for item in items {
+        if isActive(item) { active.append(item) } else { others.append(item) }
+    }
+    return (active, others)
 }

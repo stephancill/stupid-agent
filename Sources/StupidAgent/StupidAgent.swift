@@ -126,6 +126,48 @@ final class AppModel {
         )
     }
 
+    /// When the user last read each chat, here and on connections. Kept on this iPhone, like the archive.
+    private(set) var readChats: ReadChats = AppModel.loadReadChats()
+
+    private static let readChatsKey = "readChats"
+
+    private static func loadReadChats() -> ReadChats {
+        // From the first launch that keeps them, so the chats from before don't all arrive unread.
+        do {
+            guard let data = UserDefaults.standard.data(forKey: readChatsKey) else {
+                let readChats = ReadChats()
+                UserDefaults.standard.set(try JSONEncoder().encode(readChats), forKey: readChatsKey)
+                return readChats
+            }
+            return try JSONDecoder().decode(ReadChats.self, from: data)
+        } catch {
+            fatalError("Couldn't read which chats were read: \(error)")
+        }
+    }
+
+    /// Whether the chat changed since the user last had it open.
+    func isUnread(_ item: ChatListItem) -> Bool { readChats.isUnread(item) }
+
+    /// Marks the chat read as it is now.
+    func markRead(_ item: ChatListItem) {
+        readChats.read(item)
+        saveReadChats()
+    }
+
+    /// Marks read a chat the list hasn't shown yet, such as one just started on a connection.
+    func markRead(id: String) {
+        readChats.read(id: id)
+        saveReadChats()
+    }
+
+    private func saveReadChats() {
+        do {
+            UserDefaults.standard.set(try JSONEncoder().encode(readChats), forKey: Self.readChatsKey)
+        } catch {
+            fatalError("Couldn't save which chats were read: \(error)")
+        }
+    }
+
     func archive(_ item: ChatListItem) {
         archived.archive(item)
         saveArchived()
@@ -540,6 +582,8 @@ final class AppModel {
         }
         archived.unarchive(id: id.uuidString)
         saveArchived()
+        readChats.forget(id: id.uuidString)
+        saveReadChats()
         refresh()
     }
 

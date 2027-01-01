@@ -20,6 +20,10 @@ struct ConversationsView: View {
     @State private var pendingDelete: ChatListItem?
     @State private var query = ""
     @State private var order = ChatListOrder()
+    /// A chat that was in Active when it was opened, kept there while it's open though opening it read it.
+    @State private var keptActive: String?
+    /// The list's id of the session a new chat on a connection started, while that chat is open.
+    @State private var startedRemote: String?
 
     @Environment(\.scenePhase) private var scenePhase
     /// Regular on an iPad, or a Mac: the list beside the open chat instead of under it.
@@ -35,6 +39,27 @@ struct ConversationsView: View {
     }
 
     private var isSideBySide: Bool { sizeClass == .regular }
+
+    /// The chat open beside the list or over it, archived or not.
+    private var openItem: ChatListItem? {
+        guard path.first != nil else { return nil }
+        return (model.chatItems() + model.chatItems(inArchive: true)).first(where: isOpen)
+    }
+
+    /// Whether the chat goes in Active: its agent is at work or waiting for the user, or it has something unread.
+    private func isActive(_ item: ChatListItem) -> Bool {
+        item.id == keptActive || hasWork(item) || model.isUnread(item)
+    }
+
+    /// Whether an agent is known to be at work in the chat, or waiting for the user.
+    private func hasWork(_ item: ChatListItem) -> Bool {
+        switch item {
+        case let .conversation(conversation):
+            return model.openSession(for: conversation.id)?.isRunning == true
+        case let .remote(chat):
+            return model.projects.connections.first { $0.id == chat.connectionId }?.work(in: chat.session) != nil
+        }
+    }
 
     /// Whether the chat list is on screen.
     private var isOnList: Bool { isSideBySide || path.isEmpty }
@@ -97,6 +122,13 @@ struct ConversationsView: View {
         }
         .deletingChat($pendingDelete)
         .onChange(of: path) { model.refresh() }
+        .onChange(of: path.first) { startedRemote = nil }
+        // The open chat is read as it changes, so a reply beside the list isn't marked, and once more as it's left.
+        .onChange(of: openItem, initial: true) { old, new in
+            if let old, old.id != new?.id { model.markRead(old) }
+            if old?.id != new?.id { keptActive = new.flatMap { isActive($0) ? $0.id : nil } }
+            if let new { model.markRead(new) }
+        }
         .onChange(of: model.openedSubagentLink) { _, link in
             guard let link else { return }
             model.openedSubagentLink = nil
@@ -142,24 +174,32 @@ struct ConversationsView: View {
                 ContentUnavailableView("Chat Not Found", systemImage: "exclamationmark.bubble")
             }
         case let .remote(route):
-            RemoteChatView(store: model.projects, route: route) { path.append(.remote($0)) }
-                .id(route)
+            RemoteChatView(store: model.projects, route: route) { path.append(.remote($0)) } started: { session in
+                let id = RemoteChat.id(connectionId: route.connectionId, sessionId: session)
+                model.markRead(id: id)
+                if path.first == .remote(route) { startedRemote = id }
+            }
+            .id(route)
         }
     }
 
     private var chatList: some View {
         let items = items
+        // A search shows its matches in one list.
+        let sections = query.trimmingCharacters(in: .whitespaces).isEmpty ? chatListSections(items, isActive: isActive) : (active: [], others: items)
         return List {
             // With no chats yet, the overlay below asks instead. A missing account is marked on the Settings button.
             if !model.isConfigured, !model.needsAccount, !items.isEmpty {
                 Button("Choose a Model") { choosingModel = true }
                     .listRowSeparator(.hidden, edges: .top)
             }
-            ForEach(items) { item in
-                row(item)
-                    .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + ConversationRow.textInset }
-                    // Messages has no line above the first row.
-                    .listRowSeparator(item.id == items.first?.id ? .hidden : .automatic, edges: .top)
+            if sections.active.isEmpty {
+                rows(sections.others)
+            } else {
+                Section("Active") { rows(sections.active) }
+                if !sections.others.isEmpty {
+                    Section("Other Chats") { rows(sections.others) }
+                }
             }
             if hasMore {
                 ProgressView()
@@ -172,7 +212,7 @@ struct ConversationsView: View {
         .listStyle(.plain)
         .listSectionSeparator(.hidden, edges: .top)
         // Rows that move, arrive or leave slide into place instead of jumping.
-        .animation(.default, value: items.map(\.id))
+        .animation(.default, value: [sections.active.map(\.id), sections.others.map(\.id)])
         .searchField(text: $query, prompt: "Search")
         .overlay {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty, items.isEmpty, !hasMore {
@@ -248,6 +288,15 @@ struct ConversationsView: View {
         }
     }
 
+    private func rows(_ items: [ChatListItem]) -> some View {
+        ForEach(items) { item in
+            row(item)
+                .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + ConversationRow.textInset }
+                // Messages has no line above the first row.
+                .listRowSeparator(item.id == items.first?.id ? .hidden : .automatic, edges: .top)
+        }
+    }
+
     @ViewBuilder private func row(_ item: ChatListItem) -> some View {
         if isSideBySide {
             // The open chat is marked, as in Messages on an iPad, so there's no chevron.
@@ -289,7 +338,8 @@ struct ConversationsView: View {
     private func isOpen(_ item: ChatListItem) -> Bool {
         switch (item, path.first) {
         case let (.conversation(conversation), .conversation(id)?): conversation.id == id
-        case let (.remote(chat), .remote(route)?): route.connectionId == chat.connectionId && route.sessionId == chat.session.id
+        case let (.remote(chat), .remote(route)?):
+            route.sessionId == nil ? chat.id == startedRemote : route.connectionId == chat.connectionId && route.sessionId == chat.session.id
         default: false
         }
     }
@@ -380,10 +430,10 @@ private struct ChatItemRow: View {
     var body: some View {
         switch item {
         case let .conversation(conversation):
-            LocalConversationRow(conversation: conversation, session: model.openSession(for: conversation.id), showsChevron: showsChevron) { model.refresh() }
+            LocalConversationRow(conversation: conversation, session: model.openSession(for: conversation.id), isUnread: model.isUnread(item), showsChevron: showsChevron) { model.refresh() }
         case let .remote(chat):
             let connection = model.projects.connections.first { $0.id == chat.connectionId }
-            ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: chat.preview, work: connection?.work(in: chat.session), date: chat.session.updated, connection: connection?.info, showsChevron: showsChevron)
+            ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: chat.preview, work: connection?.work(in: chat.session), date: chat.session.updated, connection: connection?.info, isUnread: model.isUnread(item), showsChevron: showsChevron)
         }
     }
 }
@@ -488,11 +538,12 @@ private extension View {
 private struct LocalConversationRow: View {
     let conversation: ConversationSummary
     let session: AgentSession?
+    let isUnread: Bool
     let showsChevron: Bool
     let ended: () -> Void
 
     var body: some View {
-        ConversationRow(title: conversation.title, preview: conversation.preview ?? "No messages yet", work: session?.work, date: conversation.updatedAt, showsChevron: showsChevron)
+        ConversationRow(title: conversation.title, preview: conversation.preview ?? "No messages yet", work: session?.work, date: conversation.updatedAt, isUnread: isUnread, showsChevron: showsChevron)
             .onChange(of: session?.isRunning) { _, isRunning in
                 if isRunning != true { ended() }
             }
@@ -511,6 +562,8 @@ struct ConversationRow: View {
     let date: Date
     /// The connection it's on; nil for this device.
     var connection: ProjectsConnection?
+    /// It changed since the user last read it.
+    var isUnread = false
     var showsChevron = true
 
     static let textInset: CGFloat = ChatAvatar.size + 12
@@ -544,6 +597,16 @@ struct ConversationRow: View {
             }
         }
         .padding(.vertical, 4)
+        // As in Messages: a dot in the margin before the avatar. Not while the agent works, which the row shows.
+        .overlay(alignment: .leading) {
+            if isUnread, !isRunning {
+                Circle()
+                    .fill(.tint)
+                    .frame(width: 10, height: 10)
+                    .offset(x: -14)
+                    .accessibilityLabel("Unread")
+            }
+        }
         .contentShape(Rectangle())
     }
 

@@ -78,6 +78,36 @@ import Testing
         #expect(list(20, false, "") == ["A"])
     }
 
+    @Test func unreadChats() {
+        var summary = conversation("A", at: 30)
+        let a = ChatListItem.conversation(summary)
+        var read = ReadChats(since: Date(timeIntervalSince1970: 20))
+        // Changed since the list started keeping track, and never opened.
+        #expect(read.isUnread(a))
+        #expect(!read.isUnread(.remote(chat("1", at: 10))))
+        read.read(a, now: Date(timeIntervalSince1970: 35))
+        #expect(!read.isUnread(a))
+        // A reply after the user left.
+        summary.updatedAt = Date(timeIntervalSince1970: 40)
+        let replied = ChatListItem.conversation(summary)
+        #expect(read.isUnread(replied))
+        // A connection's clock ahead of this one: read as of its date, not before.
+        let ahead = ChatListItem.remote(chat("2", at: 100))
+        read.read(ahead, now: Date(timeIntervalSince1970: 50))
+        #expect(!read.isUnread(ahead))
+        read.read(id: ahead.id, now: Date(timeIntervalSince1970: 60))
+        #expect(!read.isUnread(ahead))
+        read.forget(id: a.id)
+        #expect(read.isUnread(replied))
+    }
+
+    @Test func activeSection() {
+        let items = [ChatListItem.remote(chat("1", at: 30)), .remote(chat("2", at: 20)), .remote(chat("3", at: 10))]
+        let sections = chatListSections(items) { $0.id != "c 2" }
+        #expect(titles(sections.active) == ["Remote 1", "Remote 3"])
+        #expect(titles(sections.others) == ["Remote 2"])
+    }
+
     @Test func previews() {
         #expect(chat("1", at: 1).titlePrefix == "app")
         let untitled = ProjectsPastSession(agent: .claude, id: "1", title: "app", preview: "", path: "/p", project: "app", updatedAt: 1)
