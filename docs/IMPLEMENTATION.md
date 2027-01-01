@@ -920,3 +920,6 @@ API key.
 - Build 51 (1.0.0, 2027-01-01) shows the chat list beside the open chat on an iPad and a Mac, names the iPad in copy
   that named the iPhone, and keeps following computers while a chat is open. Shipped locally from a clean worktree;
   `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
+- Build 52 (1.0.0, 2027-01-02) lists a Mac's models without waiting on a server that doesn't answer (with the host
+  from that day) and adds a filter pill per provider to Choose Model… in computer chats. Shipped locally from a clean
+  worktree; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
