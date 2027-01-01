@@ -913,3 +913,6 @@ API key.
 - Build 49 (1.0.0, 2026-12-31) lets the agent send files with its messages to other chats and save files from a computer
   chat's replies (Claude Code and OpenCode attach them with stupid projects 0.8.0). Shipped locally; `VALID` and in
   internal TestFlight (`IN_BETA_TESTING`).
+- Build 50 (1.0.0, 2027-01-01) offers stupid agent on a Mac beside Claude Code and OpenCode, with stupid projects 0.9.0
+  and the host installed there. Shipped locally from a clean worktree; `VALID` and `READY_FOR_BETA_TESTING` for
+  internal testers.
