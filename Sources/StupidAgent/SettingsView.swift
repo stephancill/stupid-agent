@@ -48,7 +48,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Workspace")
                 } footer: {
-                    Text("The agent's files are in the Files app under On My iPhone → stupid agent. Code it runs can use anything the app can, including data you've allowed it to access.")
+                    Text("The agent's files are in the Files app under On My \(deviceName) → stupid agent. Code it runs can use anything the app can, including data you've allowed it to access.")
                 }
 
                 actionReviewSection
@@ -231,7 +231,7 @@ struct SettingsView: View {
             switch store.state {
             case .unsupported:
                 LabeledContent(OnDevice.model.name, value: "Not Available")
-                Text("Needs iPhone 11 or later.").foregroundStyle(.secondary)
+                Text(deviceName == "iPad" ? "Needs a newer iPad." : "Needs iPhone 11 or later.").foregroundStyle(.secondary)
             case .absent:
                 LabeledContent(OnDevice.model.name, value: "Not Downloaded")
                 Button("Download (\(store.totalSize))") { store.download() }
@@ -260,7 +260,7 @@ struct SettingsView: View {
         } header: {
             Text("On-Device Model")
         } footer: {
-            Text("Runs on this iPhone, without a connection, in conversations and from the Action Button.\(Features.keyboard ? " The keyboard always uses the account." : "") Liquid AI's LFM3 1.7B, under the LFM Open License.")
+            Text("Runs on this \(deviceName), without a connection, in conversations and from the Action Button.\(Features.keyboard ? " The keyboard always uses the account." : "") Liquid AI's LFM3 1.7B, under the LFM Open License.")
         }
     }
 

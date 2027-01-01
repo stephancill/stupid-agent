@@ -42,7 +42,7 @@ struct NewSessionView: View {
         NavigationStack {
             Form {
                 Section("Run On") {
-                    placeRow(.here, title: "This iPhone", detail: canChatHere ? nil : "No model chosen", connection: nil)
+                    placeRow(.here, title: "This \(deviceName)", detail: canChatHere ? nil : "No model chosen", connection: nil)
                         .disabled(!canChatHere)
                     ForEach(store.connections) { connection in
                         placeRow(.connection(connection.id), title: connection.info.displayName, detail: connection.statusText, connection: connection.info)

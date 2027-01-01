@@ -159,7 +159,7 @@ struct ModelPickerView: View {
 
     private func name(of source: ModelSource) -> String {
         switch source {
-        case .onDevice: "This iPhone"
+        case .onDevice: "This \(deviceName)"
         case let .account(account): app.settings.name(of: account)
         }
     }
@@ -249,7 +249,7 @@ struct ModelPickerView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(OnDevice.model.name)
                             .foregroundStyle(ready ? Color.primary : Color.secondary)
-                        Text(ready ? "Runs on this iPhone, also offline" : "Download it in Settings → On-Device Model")
+                        Text(ready ? "Runs on this \(deviceName), also offline" : "Download it in Settings → On-Device Model")
                             .font(.footnote)
                             .foregroundStyle(Color.secondary)
                     }
@@ -262,7 +262,7 @@ struct ModelPickerView: View {
             }
             .disabled(!ready)
         } header: {
-            Text("On This iPhone")
+            Text("On This \(deviceName)")
         }
     }
 

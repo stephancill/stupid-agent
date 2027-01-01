@@ -22,6 +22,8 @@ struct ConversationsView: View {
     @State private var order = ChatListOrder()
 
     @Environment(\.scenePhase) private var scenePhase
+    /// Regular on an iPad, or a Mac: the list beside the open chat instead of under it.
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// What this screen follows the connections' state as.
     @State private var followerId = UUID()
 
@@ -32,8 +34,10 @@ struct ConversationsView: View {
         model.chatItems(query: query) { order.sort($0, isWorking: isWorking) }
     }
 
+    private var isSideBySide: Bool { sizeClass == .regular }
+
     /// Whether the chat list is on screen.
-    private var isOnList: Bool { path.isEmpty }
+    private var isOnList: Bool { isSideBySide || path.isEmpty }
 
     /// Whether an agent is at work in the chat, or may be.
     private func isWorking(_ item: ChatListItem) -> Bool {
@@ -49,162 +53,210 @@ struct ConversationsView: View {
     }
 
     var body: some View {
+        Group {
+            if isSideBySide {
+                NavigationSplitView {
+                    chatList
+                        .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
+                } detail: {
+                    NavigationStack(path: openChatPath) {
+                        if let route = path.first {
+                            destination(route)
+                                .navigationDestination(for: ChatRoute.self, destination: destination)
+                        } else {
+                            ContentUnavailableView("No Chat Selected", systemImage: "bubble.left.and.text.bubble.right")
+                        }
+                    }
+                    // Another chat starts its own stack, scrolled to its end.
+                    .id(path.first)
+                }
+            } else {
+                NavigationStack(path: $path) {
+                    chatList
+                        .navigationDestination(for: ChatRoute.self, destination: destination)
+                }
+            }
+        }
+        .sheet(isPresented: $showSettings, onDismiss: { Task { await model.projects.refreshSessions() } }) {
+            SettingsView { route in
+                showSettings = false
+                path = [.remote(route)]
+            } openArchived: { item in
+                showSettings = false
+                switch item {
+                case let .conversation(conversation): path = [.conversation(conversation.id)]
+                case let .remote(chat): path = [.remote(.existing(chat.session, on: chat.connectionId))]
+                }
+            }
+        }
+        .sheet(isPresented: $startingSession, onDismiss: { Task { await model.projects.refreshSessions() } }) {
+            NewSessionView(store: model.projects, canChatHere: model.isConfigured, startHere: startChat) { path = [.remote($0)] }
+        }
+        .sheet(isPresented: $choosingModel) {
+            ModelPickerView()
+        }
+        .deletingChat($pendingDelete)
+        .onChange(of: path) { model.refresh() }
+        .onChange(of: model.openedSubagentLink) { _, link in
+            guard let link else { return }
+            model.openedSubagentLink = nil
+            switch path.last {
+            case let .conversation(conversation):
+                if let id = RemoteChatRoute.subagentId(in: link) { path.append(.subagent(id, in: conversation)) }
+            case let .remote(chat):
+                if let route = chat.subagent(link: link) { path.append(.remote(route)) }
+            default: break
+            }
+        }
+        // The browser's sheet and bar belong to a conversation and show only in its chat.
+        .onChange(of: path.last, initial: true) { _, route in
+            if case let .conversation(id) = route {
+                model.webBrowser.setVisibleChat(id)
+            } else {
+                model.webBrowser.setVisibleChat(nil)
+            }
+        }
+    }
+
+    /// The chats pushed over the open one, beside the list.
+    private var openChatPath: Binding<[ChatRoute]> {
+        Binding {
+            Array(path.dropFirst())
+        } set: { pushed in
+            path = Array(path.prefix(1)) + pushed
+        }
+    }
+
+    @ViewBuilder private func destination(_ route: ChatRoute) -> some View {
+        switch route {
+        case let .conversation(id):
+            if let session = model.session(for: id) {
+                AgentChatView(session: session) { path.append(.subagent($0, in: id)) } openFork: { path.append(.conversation($0)) }
+            } else {
+                ContentUnavailableView("Chat Not Found", systemImage: "exclamationmark.bubble")
+            }
+        case let .subagent(id, conversation):
+            if let session = model.session(for: conversation)?.subagentSession(id) {
+                AgentChatView(session: session, isSubagent: true)
+            } else {
+                ContentUnavailableView("Chat Not Found", systemImage: "exclamationmark.bubble")
+            }
+        case let .remote(route):
+            RemoteChatView(store: model.projects, route: route) { path.append(.remote($0)) }
+                .id(route)
+        }
+    }
+
+    private var chatList: some View {
         let items = items
-        NavigationStack(path: $path) {
-            List {
-                // With no chats yet, the overlay below asks instead. A missing account is marked on the Settings button.
-                if !model.isConfigured, !model.needsAccount, !items.isEmpty {
-                    Button("Choose a Model") { choosingModel = true }
-                        .listRowSeparator(.hidden, edges: .top)
-                }
-                ForEach(items) { item in
-                    row(item)
-                        .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + ConversationRow.textInset }
-                        // Messages has no line above the first row.
-                        .listRowSeparator(item.id == items.first?.id ? .hidden : .automatic, edges: .top)
-                }
-                if hasMore {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .listRowSeparator(.hidden)
-                        // Again for each page, while the end of the list is on screen.
-                        .task(id: model.projects.connections.map(\.moreSessions)) { await model.projects.loadMoreSessions() }
-                }
+        return List {
+            // With no chats yet, the overlay below asks instead. A missing account is marked on the Settings button.
+            if !model.isConfigured, !model.needsAccount, !items.isEmpty {
+                Button("Choose a Model") { choosingModel = true }
+                    .listRowSeparator(.hidden, edges: .top)
             }
-            .listStyle(.plain)
-            .listSectionSeparator(.hidden, edges: .top)
-            // Rows that move, arrive or leave slide into place instead of jumping.
-            .animation(.default, value: items.map(\.id))
-            .searchField(text: $query, prompt: "Search")
-            .overlay {
-                if !query.trimmingCharacters(in: .whitespaces).isEmpty, items.isEmpty, !hasMore {
-                    ContentUnavailableView.search(text: query)
-                } else if query.isEmpty, items.isEmpty, !hasMore {
-                    if model.isConfigured {
-                        ContentUnavailableView {
-                            Label("No Chats", systemImage: "bubble.left.and.text.bubble.right")
-                        } description: {
-                            Text("Ask the agent to work with your files, the web and your iPhone.")
-                        } actions: {
-                            Button("New Chat") {
-                                if model.projects.connections.isEmpty { startChat() } else { startingSession = true }
-                            }
-                            .buttonStyle(.borderedProminent)
+            ForEach(items) { item in
+                row(item)
+                    .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + ConversationRow.textInset }
+                    // Messages has no line above the first row.
+                    .listRowSeparator(item.id == items.first?.id ? .hidden : .automatic, edges: .top)
+            }
+            if hasMore {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .listRowSeparator(.hidden)
+                    // Again for each page, while the end of the list is on screen.
+                    .task(id: model.projects.connections.map(\.moreSessions)) { await model.projects.loadMoreSessions() }
+            }
+        }
+        .listStyle(.plain)
+        .listSectionSeparator(.hidden, edges: .top)
+        // Rows that move, arrive or leave slide into place instead of jumping.
+        .animation(.default, value: items.map(\.id))
+        .searchField(text: $query, prompt: "Search")
+        .overlay {
+            if !query.trimmingCharacters(in: .whitespaces).isEmpty, items.isEmpty, !hasMore {
+                ContentUnavailableView.search(text: query)
+            } else if query.isEmpty, items.isEmpty, !hasMore {
+                if model.isConfigured {
+                    ContentUnavailableView {
+                        Label("No Chats", systemImage: "bubble.left.and.text.bubble.right")
+                    } description: {
+                        Text("Ask the agent to work with your files, the web and your \(deviceName).")
+                    } actions: {
+                        Button("New Chat") {
+                            if model.projects.connections.isEmpty { startChat() } else { startingSession = true }
                         }
-                    } else if model.accounts.contains(where: model.isUsable) {
-                        ContentUnavailableView {
-                            Label("No Model Chosen", systemImage: "brain")
-                        } description: {
-                            Text("Pick the model the agent answers with.")
-                        } actions: {
-                            Button("Choose a Model") { choosingModel = true }.buttonStyle(.borderedProminent)
-                        }
-                    } else {
-                        ContentUnavailableView {
-                            Label("Bring Your Own Model", systemImage: "brain")
-                        } description: {
-                            Text("Sign in with ChatGPT or OpenRouter, or add an API key or a model on your computer.")
-                        } actions: {
-                            Button("Add an Account") { showSettings = true }.buttonStyle(.borderedProminent)
-                        }
+                        .buttonStyle(.borderedProminent)
                     }
-                }
-            }
-            .refreshable { await model.projects.refreshSessions() }
-            .task(id: isOnList && scenePhase == .active) {
-                guard isOnList, scenePhase == .active else { return }
-                // A launch passes through the list on its way to a new chat.
-                try? await Task.sleep(for: .milliseconds(600))
-                guard !Task.isCancelled else { return }
-                model.projects.start(for: followerId)
-                await model.projects.refreshSessions()
-            }
-            .onChange(of: !isOnList || scenePhase == .background) { _, isAway in
-                if isAway { model.projects.stop(for: followerId) }
-            }
-            .navigationTitle("Chats")
-            .navigationDestination(for: ChatRoute.self) { route in
-                switch route {
-                case let .conversation(id):
-                    if let session = model.session(for: id) {
-                        AgentChatView(session: session) { path.append(.subagent($0, in: id)) } openFork: { path.append(.conversation($0)) }
-                    } else {
-                        ContentUnavailableView("Chat Not Found", systemImage: "exclamationmark.bubble")
+                } else if model.accounts.contains(where: model.isUsable) {
+                    ContentUnavailableView {
+                        Label("No Model Chosen", systemImage: "brain")
+                    } description: {
+                        Text("Pick the model the agent answers with.")
+                    } actions: {
+                        Button("Choose a Model") { choosingModel = true }.buttonStyle(.borderedProminent)
                     }
-                case let .subagent(id, conversation):
-                    if let session = model.session(for: conversation)?.subagentSession(id) {
-                        AgentChatView(session: session, isSubagent: true)
-                    } else {
-                        ContentUnavailableView("Chat Not Found", systemImage: "exclamationmark.bubble")
-                    }
-                case let .remote(route):
-                    RemoteChatView(store: model.projects, route: route) { path.append(.remote($0)) }
-                        .id(route)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { showSettings = true } label: {
-                        Image(systemName: "gear")
-                            .overlay(alignment: .topTrailing) {
-                                if model.needsAccount { AlertDot().offset(x: 3, y: -3) }
-                            }
-                    }
-                    .accessibilityLabel("Settings")
-                    .accessibilityValue(model.needsAccount ? "Account needed" : "")
-                }
-                // As in Messages on iOS 26: the search field and the compose button share the bottom bar.
-                if #available(iOS 26.0, *), !isOnMac {
-                    DefaultToolbarItem(kind: .search, placement: .bottomBar)
-                    ToolbarSpacer(.fixed, placement: .bottomBar)
-                    ToolbarItem(placement: .bottomBar) { newChatButton }
                 } else {
-                    ToolbarItem(placement: .topBarTrailing) { newChatButton }
-                }
-            }
-            .sheet(isPresented: $showSettings, onDismiss: { Task { await model.projects.refreshSessions() } }) {
-                SettingsView { route in
-                    showSettings = false
-                    path = [.remote(route)]
-                } openArchived: { item in
-                    showSettings = false
-                    switch item {
-                    case let .conversation(conversation): path = [.conversation(conversation.id)]
-                    case let .remote(chat): path = [.remote(.existing(chat.session, on: chat.connectionId))]
+                    ContentUnavailableView {
+                        Label("Bring Your Own Model", systemImage: "brain")
+                    } description: {
+                        Text("Sign in with ChatGPT or OpenRouter, or add an API key or a model on your computer.")
+                    } actions: {
+                        Button("Add an Account") { showSettings = true }.buttonStyle(.borderedProminent)
                     }
                 }
             }
-            .sheet(isPresented: $startingSession, onDismiss: { Task { await model.projects.refreshSessions() } }) {
-                NewSessionView(store: model.projects, canChatHere: model.isConfigured, startHere: startChat) { path = [.remote($0)] }
-            }
-            .sheet(isPresented: $choosingModel) {
-                ModelPickerView()
-            }
-            .deletingChat($pendingDelete)
-            .onChange(of: path) { model.refresh() }
-            .onChange(of: model.openedSubagentLink) { _, link in
-                guard let link else { return }
-                model.openedSubagentLink = nil
-                switch path.last {
-                case let .conversation(conversation):
-                    if let id = RemoteChatRoute.subagentId(in: link) { path.append(.subagent(id, in: conversation)) }
-                case let .remote(chat):
-                    if let route = chat.subagent(link: link) { path.append(.remote(route)) }
-                default: break
+        }
+        .refreshable { await model.projects.refreshSessions() }
+        .task(id: isOnList && scenePhase == .active) {
+            guard isOnList, scenePhase == .active else { return }
+            // A launch passes through the list on its way to a new chat.
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            model.projects.start(for: followerId)
+            await model.projects.refreshSessions()
+        }
+        .onChange(of: !isOnList || scenePhase == .background) { _, isAway in
+            if isAway { model.projects.stop(for: followerId) }
+        }
+        .navigationTitle("Chats")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { showSettings = true } label: {
+                    Image(systemName: "gear")
+                        .overlay(alignment: .topTrailing) {
+                            if model.needsAccount { AlertDot().offset(x: 3, y: -3) }
+                        }
                 }
+                .accessibilityLabel("Settings")
+                .accessibilityValue(model.needsAccount ? "Account needed" : "")
             }
-            // The browser's sheet and bar belong to a conversation and show only in its chat.
-            .onChange(of: path.last, initial: true) { _, route in
-                if case let .conversation(id) = route {
-                    model.webBrowser.setVisibleChat(id)
-                } else {
-                    model.webBrowser.setVisibleChat(nil)
-                }
+            // As in Messages on iOS 26: the search field and the compose button share the bottom bar. Beside a chat,
+            // the search field is at the top of the list and the button above it.
+            if #available(iOS 26.0, *), !isOnMac, !isSideBySide {
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+                ToolbarSpacer(.fixed, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) { newChatButton }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) { newChatButton }
             }
         }
     }
 
     @ViewBuilder private func row(_ item: ChatListItem) -> some View {
+        if isSideBySide {
+            // The open chat is marked, as in Messages on an iPad, so there's no chevron.
+            Button { open(item) } label: { ChatItemRow(item: item, showsChevron: false) }
+                .buttonStyle(.plain)
+                .listRowBackground(isOpen(item) ? RoundedRectangle(cornerRadius: 12).fill(.fill.tertiary).padding(.horizontal, 8) : nil)
+                .swipeActions { ChatSwipeActions(item: item, pendingDelete: $pendingDelete) }
+        } else {
+            stackedRow(item)
+        }
+    }
+
+    @ViewBuilder private func stackedRow(_ item: ChatListItem) -> some View {
         switch item {
         case let .conversation(conversation):
             ChatItemRow(item: item)
@@ -212,22 +264,37 @@ struct ConversationsView: View {
                 .background(NavigationLink(value: ChatRoute.conversation(conversation.id)) { EmptyView() }.opacity(0))
                 .swipeActions { ChatSwipeActions(item: item, pendingDelete: $pendingDelete) }
         case let .remote(chat):
-            Button { open(chat) } label: { ChatItemRow(item: item) }
+            Button { open(item) } label: { ChatItemRow(item: item) }
                 .buttonStyle(.plain)
                 .swipeActions { ChatSwipeActions(item: item, pendingDelete: $pendingDelete) }
         }
     }
 
-    private func open(_ chat: RemoteChat) {
-        guard let connection = model.projects.connections.first(where: { $0.id == chat.connectionId }) else { return }
-        path.append(.remote(.existing(chat.session, on: connection.id)))
+    private func open(_ item: ChatListItem) {
+        guard !isOpen(item) else { return }
+        switch item {
+        case let .conversation(conversation):
+            path = [.conversation(conversation.id)]
+        case let .remote(chat):
+            guard let connection = model.projects.connections.first(where: { $0.id == chat.connectionId }) else { return }
+            path = [.remote(.existing(chat.session, on: connection.id))]
+        }
+    }
+
+    /// Whether the chat is the one open beside the list.
+    private func isOpen(_ item: ChatListItem) -> Bool {
+        switch (item, path.first) {
+        case let (.conversation(conversation), .conversation(id)?): conversation.id == id
+        case let (.remote(chat), .remote(route)?): route.connectionId == chat.connectionId && route.sessionId == chat.session.id
+        default: false
+        }
     }
 
     /// Tapping asks where to run the chat; holding starts one straight away, outside any project.
     private var newChatButton: some View {
         Menu("New Chat", systemImage: "square.and.pencil") {
             if !model.projects.connections.isEmpty {
-                Button("This iPhone", systemImage: "iphone", action: startChat)
+                Button("This \(deviceName)", systemImage: deviceSymbol, action: startChat)
                     .disabled(!model.isConfigured)
                 // The list doesn't follow the connections' live state, so only signed-out ones are left out.
                 ForEach(model.projects.connections.filter(\.isSignedIn)) { connection in
@@ -303,15 +370,16 @@ struct ArchivedChatsView: View {
 /// A chat's row, here or on a connection, without what tapping it does.
 private struct ChatItemRow: View {
     let item: ChatListItem
+    var showsChevron = true
     @Environment(AppModel.self) private var model
 
     var body: some View {
         switch item {
         case let .conversation(conversation):
-            LocalConversationRow(conversation: conversation, session: model.openSession(for: conversation.id)) { model.refresh() }
+            LocalConversationRow(conversation: conversation, session: model.openSession(for: conversation.id), showsChevron: showsChevron) { model.refresh() }
         case let .remote(chat):
             let connection = model.projects.connections.first { $0.id == chat.connectionId }
-            ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: chat.preview, work: connection?.work(in: chat.session), date: chat.session.updated, connection: connection?.info)
+            ConversationRow(title: chat.session.title, titlePrefix: chat.titlePrefix, preview: chat.preview, work: connection?.work(in: chat.session), date: chat.session.updated, connection: connection?.info, showsChevron: showsChevron)
         }
     }
 }
@@ -416,10 +484,11 @@ private extension View {
 private struct LocalConversationRow: View {
     let conversation: ConversationSummary
     let session: AgentSession?
+    let showsChevron: Bool
     let ended: () -> Void
 
     var body: some View {
-        ConversationRow(title: conversation.title, preview: conversation.preview ?? "No messages yet", work: session?.work, date: conversation.updatedAt)
+        ConversationRow(title: conversation.title, preview: conversation.preview ?? "No messages yet", work: session?.work, date: conversation.updatedAt, showsChevron: showsChevron)
             .onChange(of: session?.isRunning) { _, isRunning in
                 if isRunning != true { ended() }
             }
@@ -438,6 +507,7 @@ struct ConversationRow: View {
     let date: Date
     /// The connection it's on; nil for this device.
     var connection: ProjectsConnection?
+    var showsChevron = true
 
     static let textInset: CGFloat = ChatAvatar.size + 12
 
@@ -454,10 +524,12 @@ struct ConversationRow: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .fixedSize()
-                    Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.semibold))
-                        .imageScale(.small)
-                        .foregroundStyle(.tertiary)
+                    if showsChevron {
+                        Image(systemName: "chevron.right")
+                            .font(.subheadline.weight(.semibold))
+                            .imageScale(.small)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
                 // An empty string takes no lines, even reserved, so the row would grow when text arrives.
                 Text(Self.nonEmpty(work?.text ?? preview))

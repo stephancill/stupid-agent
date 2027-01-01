@@ -5,6 +5,11 @@ import SwiftUI
 /// Whether the iPhone app is running on a Mac.
 let isOnMac = ProcessInfo.processInfo.isiOSAppOnMac
 
+/// What the app calls the device it runs on: "iPhone" or "iPad".
+@MainActor let deviceName = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+/// The device's SF Symbol.
+@MainActor let deviceSymbol = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+
 extension View {
     /// `.searchable`, except on a Mac, where opening UIKit's search crashes the app (its presentation asks for the
     /// main screen's bounds, which an iPhone app on a Mac doesn't have): there it's a field above the content.

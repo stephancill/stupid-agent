@@ -171,7 +171,7 @@ struct ModelMenu: View {
 
     /// The account, and the full id where the name shortens it.
     private func subtitle(for choice: ModelChoice) -> String {
-        if OnDeviceModel.isOnDevice(choice.modelId) { return "On This iPhone" }
+        if OnDeviceModel.isOnDevice(choice.modelId) { return "On This \(deviceName)" }
         let account = session.settings.name(of: choice.account)
         return modelDisplayName(choice.modelId) == choice.modelId ? account : "\(account) · \(choice.modelId)"
     }
