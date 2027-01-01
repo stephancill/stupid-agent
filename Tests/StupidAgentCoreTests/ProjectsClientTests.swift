@@ -21,6 +21,18 @@ import Testing
         #expect(throws: ProjectsError.self) { try ProjectsAddress.parse(input) }
     }
 
+    @Test func stupidAgentIsAProjectAgent() throws {
+        var connection = ProjectsConnection(base: try #require(URL(string: "https://mac.example.com")))
+        connection.agents = ["claude", "stupid", "hermes", "someday"]
+        #expect(connection.availableAgents == [.claude, .stupid, .hermes])
+        #expect(connection.availableAgents.filter(\.worksInProjects) == [.claude, .stupid])
+        #expect(ProjectsAgent.stupid.name == "stupid agent")
+        #expect(ProjectsAgent.stupid.canDelete && !ProjectsAgent.stupid.canRewind)
+        // Without a list, the coding agents an older instance always had.
+        connection.agents = nil
+        #expect(connection.availableAgents == [.claude, .opencode])
+    }
+
     @Test func shortNames() async throws {
         #expect(try ProjectsAddress.parse(" My-PC ") == .shortName("my-pc"))
         OAuthMockProtocol.enqueue("my-pc", [(200, #"{"passkeys":true,"httpsURL":"https://my-pc.example.com"}"#), (200, #"{"httpsURL":"https://other.example.com"}"#), (200, #"{"httpsURL":null}"#)])

@@ -43,6 +43,16 @@ device. The tool set grows over time.
 
 ## Next
 
+- The agent on a Mac, as "stupid agent" in stupid projects beside Claude Code and OpenCode (see
+  `docs/IMPLEMENTATION.md` § The agent on a Mac). Open:
+  - ship it: release a stupid projects version with the adapter, restart it on the Mac, and a TestFlight build; then
+    try a chat from the phone end to end
+  - try manual review on the Mac: a request reaching the phone, and Allow and Deny
+  - saved secrets in the Mac shell: refused for now, since nothing keeps a secret to its hosts there
+  - stop what a command leaves running in the background when the command stops
+  - a full reply on the simulator (its saved key had expired when this was checked)
+  - later: memory and skills shared across devices, as a folder beside `~/.stupid-agent`; Windows and Linux
+
 - Keyboard assistant: more tools (complete reminders, contacts, web search), a typed request, and streaming
   transcription to a server for languages Apple's recognizer handles poorly.
 

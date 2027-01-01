@@ -184,7 +184,7 @@ private struct ConnectionView: View {
             TextField("Folder name", text: $projectName)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            ForEach(ProjectsAgent.coding.filter(connection.info.availableAgents.contains), id: \.self) { agent in
+            ForEach(connection.info.availableAgents.filter(\.worksInProjects), id: \.self) { agent in
                 Button("New \(agent.name) Chat") {
                     let name = projectName.trimmingCharacters(in: .whitespaces)
                     guard ProjectChoice.isValidName(name) else {

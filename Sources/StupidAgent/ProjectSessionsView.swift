@@ -55,7 +55,7 @@ struct ProjectSessionsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("New Chat", systemImage: "plus") {
-                    ForEach(ProjectsAgent.coding.filter(connection.info.availableAgents.contains), id: \.self) { agent in
+                    ForEach(connection.info.availableAgents.filter(\.worksInProjects), id: \.self) { agent in
                         Button("New \(agent.name) Chat") {
                             openChat(.new(on: connection, agent: agent, project: .existing(path: route.path, name: route.name)))
                         }

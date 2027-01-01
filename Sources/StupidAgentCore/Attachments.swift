@@ -21,7 +21,7 @@ public struct MessageAttachment: Hashable, Sendable {
     static let modelImageTypes: Set<String> = ["image/jpeg", "image/png", "image/gif", "image/webp"]
 
     /// One of `modelImageTypes`, by the file's extension; nil for other files.
-    static func imageType(of filename: String) -> String? {
+    public static func imageType(of filename: String) -> String? {
         switch (filename as NSString).pathExtension.lowercased() {
         case "jpg", "jpeg": "image/jpeg"
         case "png": "image/png"

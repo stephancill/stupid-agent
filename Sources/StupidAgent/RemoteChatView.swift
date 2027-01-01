@@ -245,7 +245,7 @@ final class RemoteChatAdapter: ChatAdapter, ChatLiveUpdating, ChatTyping, ChatSt
     private(set) var chosenModel: String?
     /// The model the chat works with.
     var model: String? { chosenModel ?? models?.current }
-    var offersModels: Bool { ProjectsAgent.coding.contains(agent) && !isSubagent }
+    var offersModels: Bool { agent.worksInProjects && !isSubagent }
 
     @ObservationIgnored let network = ChatNetwork.agent
     @ObservationIgnored let key: String

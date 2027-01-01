@@ -2,6 +2,7 @@
 import Foundation
 import Observation
 import SystemConfiguration
+import UniformTypeIdentifiers
 import PiAI
 import PiTools
 import StupidAgentCore
@@ -300,13 +301,30 @@ final class Host {
             session = try open(Conversation(folder: try Self.folder(folder)))
         }
         if let model, !model.isEmpty { try await use(model: model, in: session) }
-        guard let entryId = session.send(text) else {
+        let attachments = try (params["files"]?.arrayValue ?? []).map(Self.attachment)
+        guard let entryId = try session.send(text, attachments: attachments) else {
             throw HostError(session.notice ?? "Expected a message")
         }
         guard let entry = session.entries.enumerated().first(where: { $1.id == entryId }) else {
             throw HostError("The message didn't show in the chat")
         }
         return Sent(id: session.conversation.id.uuidString, entry: row(entry.element, order: entry.offset))
+    }
+
+    /// A file sent with a message, `{path, name}`: saved in the chat's folder's `attachments` as on the iPhone, and
+    /// given to the model too when it's an image the model takes.
+    private static func attachment(_ file: JSONValue) throws -> MessageAttachment {
+        guard let path = file["path"]?.stringValue, path.hasPrefix("/") else { throw HostError("A file needs an absolute path") }
+        let name = file["name"]?.stringValue ?? URL(fileURLWithPath: path).lastPathComponent
+        let data: Data
+        do {
+            data = try Data(contentsOf: URL(fileURLWithPath: path))
+        } catch {
+            throw HostError("Couldn't read \(name): \(error.localizedDescription)")
+        }
+        let image = MessageAttachment.imageType(of: name)
+        let type = image ?? UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        return MessageAttachment(data: data, mimeType: type, filename: name, isImage: image != nil)
     }
 
     private func answer(id: UUID, request: String, choice: String) throws {

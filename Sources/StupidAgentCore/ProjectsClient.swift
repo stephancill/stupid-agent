@@ -149,21 +149,26 @@ public enum ProjectChoice: Hashable, Sendable {
 }
 
 public enum ProjectsAgent: String, CaseIterable, Decodable, Sendable {
-    case claude, opencode, hermes
+    /// `stupid` is this app's own agent, run on a Mac by its host program.
+    case claude, opencode, stupid, hermes
 
-    /// The agents that work in a project's folder.
+    /// The agents that work in a project's folder, for an instance that doesn't say which agents it has.
     public static let coding: [ProjectsAgent] = [.claude, .opencode]
+
+    /// Whether it works in a project's folder.
+    public var worksInProjects: Bool { self != .hermes }
 
     /// Whether its chats can be deleted from here. OpenCode's API has no way to.
     public var canDelete: Bool { self != .opencode }
 
     /// Whether the user's messages in its chats can be edited and forked from here.
-    public var canRewind: Bool { Self.coding.contains(self) }
+    public var canRewind: Bool { self == .claude || self == .opencode }
 
     public var name: String {
         switch self {
         case .claude: "Claude Code"
         case .opencode: "OpenCode"
+        case .stupid: "stupid agent"
         case .hermes: "Hermes"
         }
     }
