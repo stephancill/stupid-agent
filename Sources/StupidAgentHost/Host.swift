@@ -34,6 +34,11 @@ final class Host {
     /// Sessions with a change not yet announced; changes within a moment go out as one event.
     private var changed: Set<UUID> = []
     private var listedModels: [ModelAccount: [ListedModel]] = [:]
+    /// Lists being fetched, and when an account's list last failed.
+    private var listings: [ModelAccount: Task<[ListedModel], Error>] = [:]
+    private var failedListings: [ModelAccount: Date] = [:]
+    /// Accounts whose running fetch was already waited for in vain: later asks don't wait for it again.
+    private var slowListings: Set<ModelAccount> = []
     private let catalogStore: ModelCatalogStore
 
     init(home: URL) {
@@ -86,6 +91,7 @@ final class Host {
 
     /// Reads requests from stdin until it closes, then exits.
     func serve() {
+        prefetchModels()
         Thread.detachNewThread {
             while let line = readLine(strippingNewline: true) {
                 guard !line.isEmpty else { continue }
@@ -358,31 +364,75 @@ final class Host {
         return accounts
     }
 
+    /// An account's models: from this launch's list, else fetched once however many ask meanwhile.
     private func listed(on account: ModelAccount) async throws -> [ListedModel] {
         if let listed = listedModels[account] { return listed }
-        let listed = try await fetchModels(settings: settings, account: account, bearer: try await credentials.bearer(for: account))
-        listedModels[account] = listed
+        return try await listing(account).value
+    }
+
+    /// The fetch of an account's list, started unless one is running. It keeps the list when it arrives, however
+    /// late, and remembers a failure, so a server that doesn't answer is tried again only after `retryAfter`.
+    private func listing(_ account: ModelAccount) -> Task<[ListedModel], Error> {
+        if let running = listings[account] { return running }
+        let task = Task { [settings, credentials] in
+            defer {
+                listings[account] = nil
+                slowListings.remove(account)
+            }
+            do {
+                let listed = try await fetchModels(settings: settings, account: account, bearer: try await credentials.bearer(for: account))
+                listedModels[account] = listed
+                failedListings[account] = nil
+                return listed
+            } catch {
+                failedListings[account] = Date()
+                log("Couldn't list \(settings.name(of: account))'s models: \(error.localizedDescription)")
+                throw error
+            }
+        }
+        listings[account] = task
+        return task
+    }
+
+    /// How long a list's slowest account is waited for when the models are asked for, and how long an account whose
+    /// list failed is left out.
+    private static let listWait = Duration.seconds(5)
+    private static let retryAfter: TimeInterval = 5 * 60
+
+    /// Starts fetching every account's list, so the first to ask doesn't wait.
+    func prefetchModels() {
+        for account in accounts where listedModels[account] == nil { _ = listing(account) }
+    }
+
+    /// An account's list if it comes within `listWait`; nil when it doesn't, or failed lately.
+    private func listedInTime(_ account: ModelAccount) async -> [ListedModel]? {
+        if let listed = listedModels[account] { return listed }
+        if let failed = failedListings[account], Date().timeIntervalSince(failed) < Self.retryAfter { return nil }
+        if listings[account] != nil, slowListings.contains(account) { return nil }
+        let task = listing(account)
+        // Whichever comes first: the list, or the end of the wait. The fetch goes on either way, to keep its list.
+        let listed: [ListedModel]? = await withCheckedContinuation { continuation in
+            let answer = FirstAnswer(continuation)
+            Task { answer.give(try? await task.value) }
+            Task {
+                try? await Task.sleep(for: Self.listWait)
+                answer.give(nil)
+            }
+        }
+        if listed == nil, listings[account] != nil { slowListings.insert(account) }
         return listed
     }
 
-    /// Every account's models, with the session's model or, without one, the one new chats start with.
+    /// Every account's models, with the session's model or, without one, the one new chats start with. An account whose
+    /// list is slow or failed lately is left out rather than holding up the rest.
     private func models(id: UUID?) async throws -> ModelList {
         let accounts = accounts
-        // All at once: a server that doesn't answer holds up only its own list.
-        let lists = await withTaskGroup(of: (Int, [ListedModel]).self) { group in
+        var lists: [Int: [ListedModel]] = [:]
+        await withTaskGroup(of: (Int, [ListedModel]?).self) { group in
             for (index, account) in accounts.enumerated() {
-                group.addTask {
-                    do {
-                        return (index, try await self.listed(on: account))
-                    } catch {
-                        await log("Couldn't list \(self.settings.name(of: account))'s models: \(error.localizedDescription)")
-                        return (index, [])
-                    }
-                }
+                group.addTask { (index, await self.listedInTime(account)) }
             }
-            var lists: [Int: [ListedModel]] = [:]
             for await (index, list) in group { lists[index] = list }
-            return lists
         }
         let models = accounts.enumerated().flatMap { index, account in
             let group = settings.name(of: account)
@@ -426,6 +476,22 @@ final class Host {
         print("Accounts: \(accounts.map { settings.name(of: $0) }.joined(separator: ", "))")
         print("Model for new chats: \(settings.modelId.isEmpty ? "none" : Self.modelId(account: settings.account, model: settings.modelId))")
         print("Saved chats: \(store.list().count)")
+    }
+}
+
+/// Resumes a continuation with the first value given, and ignores the rest.
+private final class FirstAnswer<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Never>?
+
+    init(_ continuation: CheckedContinuation<Value, Never>) { self.continuation = continuation }
+
+    func give(_ value: Value) {
+        let waiting = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        waiting?.resume(returning: value)
     }
 }
 

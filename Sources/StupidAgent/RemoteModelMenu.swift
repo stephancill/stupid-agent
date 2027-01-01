@@ -89,6 +89,8 @@ struct RemoteModelPicker: View {
     let choose: (RemoteModel) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    /// The providers the filter pills show; none selected shows every one.
+    @State private var shownGroups: Set<String> = []
 
     private var matches: [RemoteModel] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -96,10 +98,17 @@ struct RemoteModelPicker: View {
         return models.models.filter { $0.name.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query) }
     }
 
+    /// Every provider, in the order the connection lists them, for the filter pills.
+    private var allGroups: [String] {
+        var names: [String] = []
+        for model in models.models where !names.contains(model.group ?? "") { names.append(model.group ?? "") }
+        return names
+    }
+
     /// The models by provider, in the order the connection lists them.
     private var groups: [(name: String, models: [RemoteModel])] {
         var groups: [(name: String, models: [RemoteModel])] = []
-        for model in matches {
+        for model in matches where shownGroups.isEmpty || shownGroups.contains(model.group ?? "") {
             let name = model.group ?? ""
             if let index = groups.firstIndex(where: { $0.name == name }) {
                 groups[index].models.append(model)
@@ -113,6 +122,21 @@ struct RemoteModelPicker: View {
     var body: some View {
         NavigationStack {
             List {
+                if allGroups.count > 1 {
+                    // As in Choose Model… for chats here: a header, out by its inset, so the pills reach the edges.
+                    Section {} header: {
+                        FilterPillBar(selection: $shownGroups) {
+                            ForEach(allGroups, id: \.self) { name in
+                                FilterPill(filter: name, selection: $shownGroups) {
+                                    Text(name)
+                                }
+                            }
+                        }
+                        .textCase(nil)
+                        .padding(.horizontal, -16)
+                    }
+                    .listSectionSpacing(.compact)
+                }
                 ForEach(groups, id: \.name) { group in
                     Section(group.name) {
                         ForEach(group.models) { model in
@@ -142,7 +166,7 @@ struct RemoteModelPicker: View {
                 }
             }
             .overlay {
-                if matches.isEmpty {
+                if groups.isEmpty {
                     ContentUnavailableView.search(text: query)
                 }
             }
