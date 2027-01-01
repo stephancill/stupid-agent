@@ -64,7 +64,7 @@ final class LiveConnection: Identifiable {
 
     /// What the agent is doing in a session now; nil when it isn't, or the connection can't say.
     func work(in session: ProjectsPastSession) -> ChatWork? {
-        guard status == .live else { return nil }
+        guard status == .live, hasCurrentState else { return nil }
         return state?.working?.first { $0.id == session.id }?.work
     }
 
@@ -87,7 +87,7 @@ final class LiveConnection: Identifiable {
 }
 
 /// The connected stupid projects instances. Streams run only while a screen that shows their
-/// state is open and the app is active.
+/// state is open (the chat list, whatever is pushed over it) and the app is active.
 @MainActor @Observable
 final class ProjectsStore {
     private(set) var connections: [LiveConnection]

@@ -209,16 +209,20 @@ struct ConversationsView: View {
             }
         }
         .refreshable { await model.projects.refreshSessions() }
+        // Followed while a chat is open too: a new stream's first state takes the computer seconds, and the
+        // list would show no chat working until then.
+        .task(id: scenePhase == .active) {
+            if scenePhase == .active { model.projects.start(for: followerId) }
+        }
+        .onChange(of: scenePhase == .background) { _, isAway in
+            if isAway { model.projects.stop(for: followerId) }
+        }
         .task(id: isOnList && scenePhase == .active) {
             guard isOnList, scenePhase == .active else { return }
             // A launch passes through the list on its way to a new chat.
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled else { return }
-            model.projects.start(for: followerId)
             await model.projects.refreshSessions()
-        }
-        .onChange(of: !isOnList || scenePhase == .background) { _, isAway in
-            if isAway { model.projects.stop(for: followerId) }
         }
         .navigationTitle("Chats")
         .toolbar {
