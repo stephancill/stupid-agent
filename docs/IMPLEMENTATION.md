@@ -928,3 +928,6 @@ API key.
 - Build 53 (1.0.0, 2027-01-02) shows what a computer's models support in Choose Model… (thinking and images, with
   stupid projects 0.9.1), with the same rows as the list for chats here. Shipped locally from a clean worktree; `VALID`
   and in internal TestFlight (`IN_BETA_TESTING`).
+- Build 54 (1.0.0, 2027-01-02) marks chats with something unread (a dot before the avatar, as in Messages) and lists
+  working and unread chats first under Active. Shipped by the TestFlight workflow; `VALID` and in internal TestFlight
+  (`IN_BETA_TESTING`).
