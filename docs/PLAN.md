@@ -47,7 +47,7 @@ device. The tool set grows over time.
   `docs/IMPLEMENTATION.md` § The agent on a Mac). Open:
   - ship it: release a stupid projects version with the adapter, restart it on the Mac, and a TestFlight build; then
     try a chat from the phone end to end
-  - try manual review on the Mac: a request reaching the phone, and Allow and Deny
+  - try manual review on the phone's chat screen (Allow and Deny work through stupid projects' API)
   - saved secrets in the Mac shell: refused for now, since nothing keeps a secret to its hosts there
   - stop what a command leaves running in the background when the command stops
   - a full reply on the simulator (its saved key had expired when this was checked)
