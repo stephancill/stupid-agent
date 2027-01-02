@@ -588,25 +588,28 @@ struct ConversationRow: View {
                             .foregroundStyle(.tertiary)
                     }
                 }
-                // An empty string takes no lines, even reserved, so the row would grow when text arrives.
-                Text(Self.nonEmpty(work?.text ?? preview))
-                    .font(.subheadline)
-                    .foregroundStyle(isRunning ? .primary : .secondary)
-                    .lineLimit(2, reservesSpace: true)
-                    .glimmering(isRunning)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    // An empty string takes no lines, even reserved, so the row would grow when text arrives.
+                    Text(Self.nonEmpty(work?.text ?? preview))
+                        .font(.subheadline)
+                        .foregroundStyle(isRunning ? .primary : .secondary)
+                        .lineLimit(2, reservesSpace: true)
+                        .glimmering(isRunning)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    // Under the time, on the preview's first line, where chatkit's lists put the unread count. Not
+                    // while the agent works, which the row shows.
+                    if isUnread, !isRunning {
+                        Circle()
+                            .fill(.tint)
+                            .frame(width: 12, height: 12)
+                            // Centered on the line's lowercase letters.
+                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+                            .accessibilityLabel("Unread")
+                    }
+                }
             }
         }
         .padding(.vertical, 4)
-        // As in Messages: a dot in the margin before the avatar. Not while the agent works, which the row shows.
-        .overlay(alignment: .leading) {
-            if isUnread, !isRunning {
-                Circle()
-                    .fill(.tint)
-                    .frame(width: 10, height: 10)
-                    .offset(x: -14)
-                    .accessibilityLabel("Unread")
-            }
-        }
         .contentShape(Rectangle())
     }
 
