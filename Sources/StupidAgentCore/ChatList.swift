@@ -159,6 +159,20 @@ public struct ReadChats: Codable, Hashable, Sendable {
     public mutating func forget(id: String) {
         dates[id] = nil
     }
+
+    /// The dates the user's other devices need: those of chats on connections, which every device lists, and not
+    /// conversations on this device, which others don't have. The most recent `limit`, to stay within the room iCloud
+    /// key-value storage gives.
+    public func synced(limit: Int = 2000) -> [String: Date] {
+        let remote = dates.filter { UUID(uuidString: $0.key) == nil }
+        guard remote.count > limit else { return remote }
+        return Dictionary(uniqueKeysWithValues: remote.sorted { $0.value > $1.value }.prefix(limit).map { ($0.key, $0.value) })
+    }
+
+    /// Takes another device's reads: the later date for each chat. `since` stays this device's.
+    public mutating func merge(_ other: [String: Date]) {
+        dates.merge(other) { max($0, $1) }
+    }
 }
 
 /// The chat list in two parts: chats that need a look, because their agent is at work or they have something unread,

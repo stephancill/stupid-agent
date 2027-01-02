@@ -101,6 +101,27 @@ import Testing
         #expect(read.isUnread(replied))
     }
 
+    @Test func readChatsSyncAcrossDevices() {
+        let local = ChatListItem.conversation(conversation("A", at: 30))
+        let remote = ChatListItem.remote(chat("1", at: 30))
+        var phone = ReadChats(since: Date(timeIntervalSince1970: 20))
+        var iPad = ReadChats(since: Date(timeIntervalSince1970: 20))
+        phone.read(local, now: Date(timeIntervalSince1970: 40))
+        phone.read(remote, now: Date(timeIntervalSince1970: 40))
+        // Only chats on connections: the other device doesn't have this one's conversations.
+        #expect(Array(phone.synced().keys) == [remote.id])
+        iPad.merge(phone.synced())
+        #expect(!iPad.isUnread(remote))
+        // An earlier read from elsewhere doesn't undo a later one here.
+        iPad.read(id: remote.id, now: Date(timeIntervalSince1970: 50))
+        iPad.merge([remote.id: Date(timeIntervalSince1970: 35)])
+        #expect(iPad.dates[remote.id] == Date(timeIntervalSince1970: 50))
+        // The most recent reads when there are too many.
+        var many = ReadChats()
+        for index in 0..<5 { many.read(id: "c \(index)", now: Date(timeIntervalSince1970: Double(index))) }
+        #expect(Set(many.synced(limit: 2).keys) == ["c 3", "c 4"])
+    }
+
     @Test func activeSection() {
         let items = [ChatListItem.remote(chat("1", at: 30)), .remote(chat("2", at: 20)), .remote(chat("3", at: 10))]
         let sections = chatListSections(items) { $0.id != "c 2" }

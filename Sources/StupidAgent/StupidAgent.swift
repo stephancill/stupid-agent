@@ -132,10 +132,12 @@ final class AppModel {
         )
     }
 
-    /// When the user last read each chat, here and on connections. Kept on this iPhone, like the archive.
+    /// When the user last read each chat, here and on connections. Reads of chats on connections sync to the user's
+    /// other devices through iCloud key-value storage.
     private(set) var readChats: ReadChats = AppModel.loadReadChats()
 
     private static let readChatsKey = "readChats"
+    private var readChatsObserver: NSObjectProtocol?
 
     private static func loadReadChats() -> ReadChats {
         // From the first launch that keeps them, so the chats from before don't all arrive unread.
@@ -169,9 +171,41 @@ final class AppModel {
     private func saveReadChats() {
         do {
             UserDefaults.standard.set(try JSONEncoder().encode(readChats), forKey: Self.readChatsKey)
+            let cloud = NSUbiquitousKeyValueStore.default
+            let synced = readChats.synced()
+            guard synced != syncedReadChats(in: cloud) else { return }
+            cloud.set(try JSONEncoder().encode(synced), forKey: Self.readChatsKey)
         } catch {
             fatalError("Couldn't save which chats were read: \(error)")
         }
+    }
+
+    private func syncedReadChats(in cloud: NSUbiquitousKeyValueStore) -> [String: Date] {
+        guard let data = cloud.data(forKey: Self.readChatsKey) else { return [:] }
+        do {
+            return try JSONDecoder().decode([String: Date].self, from: data)
+        } catch {
+            fatalError("Couldn't read which chats were read on your other devices: \(error)")
+        }
+    }
+
+    /// Takes the reads from the user's other devices, now and as they come, and gives them this one's.
+    private func syncReadChats() {
+        let cloud = NSUbiquitousKeyValueStore.default
+        readChatsObserver = NotificationCenter.default.addObserver(
+            forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: cloud, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.mergeSyncedReadChats() }
+        }
+        cloud.synchronize()
+        mergeSyncedReadChats()
+    }
+
+    private func mergeSyncedReadChats() {
+        var merged = readChats
+        merged.merge(syncedReadChats(in: .default))
+        if merged != readChats { readChats = merged }
+        saveReadChats()
     }
 
     func archive(_ item: ChatListItem) {
@@ -224,6 +258,7 @@ final class AppModel {
         }
         credentials = Credentials(store: settingsStore)
         conversations = store.list()
+        syncReadChats()
         // Chats here never miss an update: each adapter writes the whole session as its chat opens. Without this, closing
         // one chat (a fork, a subagent's) makes the kit take the open one's stored messages for outdated, and its next
         // message shows alone.

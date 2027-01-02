@@ -6,6 +6,8 @@ infoPath: Info.plist
 entitlementsPath: App.entitlements
 # deviceFamily: iphone
 capabilities:
+  - entitlementKey: com.apple.developer.ubiquity-kvstore-identifier
+    type: ICLOUD
   - entitlementKey: com.apple.security.application-groups
     type: APP_GROUPS
 iconPath: Resources/AppIcon.png
