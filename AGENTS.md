@@ -115,6 +115,7 @@ Sources/
     BrowserScripts.swift  # The browser's page scripts: snapshot with refs, click, type, select, scroll
     IOSAPITool.swift      # ios_api: Objective-C runtime lookup with NativeScript's JavaScript names
     TitleGenerator.swift  # Short conversation titles from the first message
+    ThisDevice.swift      # The device's name in what the agent reads: iPhone, iPad or Mac
     OnDeviceModel.swift   # The on-device model, when it's used, LFM3's chat format and output parsing
 Tests/StupidAgentCoreTests/
 scripts/
