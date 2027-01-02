@@ -176,7 +176,7 @@ run-skill <skill> scripts/<file> [args]
 
 Each file is checked for safety when it's saved with write or edit.
 
-## JavaScript (.js): runs on every iPhone
+## JavaScript (.js): runs everywhere the app does
 
 It runs like a saved command (the commands skill describes them), in the app, not in Node or a browser: there is no \
 require, import, process or fetch.
@@ -202,7 +202,7 @@ return String(Math.round((to - from) / 86400000));
 ## Python, shell and others: only with Linux
 
 If your shell tool has a linux program, run-skill runs .py files with python3, .sh files with sh, and any file that \
-starts with a line such as #!/usr/bin/env node with the program it names. Without it they don't run on the iPhone, so \
+starts with a line such as #!/usr/bin/env node with the program it names. Without it they don't run on the \(ThisDevice.name), so \
 prefer JavaScript for a skill that should work everywhere, and say in compatibility when it needs Linux.
 
 - The programs have to be installed first, in a separate command: linux 'apk add python3'. Say so in SKILL.md. Linux \

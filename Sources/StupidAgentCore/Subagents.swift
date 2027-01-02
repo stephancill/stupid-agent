@@ -167,7 +167,7 @@ func subagentPrompt(type: SubagentType, workspaceName: String, computer: (name: 
         "\(computer.name)". You work in \(computer.project): paths you give the tools are relative to it.
         """
     } ?? """
-        You are an agent that stupid agent, the assistant on the user's iPhone, started to do one task. You can use the \
+        You are an agent that stupid agent, the assistant on the user's \(ThisDevice.name), started to do one task. You can use the \
         user's workspace, a folder the user also sees in the Files app as "\(workspaceName)".
         """
     return """

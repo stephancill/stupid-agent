@@ -14,9 +14,15 @@ import SwiftUI
 
 @main
 struct StupidAgentApp: App {
-    @State private var model = AppModel()
+    @State private var model: AppModel
     @State private var alarms = AlarmScheduler.shared
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        // Before the model makes any prompt or tool, which name the device.
+        ThisDevice.name = deviceName
+        _model = State(initialValue: AppModel())
+    }
 
     var body: some Scene {
         WindowGroup {

@@ -71,27 +71,27 @@ func chatsTool(directory: (any ChatDirectory)?, caller: ChatCaller?, connections
         name: chatsToolName,
         label: "Chats",
         description: """
-        Start and work with the user's other chats, the ones in their chat list: chats with you on this iPhone, and \
+        Start and work with the user's other chats, the ones in their chat list: chats with you on this \(ThisDevice.name), and \
         with coding agents (Claude Code, OpenCode) and Hermes on connections, the machines connected in \
         Settings → Connections. Each chat works on its own and the user can open it. For help with a task of this chat, \
         use subagent instead. An id says where a chat is: iphone/… or <connection>/<agent>/…. Actions:
-        - list: this iPhone and every connection, with their latest chats and what is working or waiting. With \
-        connection (a name, or iPhone), more of its chats, and a connection's projects (with their paths); project \
+        - list: this \(ThisDevice.name) and every connection, with their latest chats and what is working or waiting. With \
+        connection (a name, or \(ThisDevice.name)), more of its chats, and a connection's projects (with their paths); project \
         (a path) for one project's; cursor for the next page.
         - read: a chat's messages, the newest page; cursor for earlier ones. Also what it's doing now.
-        - start: a new chat with message. On this iPhone unless you pass connection, which needs agent and can work in \
+        - start: a new chat with message. On this \(ThisDevice.name) unless you pass connection, which needs agent and can work in \
         project (an existing project's path), new_project (a folder name to create) or neither (a scratch folder). \
         Hermes has no projects.
         - send: a message to chat id. One that is working reads it between steps.
-        start and send take files: workspace paths of files to send with the message. A chat on this iPhone shares \
+        start and send take files: workspace paths of files to send with the message. A chat on this \(ThisDevice.name) shares \
         your workspace and gets the paths; a chat on a connection gets copies on that computer.
         - wait: wait for chat id to finish its turn, or for the first of ids to.
         - answer: answer the permission request a chat on a connection waits on, with request (its id) and one of its \
-        choices. On this iPhone only the user can.
+        choices. On this \(ThisDevice.name) only the user can.
         - stop: stop what chat id is doing.
         - models: the models an agent on a connection can use (Claude Code and OpenCode); pass one as model to start or send.
         - save_file: save a file a message in chat id lists (file: its id, shown after its name) in the workspace's \
-        attachments folder, to open or send on. Chats on this iPhone name workspace paths instead.
+        attachments folder, to open or send on. Chats on this \(ThisDevice.name) name workspace paths instead.
         start, send and answer wait for the turn to end, up to timeout seconds (default 300, at most 1800), and return \
         the reply; pass wait: false to return at once, then use wait or read. To have several chats work at the same \
         time, start them with wait: false and wait with ids. The chat sees only your message, so say everything it needs.
@@ -100,7 +100,7 @@ func chatsTool(directory: (any ChatDirectory)?, caller: ChatCaller?, connections
             "action": ["type": "string", "enum": ["list", "read", "start", "send", "wait", "answer", "stop", "models", "save_file"]],
             "id": ["type": "string", "description": "A chat's id"],
             "ids": ["type": "array", "items": ["type": "string"], "description": "For wait: several chats' ids"],
-            "connection": ["type": "string", "description": "A connection's name from list, or iPhone"],
+            "connection": ["type": "string", "description": .string("A connection's name from list, or \(ThisDevice.name)")],
             "agent": ["type": "string", "enum": .array(ProjectsAgent.allCases.map { .string($0.rawValue) })],
             "message": ["type": "string"],
             "files": ["type": "array", "items": ["type": "string"], "description": "Workspace paths of files to send with the message"],
@@ -203,7 +203,10 @@ private struct ChatAction {
 
     // MARK: Which chat, which host
 
-    private static let localNames: Set<String> = ["iphone", "this iphone"]
+    private static var localNames: Set<String> {
+        let name = ThisDevice.name.lowercased()
+        return ["iphone", "this iphone", name, "this \(name)"]
+    }
 
     /// The host and the chat's id there. A bare id is a conversation's, as the `conversations` tool lists them.
     private func chat(_ id: String) throws -> (host: any ChatHost, chat: String) {

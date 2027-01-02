@@ -63,7 +63,7 @@ struct LocalChatHost: ChatHost {
     let caller: ChatCaller
 
     var key: String { "iphone" }
-    var name: String { "This iPhone" }
+    var name: String { "This \(ThisDevice.name)" }
 
     func explain(_ error: any Error) -> any Error { error }
 
@@ -100,11 +100,11 @@ struct LocalChatHost: ChatHost {
 
     func overview() async -> String {
         let (text, next) = await lines(from: 0, limit: 5)
-        return "# \(name)\n\(text)" + (next == nil ? "" : "\n[More with connection: iPhone]")
+        return "# \(name)\n\(text)" + (next == nil ? "" : "\n[More with connection: \(ThisDevice.name)]")
     }
 
     func list(project: String?, cursor: String?) async throws -> String {
-        guard project == nil else { throw ChatsError("Chats on this iPhone have no projects.") }
+        guard project == nil else { throw ChatsError("Chats on this \(ThisDevice.name) have no projects.") }
         guard let start = cursor.map({ Int($0) }) ?? 0, start >= 0 else { throw ChatsError("\(cursor ?? "") isn't a cursor from list.") }
         let (text, next) = await lines(from: start, limit: 30)
         return text + (next.map { "\n\n[Older chats: cursor \($0)]" } ?? "")
@@ -127,26 +127,26 @@ struct LocalChatHost: ChatHost {
 
     @MainActor func start(_ request: ChatStart) async throws -> (chat: String, about: String) {
         guard request.agent == nil, request.project == nil, request.newProject == nil, request.model == nil else {
-            throw ChatsError("Chats on this iPhone take no agent, project or model. Pass connection for one on a connection.")
+            throw ChatsError("Chats on this \(ThisDevice.name) take no agent, project or model. Pass connection for one on a connection.")
         }
         let caller = try callerSession()
         let session = try directory.newChat()
         try session.send(request.message, files: request.files, from: caller)
         directory.chatStarted()
-        return (session.conversation.id.uuidString, "Started a chat on this iPhone.")
+        return (session.conversation.id.uuidString, "Started a chat on this \(ThisDevice.name).")
     }
 
     @MainActor func send(_ message: String, files: [ChatFile], to chat: String, model: String?, takeOver _: Bool) async throws {
-        guard model == nil else { throw ChatsError("The user chooses the model of chats on this iPhone.") }
+        guard model == nil else { throw ChatsError("The user chooses the model of chats on this \(ThisDevice.name).") }
         try session(chat).send(message, files: files, from: callerSession())
     }
 
     func saveFile(_: String, from _: String, in _: Workspace) async throws -> String {
-        throw ChatsError("Chats on this iPhone share your workspace: their files are at the paths they name.")
+        throw ChatsError("Chats on this \(ThisDevice.name) share your workspace: their files are at the paths they name.")
     }
 
     @MainActor func answer(_: String, request _: String, choice _: String) async throws {
-        throw ChatsError("Only the user can allow what a chat on this iPhone asks, in that chat.")
+        throw ChatsError("Only the user can allow what a chat on this \(ThisDevice.name) asks, in that chat.")
     }
 
     @MainActor func stop(_ chat: String) async throws {
@@ -154,7 +154,7 @@ struct LocalChatHost: ChatHost {
     }
 
     func models(agent _: String?, chat _: String?) async throws -> String {
-        throw ChatsError("The user chooses the model of chats on this iPhone.")
+        throw ChatsError("The user chooses the model of chats on this \(ThisDevice.name).")
     }
 
     // MARK: Waiting

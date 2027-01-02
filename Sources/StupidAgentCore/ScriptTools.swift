@@ -31,9 +31,9 @@ public let iosToolName = "ios"
 public func iosTool(runtime: any ScriptRuntime) -> AgentTool {
     AgentTool(
         name: iosToolName,
-        label: "Run on iPhone",
+        label: "Run on \(ThisDevice.name)",
         description: """
-        Run JavaScript on the iPhone with access to the iOS SDK through NativeScript: any Objective-C class, method, \
+        Run JavaScript on the \(ThisDevice.name) with access to the iOS SDK through NativeScript: any Objective-C class, method, \
         constant and C function, such as UIDevice, CLLocationManager, EKEventStore, UNUserNotificationCenter, \
         NSFileManager, NSUserDefaults or sqlite3_open. Say what the run does in purpose, which the user sees, and do \
         everything a request needs in one run rather than several. \

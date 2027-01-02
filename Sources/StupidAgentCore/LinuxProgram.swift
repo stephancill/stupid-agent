@@ -43,7 +43,7 @@ enum LinuxSecrets {
 func linuxProgram(machine: any LinuxMachine, secrets: SecretStore? = nil) -> ShellProgram {
     ShellProgram(
         name: "linux", usage: "linux 'command' | linux --reset",
-        summary: "run a command as root in an Alpine Linux machine on this iPhone, with pipes, variables and real "
+        summary: "run a command as root in an Alpine Linux machine on this \(ThisDevice.name), with pipes, variables and real "
             + "programs: install them with apk add (git, nodejs, npm, python3, build-base). It starts in "
             + "\(LinuxFolder.guestPath), which is the workspace's \(LinuxFolder.name)/ folder and the only part of the "
             + "workspace it sees. It's slow, so raise timeout for installs and builds. Start a server with "

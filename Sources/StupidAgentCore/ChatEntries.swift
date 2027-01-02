@@ -112,7 +112,7 @@ public struct ToolCallItem: Hashable, Sendable {
         case "web_fetch": "Fetch"
         case "javascript": "Run JavaScript"
         case shellToolName: "Run"
-        case iosToolName: "Run on iPhone:"
+        case iosToolName: "Run on \(ThisDevice.name):"
         case showViewToolName: "Show view"
         case useViewToolName: "View:"
         case previewWidgetToolName: "Preview widget"

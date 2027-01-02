@@ -120,7 +120,7 @@ func runSkillProgram(workspace: Workspace, runtime: (any ScriptRuntime)?, linux:
             return SavedCommand.output(of: try await runtime.run(source: try script.scriptSource(), timeout: .seconds(invocation.timeout)))
         case let .linux(interpreter):
             guard let linux else {
-                throw ShellError("\(runSkillProgramName): \(script.path) needs \(interpreter), which this iPhone doesn't have. "
+                throw ShellError("\(runSkillProgramName): \(script.path) needs \(interpreter), which this \(ThisDevice.name) doesn't have. "
                     + "Do what it does with your own tools, or copy it to a computer the user reaches with scp and run it there with ssh.")
             }
             let notes = LinuxNotes()

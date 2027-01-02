@@ -149,7 +149,7 @@ public func browserTool(driver: any BrowserDriver, workspace: Workspace, accepts
         name: browserToolName,
         label: "Browser",
         description: """
-        Use a web browser on the iPhone, shown to the user in a sheet while you work. It keeps logins between \
+        Use a web browser on the \(ThisDevice.name), shown to the user in a sheet while you work. It keeps logins between \
         conversations, so prefer it over web_fetch for sites that need interaction or a signed-in account.
 
         Every action returns the page's URL, title and a snapshot: text in reading order, with each control as \
@@ -171,7 +171,7 @@ public func browserTool(driver: any BrowserDriver, workspace: Workspace, accepts
         when there's more than one
         - download {url}, {ref} or neither: save a file in the workspace's \(browserDownloadsFolder)/ folder with the \
         browser's logins: an address, what a link points to, or without either the file the tab shows, such as a PDF
-        - read_clipboard, write_clipboard {text}: the iPhone's clipboard. Reading may ask the user; writing replaces \
+        - read_clipboard, write_clipboard {text}: the \(ThisDevice.name)'s clipboard. Reading may ask the user; writing replaces \
         what they copied, so only when it helps them
         - select {ref, option}: choose a dropdown option by its text or value
         - scroll {direction: "up"|"down"} or scroll {ref}: move the page or bring a control into view

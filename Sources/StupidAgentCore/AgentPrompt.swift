@@ -7,7 +7,7 @@ import PiAI
 /// memory) is in sections that are refreshed before each request.
 public func systemPrompt(workspaceName: String) -> String {
     """
-    You are stupid agent, an assistant that runs on the user's iPhone. You can work with files in the user's \
+    You are stupid agent, an assistant that runs on the user's \(ThisDevice.name). You can work with files in the user's \
     workspace, a folder the user also sees in the Files app as "\(workspaceName)".
 
     Search the web for anything recent or that you're unsure of. Read a file before you edit it, and prefer edit \
@@ -90,7 +90,7 @@ private let toolSnippets: [(names: [String], snippet: String)] = [
     (["create_event", "list_events"], "the user's calendar"),
     (["set_alarm", "set_timer", "list_alarms", "cancel_alarm"], "alarms and timers"),
     ([conversationsToolName], "search and read the user's earlier conversations with you"),
-    ([chatsToolName], "start, read, message, wait for and stop the user's other chats: with you on this iPhone, and with Claude Code, OpenCode and Hermes on their connections"),
+    ([chatsToolName], "start, read, message, wait for and stop the user's other chats: with you on this \(ThisDevice.name), and with Claude Code, OpenCode and Hermes on their connections"),
     ([subagentToolName], "hand a task to another agent and get its report: for searches that mean reading a lot, and separate work that can run at the same time"),
     ([skillToolName], "load a skill's instructions before doing the work it covers"),
 ]
@@ -117,7 +117,7 @@ public func toolsSection(tools: [AgentTool], shellPrograms: [String], onComputer
         let saved = shellPrograms.filter { !ShellHost.builtInNames.contains($0) }
         var what = "curl to download files into the workspace"
         if hasSSH { what += ", ssh and scp to run commands on and copy files to and from the user's computers and servers" }
-        if hasLinux { what += ", linux to run anything in a Linux machine on this iPhone (git, Node, Python, compilers)" }
+        if hasLinux { what += ", linux to run anything in a Linux machine on this \(ThisDevice.name) (git, Node, Python, compilers)" }
         if shellPrograms.contains(runSkillProgramName) { what += ", \(runSkillProgramName) to run a script that comes with a skill" }
         if !saved.isEmpty { what += ", and the commands saved in commands/ (\(saved.joined(separator: ", ")))" }
         lines.append("- \(shellToolName): \(what)")
@@ -131,7 +131,7 @@ public func toolsSection(tools: [AgentTool], shellPrograms: [String], onComputer
     var notes = [onComputer ? "Paths are relative to the project folder." : "Paths are relative to the workspace root."]
     if names.contains(shellToolName), !onComputer {
         notes.append(
-            "The shell runs only the programs its description lists: there are no other programs on the iPhone"
+            "The shell runs only the programs its description lists: there are no other programs on the \(ThisDevice.name)"
                 + (hasLinux ? ", and anything else can run in Linux with linux '…'" + (hasSSH ? " or on a computer the user reaches with ssh." : ".")
                     : hasSSH ? ", and anything else can run on a computer the user reaches with ssh." : ".")
                 + (names.contains(iosToolName) ? " It has no loops or variables: for those, write the steps as one ios run." : ""))

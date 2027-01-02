@@ -160,7 +160,7 @@ func shellToolDescription(programs: [ShellProgram]) -> String {
         send it in the chat.
         """ : ""
     return """
-        Run a command line on the iPhone. Only these programs exist:
+        Run a command line on the \(ThisDevice.name). Only these programs exist:
         \(listing)
         Commands can be joined with ;, && and ||, and output redirected with > file, >> file, 2>&1 and > /dev/null. \
         There are no pipes, variables, globs or other programs here\(remote ? ", but anything inside quotes after ssh runs in the remote computer's shell" : "")\(linux ? ", and anything inside quotes after linux runs in Linux's shell" : ""). \
@@ -292,7 +292,7 @@ public struct ShellRunner: Sendable {
         let hint = switch name {
         case "sh", "bash", "zsh", "sudo", "cd", "export":
             programs["linux"] != nil ? " Run it in Linux with linux '…'."
-                : programs["ssh"] != nil ? " The iPhone has no shell: run it on a computer with ssh user@host '…'." : " The iPhone has no shell."
+                : programs["ssh"] != nil ? " The \(ThisDevice.name) has no shell: run it on a computer with ssh user@host '…'." : " The \(ThisDevice.name) has no shell."
         case "cat", "ls", "mkdir", "rm", "mv", "cp", "head", "tail", "grep", "find", "touch":
             " Use the file tools (read, write, edit, ls, find, grep) for workspace files."
         default:
