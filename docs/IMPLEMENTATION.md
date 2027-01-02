@@ -931,3 +931,6 @@ API key.
 - Build 54 (1.0.0, 2027-01-02) marks chats with something unread (a dot before the avatar, as in Messages) and lists
   working and unread chats first under Active. Shipped by the TestFlight workflow; `VALID` and in internal TestFlight
   (`IN_BETA_TESTING`).
+- Build 55 (1.0.0, 2027-01-02) evens the chat rows' padding, caps message bubbles at 480 points (stupid chatkit
+  0.10.38) and calls the device a Mac or an iPad where it is one, in the app and in what the agent reads. Shipped by
+  the TestFlight workflow; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
