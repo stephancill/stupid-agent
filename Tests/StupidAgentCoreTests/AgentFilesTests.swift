@@ -200,6 +200,45 @@ fileprivate actor FakeRuntime: ScriptRuntime {
         await #expect(throws: WorkspaceError.self) { _ = try await tool.execute("t", ["name": "nope"]) { _ in } }
     }
 
+    @Test func loadsEveryAgentsSkillsOnAComputer() async throws {
+        let fileManager = FileManager.default
+        let home = fileManager.temporaryDirectory.appendingPathComponent("home-\(UUID().uuidString)").resolvingSymlinksInPath()
+        func write(_ text: String, _ path: String) throws {
+            let url = home.appendingPathComponent(path)
+            try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+        try write("---\ndescription: Plan a trip\n---\nMine.", ".stupid-agent/skills/trip/SKILL.md")
+        try write("---\ndescription: Another trip\n---\nTheirs.", ".agents/skills/trip/SKILL.md")
+        try write("---\ndescription: Make skills\n---\nTheirs.", ".agents/skills/skill-creator/SKILL.md")
+        // A skill linked in from another tool's folder.
+        try write("---\ndescription: Deploy the site\n---\nRun scripts/go.sh.", "tool/skills/deploy/SKILL.md")
+        try write("echo", "tool/skills/deploy/scripts/go.sh")
+        try fileManager.createSymbolicLink(
+            at: home.appendingPathComponent(".agents/skills/deploy"), withDestinationURL: home.appendingPathComponent("tool/skills/deploy"))
+        try fileManager.createDirectory(at: home.appendingPathComponent("project"), withIntermediateDirectories: true)
+        let workspace = Workspace(
+            root: home.appendingPathComponent("project"),
+            additionalRoots: [".stupid-agent", ".agents", "tool/skills/deploy"].map { home.appendingPathComponent($0) },
+            homeDirectory: home)
+        let builtIn = Skills.builtIn(scripts: false, views: false, ssh: false)
+
+        let loaded = Skills.load(workspace: workspace, builtIn: builtIn, prefix: AgentFiles.computerPrefix, shared: [AgentFiles.sharedPrefix])
+        #expect(loaded.skills.map(\.name) == ["skill-creator", "trip", "deploy"])
+        #expect(loaded.skills.map(\.directory) == [nil, "~/.stupid-agent/skills/trip", "~/.agents/skills/deploy"])
+        // Taken names are reported, not something to rename: other tools use the folder too.
+        #expect(loaded.problems == [
+            "~/.agents/skills/skill-creator isn't loaded: a built-in skill has the same name",
+            "~/.agents/skills/trip isn't loaded: ~/.stupid-agent/skills/trip has the same name",
+        ])
+
+        let tool = skillTool(workspace: workspace, builtIn: builtIn, prefix: AgentFiles.computerPrefix, shared: [AgentFiles.sharedPrefix])
+        let deploy = contentText(try await tool.execute("t", ["name": "deploy"]) { _ in }.content)
+        #expect(deploy.hasPrefix("Run scripts/go.sh."))
+        #expect(deploy.contains("with the shell, by its path in ~/.agents/skills/deploy/"))
+        #expect(deploy.contains("- scripts/go.sh]"))
+    }
+
     @Test func parsesTheFrontMatterOtherAgentsWrite() throws {
         let skill = try Skill.parse(name: "2-pdf", source: """
         ---
@@ -411,7 +450,12 @@ fileprivate final class TurnScript: @unchecked Sendable {
         let project = base.appendingPathComponent("project")
         let userHome = base.appendingPathComponent("home")
         let agentHome = userHome.appendingPathComponent(AgentFiles.computerHome)
+        let sharedHome = userHome.appendingPathComponent(AgentFiles.sharedHome)
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: sharedHome.appendingPathComponent("skills/review"), withIntermediateDirectories: true)
+        try "Prefer bun.".write(to: sharedHome.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+        try "---\ndescription: Review a diff\n---\nRead it."
+            .write(to: sharedHome.appendingPathComponent("skills/review/SKILL.md"), atomically: true, encoding: .utf8)
         try FileManager.default.createDirectory(at: agentHome.appendingPathComponent("skills/deploy"), withIntermediateDirectories: true)
         try "Call me Ada.".write(to: agentHome.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
         try "Use tabs.".write(to: project.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
@@ -421,8 +465,9 @@ fileprivate final class TurnScript: @unchecked Sendable {
         let script = TurnScript([
             [write("~/.stupid-agent/memory/MEMORY.md", "- [Name](name.md): the user is Ada"), write("notes.md", "x")],
             [write("~/.stupid-agent/AGENTS.md", "Call me Ada Lovelace.")],
+            [write("~/.agents/skills/review/SKILL.md", "---\ndescription: Review a diff\n---\nRead it twice.")],
         ])
-        let workspace = Workspace(root: project, additionalRoots: [agentHome], homeDirectory: userHome)
+        let workspace = Workspace(root: project, additionalRoots: [agentHome, sharedHome], homeDirectory: userHome)
         let session = AgentSession(
             conversation: Conversation(), settings: ModelSettings.onServer(.custom, baseURL: "https://example.test/v1", modelId: "m"),
             workspace: workspace, store: ConversationStore(directory: base.appendingPathComponent("conversations")),
@@ -434,6 +479,8 @@ fileprivate final class TurnScript: @unchecked Sendable {
         #expect(prompt.contains("here running on their computer \"Studio\". You work in \(workspace.root.path)"))
         #expect(prompt.contains("# Instructions (~/.stupid-agent/AGENTS.md)\n\nCall me Ada."))
         #expect(prompt.contains("# Project instructions (AGENTS.md in the project)\n\nUse tabs."))
+        #expect(prompt.contains("# Instructions for every agent (~/.agents/AGENTS.md)\n\nPrefer bun."))
+        #expect(prompt.contains("- review: Review a diff"))
         #expect(prompt.contains("- deploy: Ship it"))
         #expect(prompt.contains("save it as ~/.stupid-agent/skills/<name>/SKILL.md"))
         #expect(prompt.contains("~/.stupid-agent/memory/ is your memory"))
@@ -444,7 +491,8 @@ fileprivate final class TurnScript: @unchecked Sendable {
         #expect(FileManager.default.fileExists(atPath: project.appendingPathComponent("notes.md").path))
         #expect(!FileManager.default.fileExists(atPath: project.appendingPathComponent("memory").path))
         #expect(script.prompts[1].contains("# Memory index (~/.stupid-agent/memory/MEMORY.md)\n\n- [Name](name.md): the user is Ada"))
-        #expect(script.reviews == 1)
+        // The instructions, and the skill every agent reads.
+        #expect(script.reviews == 2)
     }
 
     @Test func theIPhonesPromptIsUnchanged() {

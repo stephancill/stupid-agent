@@ -179,26 +179,37 @@ public enum Skills {
         return skills
     }
 
-    /// The built-in skills, then the ones saved in the workspace's `skills/` folder, sorted by name. One that doesn't
-    /// parse, or that takes a built-in's name, is reported in `problems` so the agent can fix it.
-    public static func load(workspace: Workspace, builtIn: [Skill], prefix: String = "") -> (skills: [Skill], problems: [String]) {
+    /// The built-in skills, then the ones saved in the workspace's `skills/` folder, sorted by name, then on a computer
+    /// the ones in each `shared` folder's `skills/` (`AgentFiles.sharedPrefix`). One that doesn't parse, or that takes a
+    /// built-in's name, is reported in `problems` so the agent can fix it. A shared one whose name is already taken isn't
+    /// loaded, and is reported too: those folders are other tools' as well, so the agent doesn't rename it.
+    public static func load(
+        workspace: Workspace, builtIn: [Skill], prefix: String = "", shared: [String] = []
+    ) -> (skills: [Skill], problems: [String]) {
         var skills = builtIn
         var problems: [String] = []
-        guard
-            let directory = try? workspace.resolve(prefix + AgentFiles.skillsDirectory),
-            let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path)
-        else { return (skills, problems) }
         let reserved = Set(builtIn.map(\.name))
-        for name in names.sorted() {
-            let file = directory.appendingPathComponent(name).appendingPathComponent(AgentFiles.skillFile)
-            guard FileManager.default.fileExists(atPath: file.path) else { continue }
-            do {
-                guard !reserved.contains(name) else {
-                    throw WorkspaceError("\(prefix)\(AgentFiles.skillsDirectory)/\(name): \(name) is a built-in skill's name; rename the folder")
+        for (folder, isShared) in [(prefix, false)] + shared.map({ ($0, true) }) {
+            guard
+                let directory = try? workspace.resolve(folder + AgentFiles.skillsDirectory),
+                let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path)
+            else { continue }
+            for name in names.sorted() {
+                let file = directory.appendingPathComponent(name).appendingPathComponent(AgentFiles.skillFile)
+                guard FileManager.default.fileExists(atPath: file.path) else { continue }
+                let path = "\(folder)\(AgentFiles.skillsDirectory)/\(name)"
+                do {
+                    if isShared, let taken = skills.first(where: { $0.name == name }) {
+                        problems.append("\(path) isn't loaded: \(taken.directory.map { "\($0) has" } ?? "a built-in skill has") the same name")
+                        continue
+                    }
+                    guard !reserved.contains(name) else {
+                        throw WorkspaceError("\(path): \(name) is a built-in skill's name; rename the folder")
+                    }
+                    skills.append(try Skill.parse(name: name, source: try String(contentsOf: file, encoding: .utf8), prefix: folder))
+                } catch {
+                    problems.append(error.localizedDescription)
                 }
-                skills.append(try Skill.parse(name: name, source: try String(contentsOf: file, encoding: .utf8), prefix: prefix))
-            } catch {
-                problems.append(error.localizedDescription)
             }
         }
         return (skills, problems)
@@ -285,7 +296,7 @@ public let skillToolName = "skill"
 
 /// `skill`: returns a skill's instructions and lists its other files, or returns one of a built-in's files. Workspace
 /// skills are read when called, so an edit applies at once.
-public func skillTool(workspace: Workspace, builtIn: [Skill], prefix: String = "") -> AgentTool {
+public func skillTool(workspace: Workspace, builtIn: [Skill], prefix: String = "", shared: [String] = []) -> AgentTool {
     AgentTool(
         name: skillToolName,
         label: "Load Skill",
@@ -296,7 +307,7 @@ public func skillTool(workspace: Workspace, builtIn: [Skill], prefix: String = "
         ], "required": ["name"]]
     ) { _, arguments, _ in
         let name = arguments["name"]?.stringValue ?? ""
-        let (skills, _) = Skills.load(workspace: workspace, builtIn: builtIn, prefix: prefix)
+        let (skills, _) = Skills.load(workspace: workspace, builtIn: builtIn, prefix: prefix, shared: shared)
         guard let skill = skills.first(where: { $0.name == name }) else {
             let known = skills.map(\.name).joined(separator: ", ")
             throw WorkspaceError("There's no skill named \(name). The skills are: \(known.isEmpty ? "none" : known).")
@@ -312,19 +323,20 @@ public func skillTool(workspace: Workspace, builtIn: [Skill], prefix: String = "
         let (output, truncated) = truncateForModel(skill.body)
         var parts = [truncated ? output + "\n\n[The skill was cut here. Read its file for the rest.]" : output]
         if let compatibility = skill.compatibility { parts.append("[It says it needs: \(compatibility)]") }
-        parts.append(contentsOf: skillFilesNote(skill, files: files))
+        parts.append(contentsOf: skillFilesNote(skill, files: files, onComputer: !prefix.isEmpty))
         return AgentToolResult(text: parts.joined(separator: "\n\n"))
     }
 }
 
 /// Where a skill's files are and how to use them, for the end of its instructions.
-private func skillFilesNote(_ skill: Skill, files: [String]) -> [String] {
+private func skillFilesNote(_ skill: Skill, files: [String], onComputer: Bool) -> [String] {
     var note: String
     if let directory = skill.directory {
         note = "[This skill is \(directory)/\(AgentFiles.skillFile). Paths in it are from \(directory)/."
         if files.isEmpty { return [note + "]"] }
-        note += " Read a file with the read tool when the instructions need it, and run a script with the shell's "
-            + "\(runSkillProgramName) \(skill.name) <file> [args]. Its files:"
+        note += " Read a file with the read tool when the instructions need it, and run a script "
+            + (onComputer ? "with the shell, by its path in \(directory)/." : "with the shell's \(runSkillProgramName) \(skill.name) <file> [args].")
+            + " Its files:"
     } else {
         if files.isEmpty { return [] }
         note = "[Read one of this skill's files by calling \(skillToolName) again with its name and file, when the instructions need it. Its files:"

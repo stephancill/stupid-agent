@@ -30,6 +30,12 @@ public enum AgentFiles {
     /// iPhone, where they're in the workspace.
     public static let computerPrefix = "~/\(computerHome)/"
 
+    /// On a computer, the folder every agent there reads, in the user's home folder: `AGENTS.md` with instructions for
+    /// all of them and `skills/` (the Agent Skills user-level folder). Other tools' files are often linked into it.
+    public static let sharedHome = ".agents"
+    /// How the model names it: `~/.agents/skills/<name>/SKILL.md`.
+    public static let sharedPrefix = "~/\(sharedHome)/"
+
     /// The system prompt sections these files become, read again before every request.
     public static let contextFiles = contextFiles(prefix: "")
 
@@ -45,8 +51,12 @@ public enum AgentFiles {
     public static let projectInstructions = ContextFile(
         section: "project-instructions", path: instructions, heading: "# Project instructions (AGENTS.md in the project)")
 
+    /// On a computer, the instructions every agent there reads.
+    public static let sharedInstructions = ContextFile(
+        section: "shared-instructions", path: sharedPrefix + instructions, heading: "# Instructions for every agent (\(sharedPrefix)\(instructions))")
+
     /// The sections `contextFiles` own; `systemSectionUpdate` leaves every other section alone.
-    public static let sectionNames = Set((contextFiles + [projectInstructions]).map(\.section))
+    public static let sectionNames = Set((contextFiles + [projectInstructions, sharedInstructions]).map(\.section))
 
     /// What `AGENTS.md` holds when the app creates it.
     public static let starterInstructions = """

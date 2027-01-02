@@ -22,6 +22,25 @@ final class Host {
     let userHome = FileManager.default.homeDirectoryForCurrentUser
     /// `~/.stupid-agent`: the agent's instructions, memory and skills.
     var agentHome: URL { userHome.appendingPathComponent(AgentFiles.computerHome, isDirectory: true) }
+    /// `~/.agents`: instructions and skills every agent on this Mac reads.
+    var sharedHome: URL { userHome.appendingPathComponent(AgentFiles.sharedHome, isDirectory: true) }
+
+    /// `~/.agents` and the folders its links lead to (`AGENTS.md`, `skills/` and each skill in it are often links to
+    /// another tool's files): the workspace only reaches a linked file when its target's folder is one of its roots.
+    var sharedRoots: [URL] {
+        let fileManager = FileManager.default
+        let skills = sharedHome.appendingPathComponent(AgentFiles.skillsDirectory, isDirectory: true)
+        let entries = [sharedHome.appendingPathComponent(AgentFiles.instructions), skills]
+            + ((try? fileManager.contentsOfDirectory(at: skills, includingPropertiesForKeys: nil)) ?? [])
+        var roots = [sharedHome]
+        for entry in entries where (try? entry.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
+            let target = entry.resolvingSymlinksInPath()
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: target.path, isDirectory: &isDirectory) else { continue }
+            roots.append(isDirectory.boolValue ? target : target.deletingLastPathComponent())
+        }
+        return roots
+    }
     /// This Mac's name, as the agent is told it.
     let computerName: String
     let store: ConversationStore
@@ -75,7 +94,8 @@ final class Host {
     /// Where a chat works: its folder, which can also reach the agent's own files, with `~` the user's home.
     private func workspace(for conversation: Conversation) throws -> Workspace {
         guard let folder = conversation.folder else { throw HostError("This chat has no folder") }
-        return Workspace(root: URL(fileURLWithPath: folder, isDirectory: true), additionalRoots: [agentHome], homeDirectory: userHome)
+        return Workspace(
+            root: URL(fileURLWithPath: folder, isDirectory: true), additionalRoots: [agentHome] + sharedRoots, homeDirectory: userHome)
     }
 
     /// A folder for a new chat: an absolute path to a directory that exists.
@@ -492,6 +512,14 @@ final class Host {
     func check() {
         print("Computer: \(computerName)")
         print("Agent's files: \(agentHome.path)")
+        let workspace = Workspace(root: agentHome, additionalRoots: [agentHome] + sharedRoots, homeDirectory: userHome)
+        let skills = Skills.load(
+            workspace: workspace, builtIn: Skills.builtIn(scripts: false, views: false, ssh: false),
+            prefix: AgentFiles.computerPrefix, shared: [AgentFiles.sharedPrefix])
+        let sharedInstructions = (try? workspace.resolve(AgentFiles.sharedInstructions.path)).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        print("Every agent's files: \(sharedHome.path) (instructions \(sharedInstructions ? "found" : "missing"))")
+        print("Skills: \(skills.skills.filter { $0.directory != nil }.map(\.name).joined(separator: ", "))")
+        for problem in skills.problems { print("Skill not loaded: \(problem)") }
         print("Chats: \(home.path)")
         print("Accounts: \(accounts.map { settings.name(of: $0) }.joined(separator: ", "))")
         print("Model for new chats: \(settings.modelId.isEmpty ? "none" : Self.modelId(account: settings.account, model: settings.modelId))")

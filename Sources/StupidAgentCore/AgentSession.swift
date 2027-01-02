@@ -402,8 +402,10 @@ public final class AgentSession {
         let builtInSkills = Skills.builtIn(
             scripts: scriptRuntime != nil, views: scriptRuntime != nil && viewPresenter != nil, widgets: widgetPreviewer != nil,
             ssh: remoteShell != nil)
-        let skills = Skills.load(workspace: workspace, builtIn: builtInSkills, prefix: agentFilesPrefix)
-        tools.append(skillTool(workspace: workspace, builtIn: builtInSkills, prefix: agentFilesPrefix))
+        // On a computer, also the skills every agent there reads.
+        let sharedSkills = agentFilesPrefix.isEmpty ? [] : [AgentFiles.sharedPrefix]
+        let skills = Skills.load(workspace: workspace, builtIn: builtInSkills, prefix: agentFilesPrefix, shared: sharedSkills)
+        tools.append(skillTool(workspace: workspace, builtIn: builtInSkills, prefix: agentFilesPrefix, shared: sharedSkills))
         return ToolSet(
             tools: tools,
             problems: shell.problems + skills.problems + (scriptRuntime == nil ? [] : legacySavedToolProblems(workspace: workspace)),
@@ -432,8 +434,8 @@ public final class AgentSession {
         let prefix = agentFilesPrefix
         let agentFiles = AgentFiles.contextFiles(prefix: prefix)
         let files = (usesMemory ? agentFiles : agentFiles.filter { $0.path != prefix + AgentFiles.memoryIndex })
-            // On a computer, the project's own instructions too.
-            + (computer == nil ? [] : [AgentFiles.projectInstructions])
+            // On a computer, the instructions every agent there reads and the project's own too.
+            + (computer == nil ? [] : [AgentFiles.sharedInstructions, AgentFiles.projectInstructions])
         var sections = [
             SystemSection(name: Self.toolsSectionName, text: toolsSection(tools: set.tools, shellPrograms: set.shellPrograms, onComputer: computer != nil)),
             SystemSection(name: Self.skillsSectionName, text: set.hasSkills ? Skills.section(set.skills, canSave: true, prefix: prefix) : nil),
@@ -893,13 +895,16 @@ public final class AgentSession {
     /// A session with what this one has, except what uses the screen: agents working together would take the browser
     /// and views from each other and from the user.
     /// How a change to the path the model gave is reviewed: by its place among the agent's own files, which on a
-    /// computer are outside the workspace. Elsewhere there, it's an ordinary file of the project.
+    /// computer are outside the workspace. There the workspace's other folders (`~/.agents` and the folders its links
+    /// lead to) hold instructions and skills every agent reads, so a change in them is always reviewed. Elsewhere, it's
+    /// an ordinary file of the project.
     private func writePolicy(_ path: String) -> WritePolicy {
         guard let url = try? workspace.resolve(path) else { return WritePolicy(path: path) }
         guard let home = try? workspace.resolve(agentFilesPrefix.isEmpty ? "." : agentFilesPrefix) else { return .reviewed }
         let agentFiles = Workspace(root: home)
-        guard agentFiles.contains(url) else { return .ordinary }
-        return WritePolicy(path: agentFiles.relativePath(url))
+        if agentFiles.contains(url) { return WritePolicy(path: agentFiles.relativePath(url)) }
+        if computer != nil, workspace.additionalRoots.contains(where: { Workspace(root: $0).contains(url) }) { return .reviewed }
+        return .ordinary
     }
 
     /// A computer's shell. Computers are Macs: the iPhone never asks for one.
