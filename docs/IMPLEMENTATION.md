@@ -942,3 +942,7 @@ API key.
 - Build 55 (1.0.0, 2027-01-02) evens the chat rows' padding, caps message bubbles at 480 points (stupid chatkit
   0.10.38) and calls the device a Mac or an iPad where it is one, in the app and in what the agent reads. Shipped by
   the TestFlight workflow; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
+- Build 56 (1.0.0, 2027-01-02) syncs which chats on computers were read across the user's devices through iCloud
+  key-value storage, the app's first iCloud entitlement (iCloud was enabled on the App ID and the App Store and
+  development profiles remade for it), and reads every agent's instructions and skills in `~/.agents` on a Mac.
+  Shipped locally; `VALID` and in internal TestFlight (`IN_BETA_TESTING`).
