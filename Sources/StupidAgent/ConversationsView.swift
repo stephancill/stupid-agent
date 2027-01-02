@@ -566,24 +566,11 @@ struct ConversationRow: View {
     var isUnread = false
     var showsChevron = true
 
-    /// Room before the avatar for the unread dot, kept in every row as Messages does, so avatars line up.
-    static let dotInset: CGFloat = 10
-    static let textInset: CGFloat = dotInset + ChatAvatar.size + 12
+    static let textInset: CGFloat = ChatAvatar.size + 12
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             ChatAvatar(connection: connection, isWorking: isRunning)
-                // As in Messages: a dot centered on the avatar, in the margin before it. Not while the agent works,
-                // which the row shows.
-                .overlay(alignment: .leading) {
-                    if isUnread, !isRunning {
-                        Circle()
-                            .fill(.tint)
-                            .frame(width: 10, height: 10)
-                            .offset(x: -18)
-                            .accessibilityLabel("Unread")
-                    }
-                }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     styledTitle
@@ -610,7 +597,16 @@ struct ConversationRow: View {
             }
         }
         .padding(.vertical, 4)
-        .padding(.leading, Self.dotInset)
+        // As in Messages: a dot in the margin before the avatar. Not while the agent works, which the row shows.
+        .overlay(alignment: .leading) {
+            if isUnread, !isRunning {
+                Circle()
+                    .fill(.tint)
+                    .frame(width: 10, height: 10)
+                    .offset(x: -14)
+                    .accessibilityLabel("Unread")
+            }
+        }
         .contentShape(Rectangle())
     }
 
