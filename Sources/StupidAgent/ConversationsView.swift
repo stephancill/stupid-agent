@@ -291,6 +291,7 @@ struct ConversationsView: View {
     private func rows(_ items: [ChatListItem]) -> some View {
         ForEach(items) { item in
             row(item)
+                .listRowInsets(ConversationRow.insets)
                 .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + ConversationRow.textInset }
                 // Messages has no line above the first row.
                 .listRowSeparator(item.id == items.first?.id ? .hidden : .automatic, edges: .top)
@@ -404,6 +405,7 @@ struct ArchivedChatsView: View {
                 Button { open(item) } label: { ChatItemRow(item: item) }
                     .buttonStyle(.plain)
                     .swipeActions { ChatSwipeActions(item: item, pendingDelete: $pendingDelete) }
+                    .listRowInsets(ConversationRow.insets)
                     .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + ConversationRow.textInset }
                     .listRowSeparator(item.id == items.first?.id ? .hidden : .automatic, edges: .top)
             }
@@ -567,8 +569,11 @@ struct ConversationRow: View {
     var showsChevron = true
 
     /// Room before the avatar for the unread dot, kept in every row as Messages does, so avatars line up.
-    static let dotInset: CGFloat = 10
+    static let dotInset: CGFloat = 16
     static let textInset: CGFloat = dotInset + ChatAvatar.size + 12
+    /// The list's own inset is mostly taken by the dot's gutter, so the avatar sits where other rows start and
+    /// the time keeps the same margin on the other side.
+    static let insets = EdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 20)
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -580,7 +585,7 @@ struct ConversationRow: View {
                         Circle()
                             .fill(.tint)
                             .frame(width: 10, height: 10)
-                            .offset(x: -18)
+                            .offset(x: -14)
                             .accessibilityLabel("Unread")
                     }
                 }
