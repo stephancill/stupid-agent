@@ -48,7 +48,8 @@ struct SettingsView: View {
                 } header: {
                     Text("Workspace")
                 } footer: {
-                    Text("The agent's files are in the Files app under On My \(deviceName) → stupid agent. Code it runs can use anything the app can, including data you've allowed it to access.")
+                    // A Mac has no Files app, and Finder doesn't list the app's folder.
+                    Text("\(isOnMac ? "" : "The agent's files are in the Files app under On My \(deviceName) → stupid agent. ")Code it runs can use anything the app can, including data you've allowed it to access.")
                 }
 
                 actionReviewSection
@@ -231,7 +232,7 @@ struct SettingsView: View {
             switch store.state {
             case .unsupported:
                 LabeledContent(OnDevice.model.name, value: "Not Available")
-                Text(deviceName == "iPad" ? "Needs a newer iPad." : "Needs iPhone 11 or later.").foregroundStyle(.secondary)
+                Text(deviceName == "iPhone" ? "Needs iPhone 11 or later." : "Needs a newer \(deviceName).").foregroundStyle(.secondary)
             case .absent:
                 LabeledContent(OnDevice.model.name, value: "Not Downloaded")
                 Button("Download (\(store.totalSize))") { store.download() }
